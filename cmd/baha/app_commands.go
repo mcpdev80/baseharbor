@@ -124,30 +124,26 @@ func appListCommand() *cli.Command {
 					return unknownOptionUsage("baha app list", arg, "--all-targets")
 				}
 			}
-			var authorizationErr error
 			if allTargets {
-				// The installation-wide inventory intentionally survives removal of
-				// Target configuration. Authenticate the operator without requiring
-				// an effective Target that no longer exists.
-				authorizationErr = authorizeMCPOperation(ctx, "app.list", "", "dev", "", "")
+				// The installation-wide inventory survives removal of the local
+				// Target configuration and does not route to a remote Core.
+				if err := authorizeMCPOperation(ctx, "app.list", "", "dev", "", ""); err != nil {
+					return err
+				}
 			} else {
-				authorizationErr = authorizeCurrentMCPContext(ctx, "app.list", "", "", "")
-			}
-			if authorizationErr != nil {
-				return authorizationErr
-			}
-			// An all-targets inventory is a read-only installation-wide view. It
-			// must remain available after `destroy --all` removes the Target
-			// configuration, and must not require an effective selected Target.
-			// Remote routing still needs a configured Target, so resolve it only
-			// for the selected-target form.
-			if !allTargets {
 				target, targetErr := effectiveTarget(ctx)
 				if targetErr != nil {
 					return targetErr
 				}
+				// The pinned Core authorizes its own inventory through the
+				// Machine API. The workstation owns no Core membership state.
+				if !remoteCoreTarget(target) {
+					if err := authorizeCurrentMCPContext(ctx, "app.list", "", "", ""); err != nil {
+						return err
+					}
+				}
 				if target.AccessProvider != "" && target.AccessProvider != "local" {
-					result, readErr := remoteMachineRead(ctx, target, "app.list", "", "dev", machineApplicationListInput{AllTargets: allTargets, Target: target.Name})
+					result, readErr := remoteMachineRead(ctx, target, "app.list", "", "dev", machineApplicationListInput{Target: target.Name, Environment: "dev"})
 					if readErr != nil {
 						return readErr
 					}
@@ -156,8 +152,8 @@ func appListCommand() *cli.Command {
 						return errors.New("remote Core application list has an invalid contract")
 					}
 					for _, item := range listed.Deployments {
-						if !allTargets && item.Target != target.Name {
-							return errors.New("remote Core application list contains a deployment outside the selected Target")
+						if item.Target != target.Name || item.Environment != "dev" {
+							return errors.New("remote Core application list contains a deployment outside the selected Target or environment")
 						}
 					}
 					if format == outputJSON {

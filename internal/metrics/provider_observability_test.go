@@ -51,7 +51,7 @@ func TestPrometheusConfigSeparatesApplicationAndProviderTargets(t *testing.T) {
 	rendered := prometheusConfig(nil, false)
 	for _, want := range []string{
 		"job_name: baseharbor-applications",
-		"/etc/prometheus/targets/*--*--*.json",
+		"/etc/prometheus/targets/application--*.json",
 		"job_name: baseharbor-providers",
 		"/etc/prometheus/targets/provider--*.json",
 	} {

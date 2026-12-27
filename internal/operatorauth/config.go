@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 )
 
 const (
@@ -120,19 +122,28 @@ func SessionPath(target, environment string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	base := ""
-	if root := strings.TrimSpace(os.Getenv("BASEHARBOR_STATE_DIR")); root != "" {
-		base = filepath.Join(root, "cache", "sessions")
-	} else if dir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); dir != "" {
-		base = filepath.Join(dir, "baseharbor")
-	} else {
-		dir, err := os.UserCacheDir()
-		if err != nil {
-			return "", err
-		}
-		base = filepath.Join(dir, "baseharbor", "sessions")
+	base := sessionStateRoot()
+	if base == "" {
+		return "", errors.New("cannot resolve operator session state root: no state directory available")
 	}
 	return filepath.Join(base, "operator-"+target+"-"+environment+".json"), nil
+}
+
+// sessionStateRoot resolves the operator session state root through the shared
+// host platform boundary, preserving the XDG_RUNTIME_DIR precedence and the
+// os.UserCacheDir() fallback used before the boundary existed.
+func sessionStateRoot() string {
+	// Operator sessions use XDG_RUNTIME_DIR with baseharbor subdir, cache with
+	// baseharbor/sessions, and isolated root with cache/sessions.
+	statePath := hostplatform.NewStatePathWithSubdirs(
+		"XDG_RUNTIME_DIR",     // XDG variable for user override
+		"baseharbor",          // subdir under XDG_RUNTIME_DIR
+		"",                    // homeSubdir (not used for cache fallback)
+		"cache/sessions",      // isolatedSubdir under BASEHARBOR_STATE_DIR
+		"baseharbor/sessions", // cacheSubdir under cache directory
+		hostplatform.CacheFallback,
+	)
+	return statePath.Root()
 }
 
 func boundaryToken(label, value string) (string, error) {

@@ -539,6 +539,11 @@ negotiation, not a new runtime, registry, scheduler or multi-OS implementation.
 | Runtime execution | Existing RuntimeProvider owns workload lifecycle and provider verification |
 | Enrollment / remote authority | Existing Core/Node authority and mTLS; local host adapter cannot mint remote authority |
 
+**D1** binds engine or VM selection to verified endpoint ownership.
+**D2** requires fresh capacity evidence for the selected runtime, including
+source, quality and applicable limits. The [host-platform specification](host-platform-ownership-capacity.md)
+defines the rules for both decisions.
+
 Linux, WSL2 and Darwin implementations are later releases. Adapters report real
 support instead of pretending an unsupported host operation succeeded. Host
 paths, sockets and platform defaults must not change ApplicationID, capability

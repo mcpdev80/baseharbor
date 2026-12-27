@@ -55,6 +55,7 @@ nav:
 - Einstieg:
   - Erste Application: tutorials/getting-started.md
   - Lokaler, Remote- und Team-Workflow: how-to/local-remote-team-workflow.md
+  - Dev Local auf Apple Silicon: how-to/macos-dev-local.md
   - Homelab: tutorials/homelab.md
   - Core-Ressourcen: explanation/core-resources.md
   - CLI-Überblick: cli/index.md
@@ -66,6 +67,7 @@ nav:
   - Core-Workflow: cli/core.md
   - Umgebungen: how-to/environments.md
   - Backup und Restore: how-to/backup-restore.md
+  - PostgreSQL-Upgrade und Restore: how-to/postgres-upgrade-restore.md
   - Dynamische Application-Secrets: how-to/dynamic-application-secrets.md
 - Targets:
   - Target-Konzepte: explanation/targets.md
@@ -145,6 +147,7 @@ nav:
   - Architekturentscheidungen: decisions/index.md
   - Spezifikationen:
     - Überblick: spec/README.md
+    - Host-Plattform und Kapazität: spec/host-platform-ownership-capacity.md
     - Application Contract v1: spec/application-contract-v1.md
     - Provider Contract v1: spec/provider-contract-v1.md
     - Development Extension v1: spec/development-extension-v1.md

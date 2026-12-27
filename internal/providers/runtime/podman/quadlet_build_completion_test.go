@@ -28,7 +28,7 @@ func TestQuadletBuildWaitsForCompletionAndPropagatesFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := WriteQuadletProject(unitDir, project); err != nil {
+			if err := WriteQuadletProject(context.Background(), unitDir, project); err != nil {
 				t.Fatal(err)
 			}
 			err = quadletBuildProject(context.Background(), project, []string{"app"})

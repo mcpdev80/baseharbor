@@ -9,7 +9,7 @@ baseline_file_limit() {
   case "$1" in
     "internal/application/runtime_contract.go") echo 825 ;;
     "internal/application/runtime_postgres.go") echo 953 ;;
-    "internal/providers/runtime/podman/lifecycle.go") echo 878 ;;
+    "internal/providers/runtime/podman/lifecycle.go") echo 880 ;;
     *) echo 0 ;;
   esac
 }

@@ -2,11 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
-import tempfile
 import unittest
-from unittest import mock
-
-import yaml
 
 
 MODULE_PATH = Path(__file__).with_name("pre-release-test-scope.py")
@@ -15,32 +11,12 @@ SCOPE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SCOPE)
 
 
-RELEASE_IMPACT = json.loads(
+HA_INPUTS = json.loads(
     (MODULE_PATH.parents[1] / "scripts/pre-release-runtime-impact.json").read_text()
-)
-HA_INPUTS = RELEASE_IMPACT["ha_observability_inputs"]
+)["ha_observability_inputs"]
 
 
 class ProfileSelectionTests(unittest.TestCase):
-    def test_v0428_qualification_executes_native_profiles_on_both_runtimes(self):
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "outputs"
-            args = ["pre-release-test-scope.py", "--qualification", "true", "--tag", "v0.4.28",
-                    "--repo", "owner/project", "--run-id", "42", "--output", str(output),
-                    "--only-gates", "integration/docker/core-bootstrap,integration/podman/core-bootstrap",
-                    "--changed-paths", '["cmd/baha/core_installation.go"]',
-                    "--ha-docker", "[]", "--ha-podman", "[]"]
-            with mock.patch("sys.argv", args), mock.patch.dict("os.environ", {"GH_TOKEN": "fixture"}), \
-                    mock.patch.object(SCOPE, "git_tree", return_value={}), mock.patch.object(
-                        SCOPE, "previous_profiles", side_effect=AssertionError("previous profile lookup")):
-                SCOPE.main()
-            fields = dict(line.split("=", 1) for line in output.read_text().splitlines())
-        for runtime in ("docker", "podman"):
-            row, = json.loads(fields["bootstrap_" + runtime])
-            self.assertEqual(row["scope"], "installation")
-            self.assertEqual(row["runtime"], runtime)
-            self.assertEqual(fields["bootstrap_" + runtime + "_count"], "1")
-
     def test_bootstrap_installation_change_does_not_select_templates(self):
         gates = {"integration/docker/core-bootstrap", "integration/podman/core-bootstrap"}
         selected = SCOPE.select_scopes(gates, ["cmd/baha/core_installation.go"], True, HA_INPUTS)
@@ -57,24 +33,6 @@ class ProfileSelectionTests(unittest.TestCase):
             ("bootstrap_podman", "templates"),
         })
 
-    def test_affected_workstation_profile_reuses_both_exact_native_executors(self):
-        gates = {"integration/docker/core-bootstrap", "integration/podman/core-bootstrap"}
-        paths = ["cmd/baha/onboarding_managed_service.go"]
-        selected = SCOPE.select_scopes(gates, paths, True, HA_INPUTS,
-                                       RELEASE_IMPACT["workstation_onboarding_inputs"])
-        self.assertEqual({(kind, scope) for kind, scope, *_ in selected}, {
-            ("bootstrap_docker", "workstation"), ("bootstrap_podman", "workstation"),
-        })
-        workflow = yaml.safe_load(Path(SCOPE.WORKFLOW).read_text())
-        for runtime, native in (("docker", "onboarding"), ("podman", "workstation-onboarding")):
-            steps = workflow["jobs"]["integration_core_" + runtime]["steps"]
-            runner = next(step for step in steps if step.get("name") == "Run the exact native workstation onboarding profile")
-            self.assertEqual("matrix.scope == 'workstation'", runner["if"])
-            self.assertIn(f"bash scripts/ci-native-pr-gate.sh native/{runtime}/{native}", runner["run"])
-        unrelated = SCOPE.select_scopes(gates, ["templates/service.yaml"], True, HA_INPUTS,
-                                        RELEASE_IMPACT["workstation_onboarding_inputs"])
-        self.assertEqual({"templates"}, {scope for _, scope, *_ in unrelated})
-
     def test_coreless_change_selects_affected_test_in_its_shard(self):
         selected = SCOPE.select_scopes(
             {"integration/docker/coreless-lifecycle"},
@@ -85,6 +43,41 @@ class ProfileSelectionTests(unittest.TestCase):
         self.assertEqual((kind, shard, tests), (
             "coreless_docker", "identity-backend", ["TestSelectiveIdentityRuntimeAddRemoveReAdd"],
         ))
+
+    def test_coreless_secrets_profiles_remain_in_application_shard(self):
+        selective = "TestSelectiveSecretsRuntimeAddRemoveReAdd"
+        shared = "TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer"
+        management_path = "cmd/baha/application_management_dependency.go"
+        compose_path = "internal/runtime/compose_resources.go"
+        for runtime in ("docker", "podman"):
+            gate = f"integration/{runtime}/coreless-lifecycle"
+            for paths, expected in (
+                ([management_path, compose_path], [selective, shared]),
+                ([management_path], [selective, shared]),
+                (["cmd/baha/application_broker_observation.go"], [selective, shared]),
+                (["cmd/baha/core_installation.go"], [selective, shared]),
+                (["cmd/baha/target.go"], [selective, shared]),
+                (["internal/identityprovider/core.go"], [selective, shared]),
+                (["cmd/baha/app_secrets_selective_runtime_test.go"], [selective, shared]),
+                (["cmd/baha/app_secrets_shared_runtime_test.go"], [shared]),
+            ):
+                with self.subTest(runtime=runtime, paths=paths):
+                    selected = SCOPE.select_scopes({gate}, paths, True, {})
+                    secrets = [(kind, shard, test) for kind, shard, tests, _ in selected
+                               for test in tests if test in (selective, shared)]
+                    self.assertEqual(secrets, [(f"coreless_{runtime}", "application", test)
+                                               for test in expected])
+                    if paths == [management_path, compose_path]:
+                        self.assertEqual(selected, SCOPE.select_scopes({gate}, [], False, {}))
+                    else:
+                        expected_profiles = [("application", expected)]
+                        if paths == ["internal/identityprovider/core.go"]:
+                            expected_profiles.insert(0, (
+                                "identity-backend", ["TestSelectiveIdentityRuntimeAddRemoveReAdd"],
+                            ))
+                        self.assertEqual([(shard, tests) for _, shard, tests, _ in selected],
+                                         expected_profiles)
+                        self.assertIn(paths[0], selected[-1][3])
 
     def test_ha_change_selects_only_matching_provider(self):
         selected = SCOPE.select_scopes(

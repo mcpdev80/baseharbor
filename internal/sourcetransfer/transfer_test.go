@@ -4,11 +4,71 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func sourceGit(t *testing.T, root string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Git source fixture: %v: %s", err, out)
+	}
+}
+
+func TestGitCaptureUsesRepositoryIgnoreRulesWithoutLosingDirtySource(t *testing.T) {
+	root := t.TempDir()
+	sourceGit(t, root, "init", "-q")
+	putFixture(t, root, ".gitignore", ".workspace-demo/\n*.ignored\n")
+	putFixture(t, root, ".workspace-demo/run.txt", "synthetic local trace")
+	if err := os.Truncate(filepath.Join(root, ".workspace-demo/run.txt"), MaxFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	putFixture(t, root, "workload/keep.ignored", "tracked")
+	sourceGit(t, root, "add", "-f", "--", "workload/keep.ignored")
+	putFixture(t, root, "workload/keep.ignored", "dirty tracked")
+	putFixture(t, root, "workload/new file.txt", "untracked source")
+	putFixture(t, root, "workload/excluded.ignored", "synthetic trace")
+	putFixture(t, root, "outside.txt", "outside selected workload")
+	_, contents, err := Capture(context.Background(), filepath.Join(root, "workload"), "target", "app", "dev", "")
+	want := map[string][]byte{"keep.ignored": []byte("dirty tracked"), "new file.txt": []byte("untracked source")}
+	if err != nil || !reflect.DeepEqual(contents, want) {
+		t.Fatalf("capture from Git subdirectory: %v, %v", contents, err)
+	}
+	_, contents, err = Capture(context.Background(), root, "target", "app", "dev", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, captured := contents[".workspace-demo/run.txt"]; captured {
+		t.Fatal("Git-ignored runtime data was captured")
+	}
+	putFixture(t, root, ".env", "SYNTHETIC=true")
+	sourceGit(t, root, "add", "-f", "--", ".env")
+	if _, _, err := Capture(context.Background(), root, "target", "app", "dev", ""); err == nil || !strings.Contains(err.Error(), "forbidden") {
+		t.Fatalf("Git selection bypassed existing secret checks: %v", err)
+	}
+}
+
+func TestGitCaptureUsesNestedWorktreeSelection(t *testing.T) {
+	root := t.TempDir()
+	sourceGit(t, root, "init", "-q")
+	putFixture(t, root, "main.txt", "main source")
+	putFixture(t, root, "nested/.gitignore", "local.txt\n")
+	putFixture(t, root, "nested/local.txt", "synthetic local trace")
+	putFixture(t, root, "nested/app.txt", "nested source")
+	sourceGit(t, filepath.Join(root, "nested"), "init", "-q")
+	_, contents, err := Capture(context.Background(), root, "target", "app", "dev", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(contents["nested/app.txt"]) != "nested source" || contents["nested/local.txt"] != nil {
+		t.Fatalf("embedded worktree selection was not respected: %v", contents)
+	}
+}
 
 func putFixture(t *testing.T, root, path, value string) {
 	t.Helper()

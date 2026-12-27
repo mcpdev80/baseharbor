@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/identity"
@@ -32,8 +33,41 @@ func TestOperatorIdentityUsesVerifiedTransportInsteadOfLocalSession(t *testing.T
 	// Identity inspection must still bypass tenant permission only when a tenant
 	// context carries a matching membership; without one it policy-denies.
 	ctx = tenancy.WithContext(ctx, &tenancy.Context{TenantID: "tenant", ExternalIdentityID: "membership"})
-	if _, err := inspectOperatorIdentity(ctx, "dev"); machine.Classify(err).Code != machine.ErrorPolicyDenied {
+	if _, err := inspectOperatorIdentity(ctx, "dev"); err == nil || machine.Classify(err).Code != machine.ErrorPolicyDenied {
 		t.Fatal("identity inspection bypassed tenant permission", err)
+	}
+}
+
+func TestWorkstationWhoAmIUsesVerifiedOperatorSession(t *testing.T) {
+	_, _, target := remoteApplicationCoreFixtureEmpty(t)
+	if err := configureCoreRemoteTargetForTest(target.Name); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	cfg := operatorauth.Config{
+		Provider: "managed-keycloak", Issuer: startManagedOperatorOIDCServer(t),
+		ClientID: "baseharbor-cli", Scopes: []string{"openid"},
+	}
+	if err := persistOperatorAuthBoundary(target.Name, "dev", cfg); err != nil {
+		t.Fatal(err)
+	}
+	ctx := withTargetOverride(context.Background(), target.Name)
+	cliCtx := context.WithValue(ctx, localInvocationKey{}, "cli")
+	if _, err := inspectOperatorIdentity(cliCtx, "dev"); err == nil || machine.Classify(err).Code != machine.ErrorAuthenticationFailed {
+		t.Fatalf("whoami must reject an absent session: %v", err)
+	}
+
+	principal, err := operatorauth.Login(cliCtx, target.Name, "dev", cfg, io.Discard, operatorauth.TrustOptions{NoBrowser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := inspectOperatorIdentity(cliCtx, "dev")
+	if err != nil || result.Target != target.Name || result.Actor.Mode != "authenticated" ||
+		result.Actor.Issuer != principal.Issuer || result.Actor.Subject != principal.Subject {
+		t.Fatalf("whoami must report the workstation user's verified OIDC identity: %+v, %v", result, err)
+	}
+	if _, err := inspectOperatorIdentity(ctx, "dev"); err == nil || machine.Classify(err).Code != machine.ErrorPolicyDenied {
+		t.Fatalf("the workstation CLI identity read must not grant non-CLI access: %v", err)
 	}
 }
 

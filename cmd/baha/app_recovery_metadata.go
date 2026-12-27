@@ -24,7 +24,7 @@ func appRestoreCommandWithRecoveryMetadata(store application.Store) *cli.Command
 		if err != nil {
 			return err
 		}
-		_, name, _, err := parseAppRestoreArgs(selection)
+		_, name, _, err := parseAppRestoreArgs(ctx, selection)
 		if err != nil {
 			return err
 		}

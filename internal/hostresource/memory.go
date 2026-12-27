@@ -4,9 +4,21 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
+)
+
+// Linux reference paths of the host memory collector. They stay in this
+// allowlisted collector file so capacity collection remains centralized.
+const (
+	linuxMeminfoPath  = "/proc/meminfo"
+	linuxPressurePath = "/proc/pressure/memory"
+	cgroupV2Mount     = "/sys/fs/cgroup"
 )
 
 type Confidence string
@@ -34,6 +46,7 @@ type Pressure struct {
 
 type MemoryEvidence struct {
 	TotalBytes     uint64   `json:"total_bytes"`
+	FreeBytes      uint64   `json:"free_bytes"`
 	AvailableBytes uint64   `json:"available_bytes"`
 	SwapTotalBytes uint64   `json:"swap_total_bytes"`
 	SwapFreeBytes  uint64   `json:"swap_free_bytes"`
@@ -127,7 +140,31 @@ func Evaluate(evidence MemoryEvidence, estimate MemoryEstimate, policy Policy) R
 }
 
 func ReadLinux() (MemoryEvidence, error) {
-	return readLinuxFiles("/proc/meminfo", "/proc/pressure/memory")
+	return readLinuxFiles(linuxMeminfoPath, linuxPressurePath)
+}
+
+// defaultCgroupV2Dir resolves the cgroup v2 directory that constrains the
+// current process. It reads the unified controller path from /proc/self/cgroup
+// and joins it onto the cgroup v2 mount. The result is empty when the process
+// has no observable cgroup v2 constraint, which admission must then treat as
+// partial evidence instead of trusting physical host RAM alone.
+func defaultCgroupV2Dir() string {
+	data, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) != 3 || parts[0] != "0" {
+			continue
+		}
+		path := strings.TrimPrefix(parts[2], "/")
+		if path == "" {
+			return cgroupV2Mount
+		}
+		return filepath.Join(cgroupV2Mount, path)
+	}
+	return ""
 }
 
 func readLinuxFiles(meminfoPath, pressurePath string) (MemoryEvidence, error) {
@@ -137,6 +174,39 @@ func readLinuxFiles(meminfoPath, pressurePath string) (MemoryEvidence, error) {
 	}
 	defer meminfo.Close()
 
+	evidence, err := parseMeminfo(meminfo)
+	if err != nil {
+		return MemoryEvidence{}, err
+	}
+	if pressure, err := readPressure(pressurePath); err == nil {
+		evidence.Pressure = pressure
+	}
+	return evidence, nil
+}
+
+// ParseLinuxMemoryProbe validates the current sample from the guest probe.
+func ParseLinuxMemoryProbe(output []byte) (MemoryEvidence, error) {
+	meminfo, pressure, ok := hostplatform.SplitLinuxGuestMemoryProbe(output)
+	if !ok {
+		return MemoryEvidence{}, errors.New("guest memory probe returned no complete sample")
+	}
+	evidence, err := parseMeminfo(strings.NewReader(meminfo))
+	if err != nil {
+		return MemoryEvidence{}, err
+	}
+	if evidence.AvailableBytes > evidence.TotalBytes || evidence.SwapFreeBytes > evidence.SwapTotalBytes {
+		return MemoryEvidence{}, errors.New("guest memory sample reports availability greater than its total")
+	}
+	if strings.TrimSpace(pressure) != "" {
+		evidence.Pressure, err = parsePressure(strings.NewReader(pressure))
+		if err != nil {
+			return MemoryEvidence{}, err
+		}
+	}
+	return evidence, nil
+}
+
+func parseMeminfo(meminfo io.Reader) (MemoryEvidence, error) {
 	values := map[string]uint64{}
 	scanner := bufio.NewScanner(meminfo)
 	for scanner.Scan() {
@@ -146,7 +216,7 @@ func readLinuxFiles(meminfoPath, pressurePath string) (MemoryEvidence, error) {
 		}
 		key := strings.TrimSuffix(fields[0], ":")
 		switch key {
-		case "MemTotal", "MemAvailable", "SwapTotal", "SwapFree":
+		case "MemTotal", "MemFree", "MemAvailable", "SwapTotal", "SwapFree":
 			kib, parseErr := strconv.ParseUint(fields[1], 10, 64)
 			if parseErr != nil {
 				return MemoryEvidence{}, fmt.Errorf("parse %s from meminfo: %w", key, parseErr)
@@ -161,17 +231,13 @@ func readLinuxFiles(meminfoPath, pressurePath string) (MemoryEvidence, error) {
 		return MemoryEvidence{}, errors.New("host memory evidence is missing MemTotal or MemAvailable")
 	}
 
-	evidence := MemoryEvidence{
+	return MemoryEvidence{
 		TotalBytes:     values["MemTotal"],
+		FreeBytes:      values["MemFree"],
 		AvailableBytes: values["MemAvailable"],
 		SwapTotalBytes: values["SwapTotal"],
 		SwapFreeBytes:  values["SwapFree"],
-	}
-	pressure, err := readPressure(pressurePath)
-	if err == nil {
-		evidence.Pressure = pressure
-	}
-	return evidence, nil
+	}, nil
 }
 
 func readPressure(path string) (Pressure, error) {
@@ -180,9 +246,12 @@ func readPressure(path string) (Pressure, error) {
 		return Pressure{}, err
 	}
 	defer f.Close()
+	return parsePressure(f)
+}
 
+func parsePressure(r io.Reader) (Pressure, error) {
 	result := Pressure{Available: true}
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
 		if len(fields) == 0 {

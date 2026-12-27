@@ -8,11 +8,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -213,7 +215,8 @@ func TestPerformSelfUpdateRestoresBinaryWhenRuntimeVerificationFails(t *testing.
 
 func selfUpdateFixture(t *testing.T, archive []byte) (selfUpdateCheck, *httptest.Server) {
 	t.Helper()
-	assetName := "baseharbor_linux_amd64.tar.gz"
+	// Use runtime.GOOS and runtime.GOARCH to ensure tests run correctly on any platform (including Darwin)
+	assetName := fmt.Sprintf("baseharbor_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
 	sum := sha256.Sum256(archive)
 	digest := hex.EncodeToString(sum[:])
 	manifest := []byte(digest + "  " + assetName + "\n")
@@ -244,7 +247,15 @@ func withSelfUpdateMutationFixture(t *testing.T, executable string, server *http
 	oldClient := releaseHTTPClient
 	selfUpdateExecutable = func() (string, error) { return executable, nil }
 	releaseHTTPClient = server.Client()
-	t.Setenv("BASEHARBOR_STATE_DIR", filepath.Join(t.TempDir(), "runtime-not-created"))
+	// The protected state-owner read rejects symlinked ancestor directories of
+	// the selected state root. macOS system temp locations resolve through
+	// symlinked paths (for example /tmp -> private/tmp), so canonicalize the
+	// fixture root before handing it to the isolated state selection.
+	stateRoot, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve isolated state root: %v", err)
+	}
+	t.Setenv("BASEHARBOR_STATE_DIR", filepath.Join(stateRoot, "runtime-not-created"))
 	t.Cleanup(func() {
 		selfUpdateExecutable = oldExecutable
 		releaseHTTPClient = oldClient

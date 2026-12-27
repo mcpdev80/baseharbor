@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -458,7 +459,7 @@ func TestRenderComposeProjectQuadletsKeepsAmbientSecretOutOfEnvFile(t *testing.T
 	if !strings.Contains(container, `Environment="W396_AMBIENT_SECRET"`) {
 		t.Fatalf("ambient entry missing the unit Environment projection for the ambient variable:\n%s", container)
 	}
-	if err := WriteQuadletProject(root, got); err != nil {
+	if err := WriteQuadletProject(context.Background(), root, got); err != nil {
 		t.Fatal(err)
 	}
 	onDisk, err := os.ReadFile(filepath.Join(root, "envleak-guard-api.env"))

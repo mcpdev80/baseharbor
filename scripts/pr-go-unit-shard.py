@@ -40,6 +40,19 @@ REQUIRED_CLIENT_TESTS = {
     "TestCompletionEnvironmentValues",
     "TestMCPEnvironmentDestroyRequiresExactPlanAndDeletionConsent",
     "TestCLIManPageMatchesHelp",
+    # Trusted candidate runtime-image handoff contracts (0429-050): the
+    # receipt must bind source, binary, image identity and engine context,
+    # accept both OCI digest forms and never fall back to a registry pull.
+    "TestCandidateRuntimeImageUsesVerifiedLocalReceiptWithoutPull",
+    "TestCandidateRuntimeImageWithoutReceiptFailsClosedWithoutPull",
+    "TestCandidateRuntimeImageWithMismatchedReceiptDoesNotPull",
+    "TestCandidateRuntimeImageWithWrongSourceReceiptDoesNotPull",
+    "TestCandidateRuntimeImageDoesNotUseLegacyOptInWithoutReceipt",
+    "TestCandidateRuntimeReceiptAcceptsPodmanImageIDWithoutPrefix",
+    "TestCandidateRuntimeReceiptRejectsOtherContext",
+    "TestCandidateRuntimeReceiptRejectsBinaryHashMismatch",
+    "TestDevelopmentRuntimeImagePreservesExactCandidateSelection",
+    "TestCandidateRuntimeImageInBrokerCallsPullResolved",
 }
 
 

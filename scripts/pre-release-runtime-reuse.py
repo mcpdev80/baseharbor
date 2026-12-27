@@ -819,81 +819,7 @@ def reuse_other(groups, source_checks, planner, current, args, requirements, imp
             print("Preserved unchanged release gate: " + key[0])
 
 
-def requires_fresh_qualification(tag, qualification):
-    return tag == "v0.4.28" and qualification == "true"
-
-
-def write_runtime_outputs(path, rows):
-    light = {"guided", "lifecycle", "policy", "connectivity", "reconciliation", "failure", "full-destroy"}
-    output = {"static": [row for row in rows if row["runtime"] == "static"]}
-    for runtime in ("docker", "podman"):
-        runtime_rows = [row for row in rows if row["runtime"] == runtime]
-        output["light_" + runtime] = [row for row in runtime_rows if row["gate"] in light]
-        output["heavy_" + runtime] = [row for row in runtime_rows if row["gate"] not in light]
-    with open(path, "a", encoding="utf-8") as stream:
-        for key, value in output.items():
-            stream.write(key + "=" + json.dumps(value, separators=(",", ":")) + "\n")
-            stream.write(f"{key}_execute_count={sum(not row['reuse_from'] for row in value)}\n")
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", required=True)
-    parser.add_argument("--run-id", required=True, type=int)
-    parser.add_argument("--tag", required=True)
-    parser.add_argument("--candidate-sha", required=True)
-    parser.add_argument("--demo-ref", required=True)
-    parser.add_argument("--only-gates", required=True)
-    parser.add_argument("--qualification", choices=("true", "false", ""), default="false")
-    parser.add_argument("--source-checks", default="{}")
-    parser.add_argument("--qualification-base", default="")
-    parser.add_argument("--token", required=True)
-    parser.add_argument("--output", required=True)
-    parser.add_argument("--temp-dir", required=True)
-    args = parser.parse_args()
-    base = Path(__file__).resolve().parent.parent
-    impact = json.loads((base / "scripts/pre-release-runtime-impact.json").read_text())
-    requirements = json.loads((base / "scripts/release-requirements.json").read_text())
-    if not SHA.fullmatch(args.candidate_sha) or not SHA.fullmatch(args.demo_ref):
-        raise SystemExit("candidate and Demo refs must be exact commit SHAs")
-    if args.qualification == "true" and not SHA.fullmatch(args.qualification_base):
-        raise SystemExit("Pre-Release qualification requires the exact prior published commit")
-    Path(args.temp_dir).mkdir(parents=True, exist_ok=True)
-    # Develop mode uses the existing v0.4.26 inventory baseline while keeping
-    # the release identity itself as "develop" in evidence/fingerprints.
-    plan_tag = "v0.4.26" if args.tag == "develop" else args.tag
-    gates = selected_runtime_gates(plan_tag, args.only_gates, requirements)
-    planner, other = other_groups(plan_tag, args.only_gates, requirements)
-    raw_source = json.loads(args.source_checks)
-    source = {key: raw_source.get(key) == "true" for key in SOURCE_JOBS}
-    fresh_qualification = requires_fresh_qualification(args.tag, args.qualification)
-    current = None
-    if args.qualification == "true" and not fresh_qualification:
-        try:
-            current = request_json(args.repo, "actions/runs/" + str(args.run_id), args.token)
-            current.update(qualification_context())
-            if run_event_eligible(current, args.tag, qualification_branch=current["qualification_branch"]):
-                reuse_other(other, source, planner, current, args, requirements, impact, base)
-        except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
-            # An unprovable result remains in the selected execution set.
-            _, other = other_groups(plan_tag, args.only_gates, requirements)
-            source = {key: raw_source.get(key) == "true" for key in SOURCE_JOBS}
-    if args.qualification == "true":
-        # The scoped provider matrix is authoritative for observability HA.
-        for key in ("ha_docker", "ha_podman"):
-            other[key] = [group for group in other[key] if group != "observability"]
-    with open(args.output, "a", encoding="utf-8") as stream:
-        for key, value in source.items():
-            stream.write(f"{key}_required={str(value).lower()}\n")
-        for key, value in other.items():
-            stream.write(f"{key}={json.dumps(value, separators=(',', ':'))}\n{key}_count={len(value)}\n")
-    if fresh_qualification or not gates:
-        rows = [{**row, "reuse_from": "", "evidence_reuse": False,
-                 "input_fingerprint": "", "workflow_version": "", "catalog_version": "",
-                 "evidence_artifact_id": "", "evidence_created_at": "",
-                 "evidence_run_created_at": "", "current_run_created_at": ""} for row in gates]
-        write_runtime_outputs(args.output, rows)
-        return
+def runtime_rows(args, gates, current, base, impact):
     demo_repo = "https://github.com/mcpdev80/baseharbor-demo.git"
     demo_cwd = Path(args.temp_dir) / "demo-current"
     try:
@@ -927,7 +853,89 @@ def main():
                                 workflow_version, catalog_version, impact,
                                 core_cwd=base, demo_cwd=demo_cwd,
                                 qualification_base=args.qualification_base)
-    write_runtime_outputs(args.output, rows)
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--run-id", required=True, type=int)
+    parser.add_argument("--tag", required=True)
+    parser.add_argument("--candidate-sha", required=True)
+    parser.add_argument("--demo-ref", required=True)
+    parser.add_argument("--only-gates", required=True)
+    parser.add_argument("--qualification", choices=("true", "false", ""), default="false")
+    parser.add_argument("--source-checks", default="{}")
+    parser.add_argument("--qualification-base", default="")
+    parser.add_argument("--token", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--temp-dir", required=True)
+    args = parser.parse_args()
+    base = Path(__file__).resolve().parent.parent
+    impact = json.loads((base / "scripts/pre-release-runtime-impact.json").read_text())
+    requirements = json.loads((base / "scripts/release-requirements.json").read_text())
+    if not SHA.fullmatch(args.candidate_sha) or not SHA.fullmatch(args.demo_ref):
+        raise SystemExit("candidate and Demo refs must be exact commit SHAs")
+    if args.qualification == "true" and not SHA.fullmatch(args.qualification_base):
+        raise SystemExit("Pre-Release qualification requires the exact prior published commit")
+    Path(args.temp_dir).mkdir(parents=True, exist_ok=True)
+    # Develop mode uses the existing v0.4.26 inventory baseline while keeping
+    # the release identity itself as "develop" in evidence/fingerprints.
+    plan_tag = "v0.4.26" if args.tag == "develop" else args.tag
+    gates = selected_runtime_gates(plan_tag, args.only_gates, requirements)
+    planner, other = other_groups(plan_tag, args.only_gates, requirements)
+    raw_source = json.loads(args.source_checks)
+    source = {key: raw_source.get(key) == "true" for key in SOURCE_JOBS}
+    fresh_qualification = args.qualification == "true" and args.tag == "v0.4.29"
+    current = None
+    if args.qualification == "true" and not fresh_qualification:
+        try:
+            current = request_json(args.repo, "actions/runs/" + str(args.run_id), args.token)
+            current.update(qualification_context())
+            if run_event_eligible(current, args.tag, qualification_branch=current["qualification_branch"]):
+                reuse_other(other, source, planner, current, args, requirements, impact, base)
+        except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+            # An unprovable result remains in the selected execution set.
+            _, other = other_groups(plan_tag, args.only_gates, requirements)
+            source = {key: raw_source.get(key) == "true" for key in SOURCE_JOBS}
+    if args.qualification == "true":
+        # The scoped provider matrix is authoritative for observability HA.
+        for key in ("ha_docker", "ha_podman"):
+            other[key] = [group for group in other[key] if group != "observability"]
+    with open(args.output, "a", encoding="utf-8") as stream:
+        for key, value in source.items():
+            stream.write(f"{key}_required={str(value).lower()}\n")
+        for key, value in other.items():
+            stream.write(f"{key}={json.dumps(value, separators=(',', ':'))}\n{key}_count={len(value)}\n")
+    if not gates:
+        with open(args.output, "a", encoding="utf-8") as stream:
+            for key in ("static", "light_docker", "heavy_docker", "light_podman", "heavy_podman"):
+                stream.write(f"{key}=[]\n{key}_execute_count=0\n")
+        return
+    if fresh_qualification:
+        rows = [
+            {**gate, "reuse_from": "", "evidence_reuse": False}
+            for gate in gates
+        ]
+    else:
+        rows = runtime_rows(args, gates, current, base, impact)
+    output = {
+        "static": [r for r in rows if r["runtime"] == "static"],
+        "light_docker": [r for r in rows if r["runtime"] == "docker" and r["gate"] in
+                         ("guided", "lifecycle", "policy", "connectivity", "reconciliation", "failure", "full-destroy")],
+        "heavy_docker": [r for r in rows if r["runtime"] == "docker" and r["gate"] not in
+                         ("guided", "lifecycle", "policy", "connectivity", "reconciliation", "failure", "full-destroy")],
+        "light_podman": [r for r in rows if r["runtime"] == "podman" and r["gate"] in
+                         ("guided", "lifecycle", "policy", "connectivity", "reconciliation", "failure", "full-destroy")],
+        "heavy_podman": [r for r in rows if r["runtime"] == "podman" and r["gate"] not in
+                         ("guided", "lifecycle", "policy", "connectivity", "reconciliation", "failure", "full-destroy")],
+    }
+    for key, value in list(output.items()):
+        output[key + "_execute_count"] = sum(not row["reuse_from"] for row in value)
+    with open(args.output, "a", encoding="utf-8") as stream:
+        for key, value in output.items():
+            stream.write(key + "=" + json.dumps(value, separators=(",", ":")) + "\n")
+    print(json.dumps(output, sort_keys=True))
 
 
 if __name__ == "__main__":

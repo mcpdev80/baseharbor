@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -97,7 +98,7 @@ func TestDockerEngineSelectionPrecedenceAndNoFallback(t *testing.T) {
 				}
 				return []byte(`{"ID":"verified-daemon","SecurityOptions":[` + security + `]}`), nil
 			}
-			got, err := resolveDockerEngine(context.Background(), "docker", tc.selection, run, func(k string) string { return tc.env[k] }, 1000)
+			got, err := resolveDockerEngine(context.Background(), "docker", tc.selection, run, func(k string) string { return tc.env[k] }, 1000, nil)
 			if (err != nil) != tc.invalid {
 				t.Fatalf("observation=%+v err=%v", got, err)
 			}
@@ -182,7 +183,7 @@ func TestGHHostedSimulationRootlessIncapable(t *testing.T) {
 		return []byte(`{"ID":"gh-hosted-daemon","SecurityOptions":[]}`), nil
 	}
 
-	got, err := resolveDockerEngine(context.Background(), "docker", DockerEngineSelection{}, run, func(k string) string { return "" }, uid)
+	got, err := resolveDockerEngine(context.Background(), "docker", DockerEngineSelection{}, run, func(k string) string { return "" }, uid, nil)
 	if err != nil {
 		t.Fatalf("unexpected error on GH-hosted: %v", err)
 	}
@@ -245,13 +246,131 @@ func TestGHHostedRootlessSocketPresentButIncapable(t *testing.T) {
 		return nil, errors.New("rootless socket unreachable — fail closed")
 	}
 
-	_, err := resolveDockerEngine(context.Background(), "docker", DockerEngineSelection{}, run, func(k string) string { return "" }, uid)
+	_, err := resolveDockerEngine(context.Background(), "docker", DockerEngineSelection{}, run, func(k string) string { return "" }, uid, nil)
 	if err == nil {
 		t.Fatal("expected error (fail-closed) when rootless socket is absent on capable host")
 	}
 	// Should probe exactly one endpoint: the rootless socket
 	if len(probes) != 1 || probes[0] != "unix://"+rootlessSocketPath(uid) {
 		t.Fatalf("wrong probes: %v", probes)
+	}
+}
+
+// TestResolveDockerEngineDesktopVMObservationGapWithdrawsVerified verifies the fail-closed return: when the Desktop VM observation of an otherwise verified endpoint fails, the returned observation must not carry the verified claim.
+func TestResolveDockerEngineDesktopVMObservationGapWithdrawsVerified(t *testing.T) {
+	// The resolution probe verifies the endpoint, but the Desktop VM observation probe then fails: the verified claim must be withdrawn with the error.
+	desktopVM := discoveryProbeTest(t, discoveryFixture{infoErr: errors.New("observation probe unavailable")})
+	run := func(_ context.Context, _ string, args []string, _ []string) ([]byte, error) {
+		if len(args) < 4 || args[0] != "--host" || args[2] != "info" {
+			t.Fatalf("unexpected command: %v", args)
+		}
+		return []byte(`{"ID":"verified-daemon","SecurityOptions":[]}`), nil
+	}
+	got, err := resolveDockerEngine(context.Background(), "docker", DockerEngineSelection{Endpoint: "unix:///var/run/docker.sock", Mode: "rootful"}, run, func(string) string { return "" }, 1000, desktopVM)
+	if err == nil {
+		t.Fatal("expected the Desktop VM observation gap to fail closed")
+	}
+	if got.Verified {
+		t.Fatal("a failed Desktop VM observation must withdraw the verified claim")
+	}
+}
+
+func TestResolveDockerEngineMacOSDesktopWorkstation(t *testing.T) {
+	const desktopEndpoint = "unix:///fixture/docker-desktop.sock"
+	for _, tt := range []struct {
+		name            string
+		endpoint        string
+		contextName     string
+		mode            string
+		differentDaemon bool
+		ownedSocket     bool
+		sharedAuthority bool
+		wantVerified    bool
+		wantWorkstation bool
+	}{
+		{name: "canonical endpoint", endpoint: desktopEndpoint, ownedSocket: true, wantVerified: true, wantWorkstation: true},
+		{name: "canonical active context", endpoint: desktopEndpoint, contextName: "desktop-linux", ownedSocket: true, wantVerified: true, wantWorkstation: true},
+		{name: "macOS default context", endpoint: desktopEndpoint, contextName: "default", ownedSocket: true, wantVerified: true, wantWorkstation: true},
+		{name: "explicit rootless", endpoint: desktopEndpoint, mode: "rootless", ownedSocket: true},
+		{name: "explicit rootful maintenance", endpoint: desktopEndpoint, mode: "rootful", ownedSocket: true, wantVerified: true},
+		{name: "missing workstation socket", endpoint: desktopEndpoint},
+		{name: "arbitrary endpoint", endpoint: "unix:///fixture/other.sock", ownedSocket: true},
+		{name: "remote endpoint", endpoint: "ssh://example.invalid", ownedSocket: true},
+		{name: "different daemon identity", endpoint: desktopEndpoint, ownedSocket: true, differentDaemon: true},
+		{name: "shared authority directory", endpoint: desktopEndpoint, ownedSocket: true, sharedAuthority: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			desktopVM := discoveryProbeTest(t, healthyFixture())
+			desktopVM.macOSWorkstationSocket = func() string {
+				if tt.ownedSocket {
+					return desktopEndpoint
+				}
+				return ""
+			}
+			desktopVM.macOSWorkstationSharesSafe = func(string, []string) bool {
+				return !tt.sharedAuthority
+			}
+			run := func(_ context.Context, _ string, args []string, _ []string) ([]byte, error) {
+				switch {
+				case len(args) == 2 && args[0] == "context" && args[1] == "show":
+					return []byte(tt.contextName), nil
+				case len(args) == 5 && args[0] == "context" && args[1] == "inspect" && args[2] == tt.contextName:
+					if tt.contextName == "default" {
+						t.Fatalf("selected a Docker context endpoint instead of the native Desktop socket: %v", args)
+					}
+					return json.Marshal(tt.endpoint)
+				case len(args) == 5 && args[0] == "--host" && args[1] == tt.endpoint && args[2] == "info":
+					if tt.differentDaemon {
+						return []byte(`{"ID":"different-daemon","SecurityOptions":[]}`), nil
+					}
+					return []byte(`{"ID":"verified-daemon","SecurityOptions":[]}`), nil
+				default:
+					t.Fatalf("unexpected command: %v", args)
+					return nil, nil
+				}
+			}
+			getenv := func(key string) string {
+				if key == "DOCKER_HOST" && tt.contextName == "" {
+					return tt.endpoint
+				}
+				return ""
+			}
+			got, err := resolveDockerEngine(t.Context(), "docker", DockerEngineSelection{Mode: tt.mode}, run, getenv, 1000, desktopVM)
+			if (err == nil) != tt.wantVerified || got.Verified != tt.wantVerified ||
+				got.VerifiedMacOSDesktopWorkstation() != tt.wantWorkstation {
+				t.Fatalf("resolution = %+v, %v; want verified=%t, macOS workstation=%t", got, err, tt.wantVerified, tt.wantWorkstation)
+			}
+		})
+	}
+}
+
+// TestFilesharingConfinedRejectsRootEquivalentPaths verifies that no recorded file-sharing entry may clean to the whole host root: "//" and "/." are root sharing too, while confined subpaths stay protected and an unrecorded list is never confined.
+func TestFilesharingConfinedRejectsRootEquivalentPaths(t *testing.T) {
+	for _, dirs := range [][]string{
+		{"/"},
+		{"//"},
+		{"/."},
+		{"/Users", "//"},
+		{"/Users", "/."},
+	} {
+		if filesharingConfined(dirs) {
+			t.Errorf("filesharingConfined(%q) = true, want false", dirs)
+		}
+	}
+	for _, dirs := range [][]string{
+		{"/Users"},
+		{"//Users"},
+		{"/./Users"},
+		{"/Users/"},
+		{" /Users "},
+		{"/Users", ""},
+	} {
+		if !filesharingConfined(dirs) {
+			t.Errorf("filesharingConfined(%q) = false, want true", dirs)
+		}
+	}
+	if filesharingConfined(nil) {
+		t.Error("an unrecorded file-sharing list must not be confined")
 	}
 }
 

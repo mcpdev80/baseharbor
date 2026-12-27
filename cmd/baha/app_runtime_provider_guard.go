@@ -166,7 +166,7 @@ func backupGuardTarget(ctx context.Context, store application.Store, args []stri
 	var name string
 	var err error
 	if hasOption(args, "--password-file") {
-		name, _, _, err = parseAppBackupArgs(args)
+		name, _, _, err = parseAppBackupArgs(ctx, args)
 	} else {
 		name, _, err = parseGuidedBackupArgs(args)
 	}
@@ -180,7 +180,7 @@ func restoreGuardTarget(ctx context.Context, store application.Store, args []str
 	var name string
 	var err error
 	if hasOption(args, "--password-file") {
-		_, name, _, err = parseAppRestoreArgs(args)
+		_, name, _, err = parseAppRestoreArgs(ctx, args)
 	} else {
 		_, name, err = parseGuidedRestoreArgs(args)
 	}

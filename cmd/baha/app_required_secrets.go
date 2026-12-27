@@ -55,6 +55,25 @@ func checkRequiredApplicationSecrets(
 	if err != nil {
 		return err
 	}
+	return requireApplicationSecrets(statuses)
+}
+
+func verifyManagedApplicationSecrets(
+	ctx context.Context,
+	compose bhruntime.RuntimeProvider,
+	platformFiles bhruntime.Files,
+	m application.Manifest,
+	files application.RuntimeFiles,
+) error {
+	identity := openbao.ApplicationIdentity{Name: m.Name, Environment: m.Environment}
+	statuses, err := openbao.CheckApplicationScopeAndRequiredSecrets(ctx, compose, platformFiles, identity, openbao.ApplicationCredentialsPath(files.Dir), application.RequiredSecretNames(m))
+	if err != nil {
+		return err
+	}
+	return requireApplicationSecrets(statuses)
+}
+
+func requireApplicationSecrets(statuses []openbao.RequiredSecretStatus) error {
 	if err := openbao.RequireApplicationSecrets(statuses); err != nil {
 		for _, status := range statuses {
 			if status.Present && status.Usable {

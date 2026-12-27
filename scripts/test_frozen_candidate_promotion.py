@@ -1,6 +1,5 @@
 """Frozen candidate promotion contract: tests use only temporary Git repositories."""
 import importlib.util
-import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -15,7 +14,7 @@ def handoff():
     return module
 
 
-class PromotionRepository(unittest.TestCase):
+class FrozenPromotion(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -48,7 +47,6 @@ class PromotionRepository(unittest.TestCase):
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
 
-class FrozenPromotion(PromotionRepository):
     def test_develop_ahead_cannot_leak_into_frozen_promotion(self):
         self.git("checkout", "-q", "develop")
         self.put("internal/new_feature.go", "not approved\n")
@@ -122,89 +120,6 @@ class FrozenPromotion(PromotionRepository):
         with self.assertRaisesRegex(ValueError, "exact commit SHAs"):
             self.guard.validate_handoff(
                 self.root, self.base, "main", "v0.4.26")
-
-
-class Release0428Recovery(PromotionRepository):
-    recovery_paths = (
-        '.github/workflows/ci.yml', '.github/workflows/release.yml',
-        'scripts/pre-release-recover-v0428.sh', 'scripts/test_frozen_candidate_promotion.py',
-        'scripts/test_pr_required_final.py',
-    )
-
-    def setUp(self):
-        super().setUp()
-        self.put('docs/releases/v0.4.28.demo-ref',
-                 '1dbe4f036a9fa15d9d67ae4c4b80aff75f450fa4\n')
-        self.original = self.commit()
-        self.put('.github/workflows/ci.yml', 'original recovery workflow\n')
-        self.original_promotion = self.commit()
-        self.workflow = Path(__file__).with_name('pre-release-recover-v0428.sh').read_text()
-        self.workflow = self.workflow.replace(
-            '807ca5e05016c1ebee1841796a9e40ce15f31d2d', self.original_promotion)
-        self.workflow = self.workflow.replace(
-            '1e50fd9e560758daa01632b22583ebf7b77e130c', self.original).replace(
-                'df006c51ae1f8b647413a09c13d233f6113e656c',
-                self.git('rev-parse', f'{self.original}^{{tree}}'))
-        for path in self.recovery_paths:
-            self.put(path, 'reviewed recovery change\n')
-        self.recovered = self.commit()
-
-    def recover(self, sha, tag='v0.4.28', pr='2044', target='main',
-                demo='1dbe4f036a9fa15d9d67ae4c4b80aff75f450fa4'):
-        # Stop at the first network call after checking the actual Git objects.
-        prefix = self.workflow.split('gh api "repos/$repo/actions/runs/$run"', 1)[0]
-        return subprocess.run(['bash', '-c', prefix, 'recovery', tag, pr, target, sha, demo],
-                              cwd=self.root, capture_output=True, text=True)
-
-    def test_exact_delta_allows_only_the_recovery_files(self):
-        self.assertEqual(self.recover(self.recovered).returncode, 0)
-        for path in ('internal/product.go', '.github/workflows/pre-release.yml',
-                     'docs/releases/v0.4.28.demo-ref'):
-            with self.subTest(path=path):
-                self.git('reset', '--hard', self.recovered)
-                self.git('reset', '--soft', self.original_promotion)
-                self.put(path, 'new unqualified execution input\n')
-                self.assertNotEqual(self.recover(self.commit()).returncode, 0)
-        self.assertNotEqual(self.recover(self.original).returncode, 0)
-        self.git('reset', '--hard', self.recovered)
-        self.put('.github/workflows/ci.yml', 'allowed path on the wrong base\n')
-        self.assertNotEqual(self.recover(self.commit()).returncode, 0)
-
-    def test_recovery_rejects_another_promotion_or_consumer(self):
-        for inputs in ({'tag': 'v0.4.29'}, {'pr': '2045'}, {'target': 'develop'},
-                       {'demo': 'a' * 40}):
-            with self.subTest(inputs=inputs):
-                self.assertNotEqual(self.recover(self.recovered, **inputs).returncode, 0)
-
-    def test_run_identity_survives_mutable_pull_request_associations(self):
-        filter_expression = self.workflow.split(
-            """--arg candidate "$candidate" '""", 1)[1].split("' >/dev/null", 1)[0]
-        repo = 'mcpdev80/baseharbor'
-        metadata = {
-            'run_attempt': 1, 'event': 'pull_request', 'status': 'completed',
-            'conclusion': 'success', 'workflow_id': 352609139, 'path': '.github/workflows/ci.yml',
-            'head_sha': self.original, 'head_branch': 'release/v0.4.28',
-            'head_repository': {'full_name': repo},
-            'pull_requests': [{
-                'number': 2044,
-                'head': {'ref': 'release/v0.4.28', 'repo': {'id': 1360667669},
-                         'sha': self.recovered},
-                'base': {'ref': 'main', 'repo': {'id': 1360667669}, 'sha': 'b' * 40},
-            }],
-        }
-
-        def valid(data):
-            return subprocess.run(['jq', '-e', '--arg', 'repo', repo,
-                                   '--arg', 'candidate', self.original, filter_expression],
-                                  input=json.dumps(data), text=True, capture_output=True).returncode == 0
-
-        self.assertTrue(valid(metadata))
-        self.assertTrue(valid({**metadata, 'pull_requests': []}))
-        newer_pr = {**metadata['pull_requests'][0], 'number': 2072}
-        self.assertTrue(valid({**metadata, 'pull_requests': [newer_pr]}))
-        for changed in ({'head_sha': self.recovered}, {'run_attempt': 2}, {'conclusion': 'failure'}):
-            with self.subTest(changed=changed):
-                self.assertFalse(valid({**metadata, **changed}))
 
 
 if __name__ == "__main__":

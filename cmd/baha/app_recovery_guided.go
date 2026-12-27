@@ -75,9 +75,12 @@ func appGuidedRestoreCommandWithRecoveryMetadata(store application.Store) *cli.C
 			return nil
 		}
 
-		return withInMemoryPasswordFile(password, func(passwordPath string) error {
-			forwarded := append(append([]string(nil), args...), "--password-file", passwordPath)
-			return baseRun(ctx, forwarded, out, errOut)
+		return withGuidedBackupPassword(ctx, password, func(opCtx context.Context, passwordPath string) error {
+			forwarded := append([]string(nil), args...)
+			if passwordPath != "" {
+				forwarded = append(forwarded, "--password-file", passwordPath)
+			}
+			return baseRun(opCtx, forwarded, out, errOut)
 		})
 	}
 	return command

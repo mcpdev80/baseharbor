@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/identity"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -35,6 +37,8 @@ func TestCoreStopRetainsOriginalSQLCredentialsAndRunningSibling(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
+	// Establish authenticated operator context for entire test lifecycle
+	ctx = testOperatorContext(ctx)
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("BASEHARBOR_TARGET", "")
 	kind := strings.TrimSpace(os.Getenv("BASEHARBOR_TEST_RUNTIME"))
@@ -72,7 +76,10 @@ func TestCoreStopRetainsOriginalSQLCredentialsAndRunningSibling(t *testing.T) {
 	}
 	sibling := []bhruntime.ProjectResource{{Kind: "container", Name: files.Project + "-preserved-sibling-1"}}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		// Derive bounded cleanup context from authenticated operator context.
+		// context.WithoutCancel ensures operator identity survives test cancellation.
+		authCtx := context.WithoutCancel(ctx)
+		cleanup, cancel := context.WithTimeout(authCtx, 2*time.Minute)
 		defer cancel()
 		if err := provider.DestroyOwnedProjectResources(cleanup, files.Project, sibling); err != nil {
 			t.Errorf("sibling cleanup: %v", err)
@@ -264,4 +271,104 @@ func nativeCoreSQLFullTLS(ctx context.Context, provider bhruntime.RuntimeProvide
 	defer zeroBytes(input)
 	_, err := provider.ExecProjectInput(ctx, files.Project, files.Compose, files.Env, input, "postgres-admin", "sh", "-ec", script, "--", credentials.PostgresUser, database)
 	return err
+}
+
+// TestControlPlaneStopNativeAuthContextPreserved validates that a verified
+// test-operator context preserves both deadline and operator identity through
+// context.WithoutCancel and timeout derivation, ensuring cleanup code can
+// operate with the authenticated principal even after parent context cancellation.
+func TestControlPlaneStopNativeAuthContextPreserved(t *testing.T) {
+	// Establish authenticated operator context with deadline.
+	parentCtx, cancel := context.WithTimeout(testOperatorContext(context.Background()), 5*time.Second)
+	defer cancel()
+
+	// Verify operator identity on the authenticated context.
+	if principal, ok := operatorauth.PrincipalFromContext(parentCtx); !ok || principal == nil {
+		t.Fatal("parent context lost operator principal")
+	}
+
+	// Derive a cleanup context using WithoutCancel and a bounded timeout.
+	authCtx := context.WithoutCancel(parentCtx)
+	cleanup, cleanupCancel := context.WithTimeout(authCtx, 2*time.Minute)
+	defer cleanupCancel()
+
+	// Verify operator identity survives WithoutCancel.
+	if principal, ok := operatorauth.PrincipalFromContext(cleanup); !ok || principal == nil {
+		t.Fatal("WithoutCancel lost operator principal")
+	}
+
+	// Verify the authenticated context retains a valid deadline.
+	deadline, ok := cleanup.Deadline()
+	if !ok || deadline.IsZero() {
+		t.Fatal("cleanup context lost deadline")
+	}
+
+	// Cancel the parent and verify the cleanup context is NOT cancelled
+	// (proving WithoutCancel semantics) while operator identity persists.
+	cancel()
+	select {
+	case <-parentCtx.Done():
+		// Expected: parent cancelled.
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("parent context did not cancel")
+	}
+
+	select {
+	case <-cleanup.Done():
+		t.Fatal("WithoutCancel cleanup context was cancelled with parent")
+	default:
+		// Expected: cleanup context still active.
+	}
+
+	// Verify operator identity is still present after parent cancellation.
+	if principal, ok := operatorauth.PrincipalFromContext(cleanup); !ok || principal == nil {
+		t.Fatal("operator principal lost after parent cancellation")
+	}
+}
+
+// TestControlPlaneStopNativeUnauthenticatedContextFailsClosed validates that
+// membership resolution fails closed when no verified operator identity is
+// present, proving the fail-closed security boundary.
+func TestControlPlaneStopNativeUnauthenticatedContextFailsClosed(t *testing.T) {
+	// Create a context without operator authentication.
+	unauthCtx := context.Background()
+
+	// Verify no principal is present on the unauthenticated context.
+	if _, ok := operatorauth.PrincipalFromContext(unauthCtx); ok {
+		t.Fatal("unauthenticated context unexpectedly has principal")
+	}
+
+	// Attempt to resolve membership with the test provider on the unauthenticated
+	// context. This must fail closed with ErrClaimsNotVerified.
+	provider := operatorauth.ReadGrantingMembershipProvider{}
+	_, err := provider.ResolveClaimMembership(unauthCtx, nil)
+	if err != operatorauth.ErrClaimsNotVerified {
+		t.Fatalf("expected ErrClaimsNotVerified for nil principal, got: %v", err)
+	}
+
+	// Build an unverified principal and verify membership resolution still fails.
+	unverifiedPrincipal := &identity.Principal{
+		Issuer:         "https://issuer.test",
+		Subject:        "unverified-test-operator",
+		IssuerVerified: false, // Not verified.
+		Groups:         []string{"editor"},
+	}
+	_, err = provider.ResolveClaimMembership(unauthCtx, unverifiedPrincipal)
+	if err != operatorauth.ErrClaimsNotVerified {
+		t.Fatalf("expected ErrClaimsNotVerified for unverified principal, got: %v", err)
+	}
+
+	// Verify that a properly authenticated context succeeds.
+	authCtx := testOperatorContext(context.Background())
+	principal, ok := operatorauth.PrincipalFromContext(authCtx)
+	if !ok || principal == nil {
+		t.Fatal("testOperatorContext did not install principal")
+	}
+	memberships, err := provider.ResolveClaimMembership(authCtx, principal)
+	if err != nil {
+		t.Fatalf("authenticated context membership resolution failed: %v", err)
+	}
+	if len(memberships) == 0 || memberships[0].Role != "editor" {
+		t.Fatalf("expected editor membership, got: %+v", memberships)
+	}
 }

@@ -170,54 +170,15 @@ func TestObservabilityFullStackAcceptanceInCI(t *testing.T) {
 		_ = runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "destroy", "--yes"}, &out, &out)
 	}()
 
-	// The provider-change consent guard requires a plan→apply flow.
-	// On first apply the impact plan is complete=false → confirmations=2,
-	// so a direct "app apply" without consent fails with
-	// "impact-confirmation-required". Build the impact plan, provide the
-	// required two-stage consent, and carry it through with
-	// withProviderChangeConsent so the apply lifecycle can honour the
-	// prescribed plan→apply acknowledgement.
-	resolved, err := resolveApplication(ctx, application.Store{}, nil, "apply")
-	if err != nil {
-		t.Fatalf("resolve application for plan build: %v", err)
-	}
-	plan, err := buildResolvedApplicationPlan(ctx, resolved)
-	if err != nil {
-		t.Fatalf("build resolved application plan: %v", err)
-	}
-	if plan.ProviderPlan.Impact == nil {
-		t.Fatal("app apply requires a provider-impact plan")
-	}
-	impact := plan.ProviderPlan.Impact
-
-	// Construct the two-stage consent required by the impact plan.
-	// Complete=false or confirmations==2 both require First+Second.
-	consent := &application.ProviderChangeConsent{
-		PlanID:     impact.PlanID,
-		First:      true,
-		Second:     impact.ConfirmationsRequired == 2,
-		DeleteData: false,
-	}
-	if err := application.ValidateProviderChangeConsent(*impact, *consent); err != nil {
-		t.Fatalf("impact consent validation failed: %v", err)
-	}
-
-	applyCtx := withProviderChangeConsent(ctx, consent)
-	applyArgs := []string{"--verbose", "app", "up"}
-	if err := runWithIOAsTestOperator(applyCtx, applyArgs, &out, &out); err != nil {
-		// Repository-owned candidates require a separate exact-source approval.
-		// The first attempt fails closed before recording deployment state and
-		// returns the digest this test automation must acknowledge explicitly.
-		digest := candidateConsentDigestFromError(err)
-		if digest == "" {
-			t.Fatalf("full-stack observability apply failed: %v\n%s", err, out.String())
-		}
-		out.Reset()
-		applyCtx = withCandidateConsentDigest(applyCtx, digest)
-		applyArgs = append(applyArgs, "--confirm-candidate", digest)
-		if retryErr := runWithIOAsTestOperator(applyCtx, applyArgs, &out, &out); retryErr != nil {
-			t.Fatalf("full-stack observability apply failed after exact candidate consent: %v\n%s", retryErr, out.String())
-		}
+	// Apply through the existing repository fixture helper instead of
+	// precomputing a plan/consent acknowledgement before runtime
+	// initialization. The helper binds its acknowledgement to the actual
+	// invocation's typed current non-destructive impact refusal, grants the
+	// exact two-stage acknowledgement with one retry, refuses a stale refresh,
+	// and binds the repository-owned candidate digest the apply itself prints.
+	// No precomputed PlanID is injected and no product guard is relaxed.
+	if err := runRepositoryFixtureApply(ctx, []string{"--verbose", "app", "up"}, &out); err != nil {
+		t.Fatalf("full-stack observability apply failed: %v\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "application and requested infrastructure verified") {
 		t.Fatal("apply output missing final verified-ready state")

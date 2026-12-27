@@ -16,6 +16,7 @@ Prefer machine-readable authority where practical:
 
 ## Core contracts
 
+- [Host platform ownership and capacity](host-platform-ownership-capacity.md)
 - [Application Contract v1](application-contract-v1.md)
 - [Provider Contract v1](provider-contract-v1.md)
 - [Public provider conformance v1](provider-conformance-v1.md)

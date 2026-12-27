@@ -38,6 +38,8 @@ BaseHarbor validates/decrypts the archive before mutation, restores owned state,
 
 For `orders-api` with SQL instances `default` and `analytics`, backup includes both registered application databases. It excludes a sibling application's databases and provider-global state; it never uses `pg_dumpall`.
 
+Each registered database is backed up by a server-side scoped backup authority that reconcile provisions for that database. The authority is separate from the application runtime role, stays limited to its own database, and cannot export sibling databases or provider administration state. Provider administrator credentials never run the backup and never reach the application.
+
 Restore targets those registered databases without dropping sibling databases, changing sibling roles or rotating sibling credentials. Ownership is checked before and after mutation. Shared provider infrastructure stays available while sibling applications consume it.
 
 See [Backup and restore reference](../reference/backup-and-restore.md) for exact recovery behavior and supported state classes.

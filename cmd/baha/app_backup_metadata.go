@@ -30,7 +30,7 @@ func executeApplicationBackupWithMetadataLifecycle(ctx context.Context, store ap
 	if err != nil {
 		return err
 	}
-	name, outputPath, passwordPath, err := parseAppBackupArgs(filtered)
+	name, outputPath, passwordPath, err := parseAppBackupArgs(ctx, filtered)
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func executeApplicationBackupWithMetadataLifecycle(ctx context.Context, store ap
 	if err := executeApplicationBackupLifecycle(ctx, store, backupArgs, out, errOut); err != nil {
 		return err
 	}
-	password, err := readBackupPasswordFile(passwordPath)
+	password, err := readGuidedBackupPassword(ctx, passwordPath)
 	if err != nil {
 		return fmt.Errorf("record successful backup metadata: %w", err)
 	}

@@ -41,18 +41,27 @@ func DumpPostgresInstancesAt(ctx context.Context, runtime PostgresBackupRuntime,
 		if !ok {
 			return nil, fmt.Errorf("shared PostgreSQL resource %s is missing", instance)
 		}
-		password, err := readSharedBackendCredential(shared.Dir, resource.CredentialReference)
+		// The backup principal is the server-side, database-scoped backup
+		// authority, never the ordinary application runtime role. A state
+		// written before this authority existed fails closed here instead of
+		// silently downgrading the backup to the runtime role.
+		backupUsername := strings.TrimSpace(resource.BackupUsername)
+		backupReference := strings.TrimSpace(resource.BackupCredentialReference)
+		if backupUsername == "" || backupReference == "" {
+			return nil, fmt.Errorf("shared PostgreSQL backup authority for instance %s is not provisioned; reconcile the application before backup", instance)
+		}
+		password, err := readSharedBackendCredential(shared.Dir, backupReference)
 		if err != nil {
-			return nil, fmt.Errorf("load shared PostgreSQL credential %s: %w", instance, err)
+			return nil, fmt.Errorf("load shared PostgreSQL backup credential %s: %w", instance, err)
 		}
 		// Spilo owns its monitoring and administration objects in every
-		// database. The application role cannot restore that provider state.
+		// database. The backup authority cannot restore that provider state.
 		// Preserve other schemas and extensions belonging to the application.
 		command := fmt.Sprintf("IFS= read -r PGPASSWORD; export PGPASSWORD; exec pg_dump --clean --if-exists --no-owner --no-privileges --format=plain"+
 			" --exclude-schema=metric_helpers --exclude-schema=user_management"+
 			" --exclude-extension=pg_stat_statements --exclude-extension=pg_stat_kcache"+
 			" --exclude-extension=set_user --exclude-extension=pg_mon"+
-			" -h postgres-access -U %s -d %s", shellQuote(resource.Username), shellQuote(resource.Database))
+			" -h postgres-access -U %s -d %s", shellQuote(backupUsername), shellQuote(resource.Database))
 		execution, service := shared, sharedPostgresService(state.Environment)
 		if state.CoreSQL != nil {
 			execution.Project, execution.Compose, execution.Env = state.CoreSQL.Project, state.CoreSQL.Compose, state.CoreSQL.Env
@@ -137,6 +146,9 @@ func RestorePostgresInstancesAt(ctx context.Context, runtime PostgresBackupRunti
 		if err != nil {
 			return fmt.Errorf("load shared PostgreSQL credential %s for restore: %w", instance, err)
 		}
+		// Restore imports into the application's own registered database as its
+		// owning runtime role. The read-only backup authority cannot write, and
+		// sibling databases, roles and credentials stay untouched.
 		restoreInput := append([]byte(password+"\n"), byInstance[instance]...)
 		command := "IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -h postgres-access -v ON_ERROR_STOP=1 -U " + shellQuote(resource.Username) + " -d " + shellQuote(resource.Database)
 		execution, service := shared, sharedPostgresService(state.Environment)

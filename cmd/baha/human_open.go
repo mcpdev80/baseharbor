@@ -6,11 +6,13 @@ import (
 	"io"
 	"net/url"
 	"os/exec"
-	"runtime"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/devaccess"
+	"github.com/mcpdev80/baseharbor/internal/devgateway"
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 )
 
 func humanOpenCommand(store application.Store) *cli.Command {
@@ -38,7 +40,7 @@ func humanOpenCommand(store application.Store) *cli.Command {
 			if err := authorizeApplicationOperation(ctx, "app.show", resolved); err != nil {
 				return err
 			}
-			endpoint, err := verifiedApplicationOpenURL(resolved)
+			endpoint, err := verifiedApplicationOpenURL(ctx, resolved)
 			if err != nil {
 				if strings.Contains(err.Error(), "no declared HTTP exposure") || strings.Contains(err.Error(), "no verified HTTPS deployment endpoint") {
 					return usageError(err.Error(), "Run 'baha app urls' to list every verified application URL and bound service GUI.")
@@ -61,7 +63,7 @@ func humanOpenCommand(store application.Store) *cli.Command {
 	}
 }
 
-func verifiedApplicationOpenURL(resolved resolvedApplication) (string, error) {
+func verifiedApplicationOpenURL(ctx context.Context, resolved resolvedApplication) (string, error) {
 	if len(resolved.Manifest.Exposures) == 0 {
 		return "", usageError("application has no declared HTTP exposure", "Declare an HTTP exposure and run 'baha app up', then retry.")
 	}
@@ -73,20 +75,29 @@ func verifiedApplicationOpenURL(resolved resolvedApplication) (string, error) {
 	if err := validateRuntimeHostname(host); err != nil {
 		return "", usageError("application deployment hostname is invalid", "Review the deployment TLS/hostname configuration.")
 	}
+	if devaccess.Enabled(resolved.Manifest.Environment) && obs.Mode == "local" {
+		owner := "app/" + resolved.Manifest.Name + "/" + resolved.Manifest.Environment
+		endpoint, err := devgateway.VerifyOwnedRootURL(ctx, resolved.Target.Name, owner, host)
+		if err != nil {
+			return "", usageError("application has no verified HTTPS deployment endpoint", "Run 'baha app status' and 'baha app doctor' to inspect exposure/TLS readiness.")
+		}
+		return endpoint, nil
+	}
 	endpoint := (&url.URL{Scheme: "https", Host: host, Path: "/"}).String()
 	return endpoint, nil
 }
 
+// launchApplicationURL opens the verified endpoint in the host browser through
+// the shared host platform boundary. It preserves the historical Linux guard:
+// a missing xdg-open launcher is reported as an error instead of starting a
+// command the system cannot resolve.
 var launchApplicationURL = func(ctx context.Context, address string) error {
-	switch runtime.GOOS {
-	case "linux":
-		if _, err := exec.LookPath("xdg-open"); err != nil {
-			return err
+	return hostplatform.NewDefaultBrowserOpen(func(ctx context.Context, command string, args []string) error {
+		if command == "xdg-open" {
+			if _, err := exec.LookPath(command); err != nil {
+				return err
+			}
 		}
-		return exec.CommandContext(ctx, "xdg-open", address).Run()
-	case "darwin":
-		return exec.CommandContext(ctx, "open", address).Run()
-	default:
-		return fmt.Errorf("unsupported host browser launcher on %s", runtime.GOOS)
-	}
+		return exec.CommandContext(ctx, command, args...).Run()
+	}).OpenURL(address)
 }

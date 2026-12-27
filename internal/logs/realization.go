@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +36,102 @@ type LogSource struct {
 
 type lokiProjectDiagnostics interface {
 	DiagnosticsProject(context.Context, string, string, string) string
+}
+
+// hostSubgidPath is the subordinate-GID file rootless Podman consults when it
+// maps a host group into a container user namespace.
+const hostSubgidPath = "/etc/subgid"
+
+// journaldDelegationIdentity names the account whose subordinate GID
+// delegation rootless Podman requires for the journald collector mapping.
+type journaldDelegationIdentity struct {
+	userName string
+	uid      string
+}
+
+func currentJournaldDelegationIdentity() (journaldDelegationIdentity, error) {
+	current, err := user.Current()
+	if err != nil {
+		return journaldDelegationIdentity{}, fmt.Errorf("resolve current user for journal GID delegation check: %w", err)
+	}
+	return journaldDelegationIdentity{userName: current.Username, uid: current.Uid}, nil
+}
+
+// verifyJournaldHostGIDDelegation fails before any provider work when
+// journald collection cannot start on this host. The Alloy Quadlet maps the
+// host systemd-journal GID into its container namespace
+// (+g470@<hostGID>:1); rootless Podman rejects that mapping with
+// "parent ID GID <gid> is not mapped/delegated" when the GID is not
+// delegated as a subordinate GID. The Alloy unit then fails immediately
+// while the Quadlet start wait would otherwise consume the whole
+// provisioning budget and report an opaque deadline error. Root maps any GID
+// and needs no subordinate delegation.
+func (r *runtimeLokiRealization) verifyJournaldHostGIDDelegation() error {
+	mapping, err := journalGroupMappingForMode(string(r.mode))
+	if err != nil {
+		return err
+	}
+	if mapping.HostGID == "" {
+		return nil
+	}
+	identity, err := currentJournaldDelegationIdentity()
+	if err != nil {
+		return err
+	}
+	return journaldGIDDelegationProblem(mapping.HostGID, identity, hostSubgidPath)
+}
+
+// journaldGIDDelegationProblem reports why rootless Podman cannot map gid
+// for identity from subgidPath, or nil when the GID is delegated to the
+// account (or the account is root, which needs no subordinate GIDs).
+func journaldGIDDelegationProblem(gid string, identity journaldDelegationIdentity, subgidPath string) error {
+	if identity.uid == "0" {
+		return nil
+	}
+	target, err := strconv.ParseUint(gid, 10, 32)
+	if err != nil {
+		return fmt.Errorf("host journal GID %q is not a valid numeric GID", gid)
+	}
+	data, err := os.ReadFile(subgidPath)
+	if err != nil {
+		return fmt.Errorf("read %s to verify journal GID %s delegation for user %q: %w", subgidPath, gid, identity.userName, err)
+	}
+	delegatedToOther := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, ":")
+		if len(fields) < 2 {
+			continue
+		}
+		base, err := strconv.ParseUint(strings.TrimSpace(fields[1]), 10, 32)
+		if err != nil {
+			continue
+		}
+		// A missing or empty range length delegates a single GID, matching
+		// Podman's subordinate-ID parsing.
+		length := uint64(1)
+		if len(fields) > 2 && strings.TrimSpace(fields[2]) != "" {
+			parsed, err := strconv.ParseUint(strings.TrimSpace(fields[2]), 10, 32)
+			if err != nil {
+				continue
+			}
+			length = parsed
+		}
+		if target < base || target >= base+length {
+			continue
+		}
+		if strings.TrimSpace(fields[0]) == identity.userName {
+			return nil
+		}
+		delegatedToOther = true
+	}
+	if delegatedToOther {
+		return fmt.Errorf("host journal GID %s is delegated to another user in %s; rootless Podman cannot map the systemd-journal group for user %q; resolve the subordinate GID conflict before provisioning", gid, subgidPath, identity.userName)
+	}
+	return fmt.Errorf("host journal GID %s is not delegated as a subordinate GID for user %q in %s; rootless Podman cannot map the systemd-journal group into the Alloy collector container without it; grant the single GID (for example '%s:%s:1' in %s, as scripts/ci-core-rootless-runtime.sh provisions for rootless Podman CI) and provision again", gid, identity.userName, subgidPath, identity.userName, gid, subgidPath)
 }
 
 type LokiRealization interface {
@@ -119,6 +218,9 @@ func (r *runtimeLokiRealization) applicationRegistration() (Registration, error)
 }
 
 func (r *runtimeLokiRealization) Apply(ctx context.Context) (LokiInstance, error) {
+	if err := r.verifyJournaldHostGIDDelegation(); err != nil {
+		return LokiInstance{}, err
+	}
 	files, err := r.ensureProviderFiles(ctx)
 	if err != nil {
 		return LokiInstance{}, err
@@ -130,8 +232,8 @@ func (r *runtimeLokiRealization) Apply(ctx context.Context) (LokiInstance, error
 	if err := r.runtime.ConfigProject(ctx, placement.Project, files.Compose, files.Env); err != nil {
 		return LokiInstance{}, fmt.Errorf("validate Loki provider configuration: %w", err)
 	}
-	if err := r.runtime.UpProject(ctx, placement.Project, files.Compose, files.Env); err != nil {
-		return LokiInstance{}, fmt.Errorf("start Loki provider: %w", err)
+	if err := r.startProvider(ctx, placement, files); err != nil {
+		return LokiInstance{}, err
 	}
 	instance, err := r.instance(files)
 	if err != nil {
@@ -152,6 +254,28 @@ func (r *runtimeLokiRealization) Apply(ctx context.Context) (LokiInstance, error
 		return LokiInstance{}, err
 	}
 	return instance, nil
+}
+
+// startProvider starts the realized provider and preserves the underlying
+// startup cause. Journald collection additionally attaches the Quadlet unit
+// state when the runtime provides diagnostics: a genuinely failed unit (for
+// example an unmapped journal GID) must not surface only as the start wait's
+// deadline error.
+func (r *runtimeLokiRealization) startProvider(ctx context.Context, placement Placement, files ProviderFiles) error {
+	if err := r.runtime.UpProject(ctx, placement.Project, files.Compose, files.Env); err != nil {
+		if r.mode == bhruntime.LogCollectionJournald {
+			if diagnostics, ok := r.runtime.(lokiProjectDiagnostics); ok {
+				diagnosticCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				detail := strings.TrimSpace(diagnostics.DiagnosticsProject(diagnosticCtx, placement.Project, files.Compose, files.Env))
+				cancel()
+				if detail != "" {
+					return fmt.Errorf("start Loki provider: %w\n%s", err, detail)
+				}
+			}
+		}
+		return fmt.Errorf("start Loki provider: %w", err)
+	}
+	return nil
 }
 
 func (r *runtimeLokiRealization) Existing(context.Context) (LokiInstance, error) {

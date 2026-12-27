@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 )
 
 func (p PodmanProvider) execQuadletProject(ctx context.Context, project, composeFile, envFile, service string, input []byte, args ...string) (string, error) {
+	ctx = p.quadletContext(ctx)
 	quadlets, err := quadletRenderProject(composeFile, envFile, project)
 	if err != nil {
 		return "", err
@@ -59,7 +61,7 @@ func runQuadletExec(ctx context.Context, runtimeCommand, container, user string,
 	}
 	full = append(full, container)
 	full = append(full, args...)
-	cmd := exec.CommandContext(ctx, runtimeCommand, full...)
+	cmd := podmanRuntimeCommand(ctx, runtimeCommand, full...)
 	cmd.Env = runtimeCommandEnv(runtimeCommand)
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
@@ -188,6 +190,7 @@ func (p PodmanProvider) inspectOpenBaoIdentity(ctx context.Context, project, ser
 // execOpenBaoUserFallback keeps image/owner proof and numeric-user
 // execution private to the Podman adapter.
 func (p PodmanProvider) execOpenBaoUserFallback(ctx context.Context, project, service, container string, input []byte, args ...string) (output string, attempted bool, err error) {
+	ctx = p.quadletContext(ctx)
 	first, err := p.inspectOpenBaoIdentity(ctx, project, service, container)
 	if err != nil || !first.verified() {
 		return "", false, nil
@@ -226,3 +229,376 @@ func isOpenBaoMemberService(service string) bool {
 		return false
 	}
 }
+
+// Executor abstracts command and file operations for the Podman provider.
+// It enables the same Quadlet realization to run locally (Linux) or inside
+// a Podman Machine VM (macOS) without changing the unit rendering or
+// lifecycle semantics. The seam is provider-internal and not part of the
+// Host Platform Contract.
+type Executor interface {
+	// RunCommand executes a command with the given arguments and environment.
+	// It returns stdout on success or an error combining stderr and exit status.
+	RunCommand(ctx context.Context, name string, args []string, env []string, input []byte) (string, error)
+
+	// UnitDir returns the directory where Quadlet unit files are stored.
+	// For local execution this is ~/.config/containers/systemd.
+	UnitDir() (string, error)
+
+	// ReadUnitFile reads the content of a Quadlet unit file.
+	ReadUnitFile(ctx context.Context, unitDir, name string) ([]byte, error)
+
+	// WriteUnitFile writes a Quadlet unit file.
+	WriteUnitFile(ctx context.Context, unitDir, name string, content []byte, perm os.FileMode) error
+
+	// RemoveUnitFile removes a Quadlet unit file.
+	RemoveUnitFile(ctx context.Context, unitDir, name string) error
+
+	// EnsureUnitDir creates the unit directory and its parents with the given
+	// permissions when they do not exist yet. The install and validate paths
+	// realize their unit directory exclusively through this seam.
+	EnsureUnitDir(ctx context.Context, unitDir string, perm os.FileMode) error
+
+	// ListUnitFiles returns the file names directly inside unitDir,
+	// excluding subdirectories. A missing unitDir is an error; callers that
+	// tolerate a missing unit directory decide that themselves.
+	ListUnitFiles(ctx context.Context, unitDir string) ([]string, error)
+
+	// RuntimeEnv returns the environment for systemctl --user commands.
+	// For local execution this includes XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS.
+	RuntimeEnv() ([]string, error)
+
+	// MakeTempUnitDir creates a fresh, uniquely named temporary unit
+	// directory and returns its path. The local executor realizes it on the
+	// host; the machine executor realizes it inside the verified machine VM,
+	// so the generator validation staging never depends on or leaks a host
+	// temporary directory.
+	MakeTempUnitDir(ctx context.Context) (string, error)
+
+	// RemoveUnitDir removes a unit directory created through this seam,
+	// including everything inside it. Callers use it to clean up the
+	// generator validation staging directory.
+	RemoveUnitDir(ctx context.Context, unitDir string) error
+
+	// QuadletGeneratorPath resolves the podman-system-generator executable
+	// for the active execution context: on the local host or inside the
+	// verified machine VM. A Darwin host has no local generator; the machine
+	// VM does.
+	QuadletGeneratorPath(ctx context.Context) (string, error)
+}
+
+// quadletValidateTempPrefix names the temporary generator-validation staging
+// directory in both execution contexts.
+const quadletValidateTempPrefix = "baseharbor-quadlet-validate-"
+
+// localExecutor executes commands and file operations on the local host.
+// This is the default implementation for Linux and preserves the exact
+// behavior of the pre-seam code.
+type localExecutor struct{}
+
+func newLocalExecutor() Executor {
+	return &localExecutor{}
+}
+
+func (e *localExecutor) RunCommand(ctx context.Context, name string, args []string, env []string, input []byte) (string, error) {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	// Podman commands resolve the default host storage that the user systemd
+	// Quadlet units use: the application-scoped XDG_CONFIG_HOME/XDG_DATA_HOME
+	// overrides are filtered exactly like runtimeCommandEnv. Without an
+	// explicit environment the process environment is filtered the same way
+	// instead of being inherited implicitly.
+	if len(env) == 0 {
+		env = os.Environ()
+	}
+	cmd.Env = filterPodmanStorageEnv(name, env)
+	if input != nil {
+		cmd.Stdin = strings.NewReader(string(input))
+	}
+	output, err := cmd.Output()
+	if err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			return string(output), &CommandError{
+				Name:     name,
+				Args:     args,
+				ExitCode: exitErr.ExitCode(),
+				Stderr:   string(exitErr.Stderr),
+				Err:      err,
+			}
+		}
+		return "", err
+	}
+	return string(output), nil
+}
+
+func (e *localExecutor) UnitDir() (string, error) {
+	return quadletUserUnitDir()
+}
+
+func (e *localExecutor) ReadUnitFile(_ context.Context, unitDir, name string) ([]byte, error) {
+	return os.ReadFile(filepath.Join(unitDir, name))
+}
+
+func (e *localExecutor) WriteUnitFile(_ context.Context, unitDir, name string, content []byte, perm os.FileMode) error {
+	return os.WriteFile(filepath.Join(unitDir, name), content, perm)
+}
+
+func (e *localExecutor) RemoveUnitFile(_ context.Context, unitDir, name string) error {
+	return os.Remove(filepath.Join(unitDir, name))
+}
+
+func (e *localExecutor) EnsureUnitDir(_ context.Context, unitDir string, perm os.FileMode) error {
+	return os.MkdirAll(unitDir, perm)
+}
+
+func (e *localExecutor) ListUnitFiles(_ context.Context, unitDir string) ([]string, error) {
+	entries, err := os.ReadDir(unitDir)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		names = append(names, entry.Name())
+	}
+	return names, nil
+}
+
+func (e *localExecutor) RuntimeEnv() ([]string, error) {
+	return quadletUserRuntimeEnv(), nil
+}
+
+func (e *localExecutor) MakeTempUnitDir(_ context.Context) (string, error) {
+	return os.MkdirTemp("", quadletValidateTempPrefix+"*")
+}
+
+func (e *localExecutor) RemoveUnitDir(_ context.Context, unitDir string) error {
+	return os.RemoveAll(unitDir)
+}
+
+func (e *localExecutor) QuadletGeneratorPath(_ context.Context) (string, error) {
+	return quadletGeneratorPath()
+}
+
+// MachineObserver observes the machine states reported by the selected
+// engine. The production wiring observes the engine machine observation
+// contract; hosted conformance fixtures inject recorded states so the real
+// machine endpoint validation runs without a live VM.
+type MachineObserver func(ctx context.Context) ([]MachineState, error)
+
+// MachineTransport executes unit and command operations inside the Podman
+// Machine VM selected by the endpoint binding. The transport is reached only
+// after the machine executor has validated the endpoint binding against the
+// observed machine state: an invalid endpoint fails with the typed
+// *hostplatform.Unsupported diagnosis and never performs a transport call.
+type MachineTransport interface {
+	// RunCommand executes a command inside the verified machine VM.
+	RunCommand(ctx context.Context, name string, args []string, env []string, input []byte) (string, error)
+
+	// EnsureUnitDir creates the unit directory and its parents inside the VM.
+	EnsureUnitDir(ctx context.Context, unitDir string, perm os.FileMode) error
+
+	// ReadUnitFile reads a unit file from inside the VM.
+	ReadUnitFile(ctx context.Context, unitDir, name string) ([]byte, error)
+
+	// WriteUnitFile writes a unit file inside the VM.
+	WriteUnitFile(ctx context.Context, unitDir, name string, content []byte, perm os.FileMode) error
+
+	// RemoveUnitFile removes a unit file inside the VM.
+	RemoveUnitFile(ctx context.Context, unitDir, name string) error
+
+	// ListUnitFiles lists the file names directly inside the unit directory.
+	ListUnitFiles(ctx context.Context, unitDir string) ([]string, error)
+
+	// MakeTempUnitDir creates a uniquely named temporary unit directory
+	// inside the VM and returns its path.
+	MakeTempUnitDir(ctx context.Context) (string, error)
+
+	// RemoveUnitDir removes a unit directory inside the VM, including
+	// everything inside it.
+	RemoveUnitDir(ctx context.Context, unitDir string) error
+
+	// GeneratorPath resolves the podman-system-generator executable inside
+	// the VM and returns its absolute path.
+	GeneratorPath(ctx context.Context) (string, error)
+}
+
+// NewMachineExecutor returns the provider-internal Podman Machine executor.
+// It realizes the same Quadlet seam as the local executor, but every unit
+// and command operation runs inside the selected machine VM through the
+// given transport. Before every VM operation the executor re-validates the
+// endpoint binding against the observed machine state with
+// ValidateMachineEndpoint: an invalid endpoint fails with the typed
+// *hostplatform.Unsupported diagnosis and performs no transport call. The
+// binding is never reinterpreted: discovery, ownership and endpoint
+// acceptance stay with the provider authority path in local_authority.go.
+func NewMachineExecutor(binding MachineEndpointBinding, observer MachineObserver, transport MachineTransport) (Executor, error) {
+	if observer == nil {
+		return nil, errors.New("a machine observer is required to validate the machine endpoint")
+	}
+	if transport == nil {
+		return nil, errors.New("a machine transport is required to run machine operations")
+	}
+	return &machineExecutor{binding: binding, observer: observer, transport: transport}, nil
+}
+
+// machineExecutor is the Executor implementation for a verified Podman
+// Machine endpoint. It adds no delivery semantics of its own: unit rendering,
+// lifecycle and resource handling stay with the existing Quadlet path, which
+// reaches the VM exclusively through this seam.
+type machineExecutor struct {
+	binding   MachineEndpointBinding
+	observer  MachineObserver
+	transport MachineTransport
+	unitDir   string
+}
+
+// validate is the single acceptance point before every VM operation. It
+// observes the machine states of the selected engine and runs the shared
+// ValidateMachineEndpoint check against the expected binding. Every
+// rejection is the typed machine endpoint diagnosis.
+func (e *machineExecutor) validate(ctx context.Context) error {
+	name := strings.TrimSpace(e.binding.MachineName)
+	if name == "" {
+		return machineEndpointUnsupported(
+			"the machine executor has no selected machine binding",
+			"select the machine endpoint before validating it",
+			"bind the Podman Target to one machine and retry",
+		)
+	}
+	states, err := e.observer(ctx)
+	if err != nil {
+		return machineEndpointUnsupported(
+			"machine observation failed: "+err.Error(),
+			"observe the machine states of the selected engine before validating its endpoint",
+			"verify the selected Target's engine and its machine support, then retry",
+		)
+	}
+	for i := range states {
+		if strings.TrimSpace(states[i].Name) == name {
+			return ValidateMachineEndpoint(&states[i], e.binding)
+		}
+	}
+	return machineEndpointUnsupported(
+		fmt.Sprintf("machine %q is not reported by the selected engine", name),
+		"observe the machine states of the selected engine before validating its endpoint",
+		"verify the selected machine exists and is running, then retry",
+	)
+}
+
+func (e *machineExecutor) RunCommand(ctx context.Context, name string, args []string, env []string, input []byte) (string, error) {
+	if err := e.validate(ctx); err != nil {
+		return "", err
+	}
+	return e.transport.RunCommand(ctx, name, args, env, input)
+}
+
+func (e *machineExecutor) UnitDir() (string, error) {
+	if e.unitDir != "" {
+		return e.unitDir, nil
+	}
+	owner := strings.TrimSpace(e.binding.Owner)
+	if owner == "" {
+		return "", errors.New("the machine executor has no machine owner")
+	}
+	// A Podman Machine is a Linux VM whose user home mirrors the machine
+	// owner; the rootless user Quadlet units live in ~/.config/containers/systemd.
+	// UnitDir is a pure path derivation and performs no VM call; the first VM
+	// operation still validates the endpoint binding.
+	return filepath.Join("/home", owner, ".config", "containers", "systemd"), nil
+}
+
+func (e *machineExecutor) ReadUnitFile(ctx context.Context, unitDir, name string) ([]byte, error) {
+	if err := e.validate(ctx); err != nil {
+		return nil, err
+	}
+	return e.transport.ReadUnitFile(ctx, unitDir, name)
+}
+
+func (e *machineExecutor) WriteUnitFile(ctx context.Context, unitDir, name string, content []byte, perm os.FileMode) error {
+	if err := e.validate(ctx); err != nil {
+		return err
+	}
+	return e.transport.WriteUnitFile(ctx, unitDir, name, content, perm)
+}
+
+func (e *machineExecutor) RemoveUnitFile(ctx context.Context, unitDir, name string) error {
+	if err := e.validate(ctx); err != nil {
+		return err
+	}
+	return e.transport.RemoveUnitFile(ctx, unitDir, name)
+}
+
+func (e *machineExecutor) EnsureUnitDir(ctx context.Context, unitDir string, perm os.FileMode) error {
+	if err := e.validate(ctx); err != nil {
+		return err
+	}
+	return e.transport.EnsureUnitDir(ctx, unitDir, perm)
+}
+
+func (e *machineExecutor) ListUnitFiles(ctx context.Context, unitDir string) ([]string, error) {
+	if err := e.validate(ctx); err != nil {
+		return nil, err
+	}
+	return e.transport.ListUnitFiles(ctx, unitDir)
+}
+
+func (e *machineExecutor) MakeTempUnitDir(ctx context.Context) (string, error) {
+	if err := e.validate(ctx); err != nil {
+		return "", err
+	}
+	return e.transport.MakeTempUnitDir(ctx)
+}
+
+func (e *machineExecutor) RemoveUnitDir(ctx context.Context, unitDir string) error {
+	if err := e.validate(ctx); err != nil {
+		return err
+	}
+	return e.transport.RemoveUnitDir(ctx, unitDir)
+}
+
+func (e *machineExecutor) QuadletGeneratorPath(ctx context.Context) (string, error) {
+	if err := e.validate(ctx); err != nil {
+		return "", err
+	}
+	return e.transport.GeneratorPath(ctx)
+}
+
+func (e *machineExecutor) RuntimeEnv() ([]string, error) {
+	// Commands inside the verified machine run in the machine's own session
+	// environment. The host ambient environment must not leak into the VM, so
+	// the executor reports no environment and the transport applies none.
+	return nil, nil
+}
+
+// CommandError captures failed command execution with context. ExitCode is
+// the process exit status; it is -1 when the command was terminated by a
+// signal. Callers that must distinguish "resource does not exist" (podman
+// exists exits 1) from real failures inspect ExitCode instead of treating
+// every command failure as missing.
+type CommandError struct {
+	Name     string
+	Args     []string
+	ExitCode int
+	Stderr   string
+	Err      error
+}
+
+func (e *CommandError) Error() string {
+	if e.Stderr != "" {
+		return e.Name + " " + strings.Join(e.Args, " ") + ": " + e.Stderr
+	}
+	return e.Name + " " + strings.Join(e.Args, " ") + ": " + e.Err.Error()
+}
+
+func (e *CommandError) Unwrap() error {
+	return e.Err
+}
+
+// packageExecutor is the default executor for Quadlet operations.
+// It can be replaced in tests to capture or mock command execution.
+var packageExecutor Executor = newLocalExecutor()

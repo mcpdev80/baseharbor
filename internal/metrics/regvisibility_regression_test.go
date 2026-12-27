@@ -63,7 +63,7 @@ func appTargetFileNameForID(id string) string {
 		return ""
 	}
 	m := application.New(parts[0], parts[1], false, false, false)
-	return applicationTargetPrefix + targetFileName(m, parts[2])
+	return targetFileName(m, parts[2])
 }
 
 // TestRegVisibilityApplicationNamedProviderIsDisjoint pins finding #1: a valid
@@ -105,7 +105,7 @@ func TestRegVisibilityApplicationNamedProviderIsDisjoint(t *testing.T) {
 			}
 			if group.Labels["baseharbor_application"] != "provider" ||
 				group.Labels["baseharbor_environment"] != "dev" ||
-				group.Labels["baseharbor_source"] != appID {
+				group.Labels["baseharbor_source"] != "api" {
 				t.Fatalf("%s missing required baseharbor labels: %#v", name, group.Labels)
 			}
 		case strings.HasPrefix(name, "provider--"), strings.HasPrefix(name, "provider-secure--"):
@@ -626,11 +626,11 @@ func globSelects(t *testing.T, cfg, jobName, targetFileName string) bool {
 
 // globMatch reports whether a single emitted /etc/prometheus/targets/<glob>
 // string would select a file with the given base name under the named job. The
-// application job selects application--<app>--<env>--<src>.json files (three
-// "--" delimited segments after the application-- prefix); the provider job
-// selects provider--<hash>.json files; the secure-provider job selects the
-// exact provider-secure--<hash>.json file. The match is a real glob/substring
-// match against the emitted pattern, never a hardcoded job-name shortcut.
+// application job selects the canonical application--<app>--<env>--<src>.json
+// room (application--*.json); the provider job selects provider--<hash>.json
+// files; the secure-provider job selects the exact provider-secure--<hash>.json
+// file. The match is a real glob/substring match against the emitted pattern,
+// never a hardcoded job-name shortcut.
 func globMatch(t *testing.T, jobName, glob, fileName string) bool {
 	const targetsPrefix = "/etc/prometheus/targets/"
 	// Only target globs can match target files; runtime-target globs live
@@ -643,8 +643,8 @@ func globMatch(t *testing.T, jobName, glob, fileName string) bool {
 	// non-empty run of characters") into a regular expression and match the
 	// bare filename against it. A * is anchored to the surrounding literal
 	// segments, so provider--*.json only matches provider--<hash>.json and
-	// application--*--*--*.json only matches an application-- file with the
-	// expected segment shape — a wrong glob is a real, detectable mismatch.
+	// application--*.json only matches the canonical application-- target room —
+	// a wrong glob is a real, detectable mismatch.
 	re, err := regexp.Compile("^" + translateGlob(relGlob) + "$")
 	if err != nil {
 		tForGlob(t, err)

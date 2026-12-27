@@ -143,6 +143,26 @@ func inspectControlPlaneDoctor(ctx context.Context) (controlPlaneDoctorReport, e
 	result.Ready = result.Ready && !controlPlaneNotDeployed(checks)
 	return result, nil
 }
+
+// hostSupportCheck is the Doctor's honest host-OS support claim, matching
+// docs/reference/platform-support.md (card 0429-006). Linux is the supported
+// runtime host. Darwin is a published, portability-verified client host; macOS
+// runtime qualification is deferred to core-884 and is recorded as such in the
+// matrix. Native Windows has no BaseHarbor release binary (goreleaser builds
+// linux and darwin only), so it fails closed toward the supported WSL2 Linux
+// guest path instead of claiming support.
+func hostSupportCheck(goos, goarch string) health.Check {
+	message := goos + "/" + goarch
+	switch goos {
+	case "linux", "darwin":
+		return health.Check{Name: "os", OK: true, Message: message}
+	case "windows":
+		return health.Check{Name: "os", OK: false, Message: message + "; native Windows is not a supported BaseHarbor host; run baha inside a WSL2 Linux guest"}
+	default:
+		return health.Check{Name: "os", OK: false, Message: message + "; not a supported BaseHarbor host"}
+	}
+}
+
 func controlPlaneNotDeployed(checks []health.Check) bool {
 	for _, check := range checks {
 		if check.Name == "core-deployment" && check.OK {
@@ -155,7 +175,7 @@ func collectControlPlaneDoctorChecks(ctx context.Context) []health.Check {
 	// health.Doctor includes legacy default-local runtime probes. Drop those
 	// and use only the effective Target's owned runtime for provider readiness.
 	// This prevents a healthy named Core from being marked FAILED by empty local.
-	checks := []health.Check{{Name: "os", OK: goruntime.GOOS == "linux" || goruntime.GOOS == "darwin" || goruntime.GOOS == "windows", Message: goruntime.GOOS + "/" + goruntime.GOARCH}}
+	checks := []health.Check{hostSupportCheck(goruntime.GOOS, goruntime.GOARCH)}
 	target, targetErr := effectiveTarget(ctx)
 	if targetErr != nil {
 		return append(checks, health.Check{Name: "target-selection", OK: false, Message: targetErr.Error()})

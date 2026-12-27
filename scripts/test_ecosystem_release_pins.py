@@ -189,11 +189,18 @@ gh() {
       'api --paginate') printf '%s\n' '[]' ;;
       'release view')
         test -f "$RUNNER_TEMP/created" || return 1
-        printf '{"tagName":"v0.4.28","isDraft":%s,"isPrerelease":false}\n' "$DRAFT" ;;
-      'release create') touch "$RUNNER_TEMP/created" ;;
+        printf '{"tagName":"%s","isDraft":%s,"isPrerelease":false}\n' "$TAG" "$DRAFT" ;;
+      'release create')
+        if [ "$TAG" = v0.4.29 ]; then
+            [[ " $* " == *' dist/baseharbor_darwin_amd64.tar.gz '* && " $* " == *' dist/baseharbor_darwin_arm64.tar.gz '* ]] || return 1
+        fi
+        touch "$RUNNER_TEMP/created" ;;
       'release download')
         mkdir -p "${@: -1}"
         cp dist/* "${@: -1}"
+        if [ "$OMIT_DARWIN" = true ]; then
+            rm -- "${@: -1}/baseharbor_darwin_arm64.tar.gz"
+        fi
         if [ "$CORRUPT" = true ]; then
             printf 'corrupted' > "${@: -1}/baseharbor_linux_arm64.tar.gz"
         fi ;;
@@ -203,22 +210,31 @@ gh() {
 """
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            for initial, draft, corrupt, expected in (
-                    (False, False, False, True), (False, False, True, False),
-                    (True, False, False, True), (True, True, False, False)):
-                with self.subTest(existing=initial, draft=draft, corrupt=corrupt):
+            for tag, initial, draft, corrupt, snapshot_darwin, omit_darwin, expected in (
+                    ('v0.4.28', False, False, False, False, False, True),
+                    ('v0.4.28', False, False, True, False, False, False),
+                    ('v0.4.28', True, False, False, False, False, True),
+                    ('v0.4.28', True, True, False, False, False, False),
+                    ('v0.4.29', False, False, False, True, False, True),
+                    ('v0.4.29', False, False, False, False, False, False),
+                    ('v0.4.29', True, False, False, True, True, False)):
+                with self.subTest(tag=tag, existing=initial, draft=draft, corrupt=corrupt,
+                                  snapshot_darwin=snapshot_darwin, omit_darwin=omit_darwin):
                     case = pathlib.Path(tempfile.mkdtemp(dir=root))
                     dist = case / 'dist'
                     dist.mkdir()
                     names = ['baseharbor_linux_amd64.tar.gz', 'baseharbor_linux_arm64.tar.gz']
+                    if snapshot_darwin:
+                        names += ['baseharbor_darwin_amd64.tar.gz', 'baseharbor_darwin_arm64.tar.gz']
                     for name in names:
                         (dist / name).write_bytes(name.encode())
                     (dist / 'checksums.txt').write_bytes(subprocess.check_output(['sha256sum', *names], cwd=dist))
                     if initial:
                         (case / 'created').touch()
-                    env = {**os.environ, 'TAG': 'v0.4.28', 'RUNNER_TEMP': str(case),
+                    env = {**os.environ, 'TAG': tag, 'RUNNER_TEMP': str(case),
                            'GITHUB_REPOSITORY': 'owner/project', 'DRAFT': str(draft).lower(),
-                           'CORRUPT': str(corrupt).lower()}
+                           'CORRUPT': str(corrupt).lower(),
+                           'OMIT_DARWIN': str(omit_darwin).lower()}
                     result = subprocess.run(['bash', '-c', fake_gh + script], cwd=case, env=env, capture_output=True)
                     self.assertEqual(result.returncode == 0, expected, result.stderr)
 
@@ -275,6 +291,69 @@ gh() {
             completed = subprocess.run(['bash', '-euo', 'pipefail', '-c', finalizer],
                 env={**os.environ, 'JOB_RESULTS':json.dumps(candidate)}, capture_output=True, text=True)
             self.assertNotEqual(completed.returncode, 0, missing)
+
+    def test_v0429_qualification_requires_both_lifecycle_results_and_platform_jobs(self):
+        finalizer = self.jobs['checks']['steps'][0]['run'].replace(
+            '${{ inputs.qualify }}', 'true')
+        outputs = dict.fromkeys((
+            'adoption_count', 'static_count', 'heavy_docker_count', 'heavy_podman_count',
+            'ha_docker_count', 'ha_podman_count', 'journey_count',
+        ), '0')
+        outputs.update(dict.fromkeys((
+            'format_required', 'tests_required', 'docs_execute', 'workflow_execute',
+            'demo_reporting_required', 'perses_required', 'lifecycle_service_stop',
+        ), 'false'))
+        outputs.update(dict.fromkeys((
+            'integration', 'coreless_docker', 'coreless_podman', 'heavy_docker', 'heavy_podman',
+        ), '[]'))
+        outputs['tag'] = 'v0.4.29'
+        for runtime in ('docker', 'podman'):
+            outputs[f'light_{runtime}_count'] = '1'
+            outputs[f'light_{runtime}'] = json.dumps([
+                {'runtime': runtime, 'gate': 'lifecycle', 'reuse_from': ''},
+            ])
+        platform = {
+            'darwin-build-vet', 'darwin-native-conformance',
+            'darwin-candidate-archive-install-update', 'windows-boundary-conformance',
+            'wsl2-dev-local', 'wsl2-dev-remote', 'linux-arm64-runtime', 'host-trust-owned-e2e',
+        }
+        outputs['platform_checks'] = json.dumps(sorted(platform))
+        gate = 'native/docker/data-capabilities'
+        outputs['native_checks'] = json.dumps([gate])
+        outputs['release_native_matrix'] = json.dumps([
+            {'runtime': 'docker', 'id': gate, 'covers': gate,
+             'core_capability_tests_also_selected': 'false'},
+        ])
+        required = {key.replace('-', '_') for key in platform} | {
+            'source', 'runtime_candidate', 'runtime_attestation', 'runtime_light_gates',
+            'runtime_heavy_gates', 'ha_groups', 'runtime_light_gates_docker',
+            'runtime_light_gates_podman', 'release_native_selected', 'wsl2_dev_local_rootfs',
+        }
+        jobs = {key: {'result': 'success' if key in required else 'skipped'}
+                for key in self.jobs['checks']['needs']}
+        jobs['source']['outputs'] = outputs
+
+        def run(candidate):
+            return subprocess.run(['bash', '-euo', 'pipefail', '-c', finalizer],
+                                  env={**os.environ, 'JOB_RESULTS': json.dumps(candidate)},
+                                  capture_output=True, text=True)
+
+        completed = run(jobs)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        for key in ('runtime_attestation', 'runtime_light_gates_podman',
+                    'release_native_selected', 'wsl2_dev_local_rootfs', 'wsl2_dev_local'):
+            with self.subTest(skipped=key):
+                candidate = copy.deepcopy(jobs)
+                candidate[key]['result'] = 'skipped'
+                self.assertIn(f'{key}: expected success, got skipped', run(candidate).stderr)
+        candidate = copy.deepcopy(jobs)
+        candidate['source']['outputs']['light_podman'] = json.dumps([
+            {'runtime': 'podman', 'gate': 'lifecycle', 'reuse_from': '123'},
+        ])
+        self.assertIn('lifecycle gate requires actual execution: podman', run(candidate).stderr)
+        candidate = copy.deepcopy(jobs)
+        candidate['source']['outputs']['platform_checks'] = json.dumps(sorted(platform | {'undefined'}))
+        self.assertIn('missing executable platform obligations: undefined', run(candidate).stderr)
 
     def test_standalone_greenfield_workflow_has_eight_real_cli_cells(self):
         workflow = yaml.safe_load((self.source / '.github/workflows/nextjs-greenfield-e2e.yml').read_text())

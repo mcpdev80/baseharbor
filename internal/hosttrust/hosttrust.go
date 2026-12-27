@@ -438,26 +438,11 @@ func saveState(stateDir string, state State) error {
 	return nil
 }
 
+// systemTrusted observes the host trust verdict for a parsed certificate.
+// The real pool verification lives behind the systemTrustVerifier seam in
+// hostboundary.go so focused tests can observe trust status deterministically.
 func systemTrusted(cert *x509.Certificate) (bool, error) {
-	roots, err := x509.SystemCertPool()
-	if err != nil {
-		return false, fmt.Errorf("load system trust store: %w", err)
-	}
-	if roots == nil {
-		return false, nil
-	}
-	_, err = cert.Verify(x509.VerifyOptions{
-		Roots:     roots,
-		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-	})
-	if err == nil {
-		return true, nil
-	}
-	var unknown x509.UnknownAuthorityError
-	if errors.As(err, &unknown) {
-		return false, nil
-	}
-	return false, nil
+	return systemTrustVerifier(cert)
 }
 
 type systemBackend struct {

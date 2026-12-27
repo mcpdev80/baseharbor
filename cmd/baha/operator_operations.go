@@ -47,14 +47,19 @@ func inspectOperatorIdentity(ctx context.Context, environment string) (operatorI
 	if err != nil {
 		return result, machine.Wrap(machine.ErrorAuthenticationFailed, err, machine.CanonicalAuthenticationNext(), false)
 	}
-	// An operator on the owning Core can inspect their own verified session
-	// before other CLI operations have a tenant membership resolver. This is
-	// an identity read only; it creates no tenant context or operation grant.
+	// The standalone CLI can report its own OIDC session on the owning
+	// Core or an enrolled workstation. This read grants no operations and
+	// does not substitute a workstation certificate for the human identity.
 	transport, _ := ctx.Value(localInvocationKey{}).(string)
 	_, scoped := tenancy.FromContext(ctx)
 	managed := ctx.Value(coreAuthorityContextKey{}) != nil
-	if transport == "cli" && !scoped && !managed && cfg.Provider == "managed-keycloak" {
-		if _, err := initialOperatorLocalCoreFiles(ctx, target); err == nil {
+	if transport == "cli" && !scoped && !managed {
+		selfIdentity := remoteCoreTarget(target)
+		if !selfIdentity && cfg.Provider == "managed-keycloak" {
+			_, coreErr := initialOperatorLocalCoreFiles(ctx, target)
+			selfIdentity = coreErr == nil
+		}
+		if selfIdentity {
 			result.Actor = machine.ActorRef{Mode: "authenticated", Issuer: principal.Issuer, Subject: principal.Subject, Assurance: principal.Assurance, Methods: principal.Methods}
 			return result, nil
 		}

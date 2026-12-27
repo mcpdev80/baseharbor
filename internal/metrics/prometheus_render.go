@@ -86,8 +86,19 @@ func targetFilePrefix(m application.Manifest) string {
 	return m.Name + "--" + m.Environment + "--"
 }
 
+// targetFileName is the single canonical application-class Prometheus target
+// filename: application--<app>--<env>--<source>.json. The application-- prefix
+// is structurally disjoint from the provider target family
+// ("provider--"/"provider-secure--"). Registration
+// (runtimePrometheusRealization.RegisterTarget), registry projection
+// (syncProviderTargets/writeApplicationTargetFile), the desired-set/prune
+// reconciliation (DesiredTargetFiles, pruneApplicationTargetsFromFiles), the
+// legacy migration and the baseharbor-applications file-SD selector all derive
+// the application-class identity through this one function, so repeated
+// registration/projection converge on exactly one canonical target file per
+// application/environment/source.
 func targetFileName(m application.Manifest, source string) string {
-	return targetFilePrefix(m) + source + ".json"
+	return applicationTargetPrefix + targetFilePrefix(m) + source + ".json"
 }
 
 func providerComposeYAML(placement Placement, registrations []sourceRegistration) string {
@@ -239,7 +250,7 @@ scrape_configs:
   - job_name: baseharbor-applications
     file_sd_configs:
       - files:
-          - /etc/prometheus/targets/*--*--*.json
+          - /etc/prometheus/targets/application--*.json
 `)
 	for i, registration := range registrations {
 		if registration.RuntimeVolume == "" {

@@ -18,6 +18,69 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 )
 
+// TestManagedLokiJournaldProvisionFailsFastWithoutJournalGIDDelegation pins
+// the corrected failure behavior for the reproduced Podman startup fault: when
+// the host journal GID is not delegated as a subordinate GID, rootless Podman
+// cannot map the systemd-journal group into the Alloy collector and the unit
+// fails immediately. Provisioning must reject with that exact cause before any
+// provider work instead of consuming the Quadlet start budget with an opaque
+// deadline error.
+func TestManagedLokiJournaldProvisionFailsFastWithoutJournalGIDDelegation(t *testing.T) {
+	if os.Getenv("BASEHARBOR_LOGS_INTEGRATION") != "1" {
+		t.Skip("set BASEHARBOR_LOGS_INTEGRATION=1 for real Docker/Podman Loki acceptance")
+	}
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("BASEHARBOR_TEST_RUNTIME")), "podman") {
+		t.Skip("journald collection is the Podman runtime path")
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root does not require subordinate GID delegation")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	compose, err := testruntime.Resolve(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(application.LogsEnabledEnv, "true")
+	// No subordinate mapping realistically delegates a GID this high, so the
+	// rejection is deterministic on any correctly isolated host.
+	t.Setenv("BASEHARBOR_SYSTEMD_JOURNAL_GID", "4294967290")
+
+	m := application.WithLogsCollection(application.New("logs-acceptance", "test", false, false, false), "application")
+	driver := logs.NewDriver(compose, m, serviceissuer.New(t))
+	resource := capability.Resource{Application: m.Name, Kind: capability.Logs, Name: "api", Provider: capability.ProviderLoki}
+	binding := capability.Binding{
+		Resource: resource,
+		Workload: "service/api",
+		Logs:     &capability.LogsBinding{Direction: "collect", Format: "syslog-rfc5424", Service: "api"},
+	}
+	if err := driver.Preflight(ctx, resource, binding); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	err = driver.Provision(ctx, resource, binding)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("provision accepted an undelegated journal GID")
+	}
+	if !strings.Contains(err.Error(), "4294967290") || !strings.Contains(err.Error(), "delegated") {
+		t.Fatalf("provision error lost the delegation cause: %v", err)
+	}
+	if elapsed > 15*time.Second {
+		t.Fatalf("provision consumed %s before rejecting the undelegated journal GID", elapsed)
+	}
+	placement, err := logs.PlacementFor(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(placement.Dir); !os.IsNotExist(statErr) {
+		t.Fatalf("rejected provisioning changed provider state: %v", statErr)
+	}
+}
+
 func TestManagedLokiIngestsRealComposeWorkloadLogs(t *testing.T) {
 	if os.Getenv("BASEHARBOR_LOGS_INTEGRATION") != "1" {
 		t.Skip("set BASEHARBOR_LOGS_INTEGRATION=1 for real Docker/Podman Loki acceptance")

@@ -63,10 +63,11 @@ func runCoreOnlyBootstrapRuntime(t *testing.T, role coreinstallation.MachineRole
 
 func runCoreOnlyBootstrapRuntimeWithHA(t *testing.T, role coreinstallation.MachineRole, ha bool) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(testOperatorContext(t.Context()), 12*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
+	var stateRoot string
 	if os.Getenv("BASEHARBOR_FINAL_BUG_ACCEPTANCE") == "1" {
-		t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+		stateRoot = t.TempDir()
 	}
 	// Bootstrap must begin without an installation identity. The ordinary target
 	// helper seeds a ready owner for managed-deployment tests, which makes a real
@@ -75,7 +76,7 @@ func runCoreOnlyBootstrapRuntimeWithHA(t *testing.T, role coreinstallation.Machi
 	if runtimeProvider == "" {
 		runtimeProvider = "docker"
 	}
-	target := configureIsolatedEmptyRuntimeTarget(t, isolatedTargetName(t), runtimeProvider)
+	target := configureIsolatedEmptyRuntimeTargetWithStateRoot(t, isolatedTargetName(t), runtimeProvider, stateRoot)
 	t.Chdir(t.TempDir()) // Deliberately no repository or application contract.
 	runtime, err := detectRuntimeForTarget(ctx, target)
 	if err != nil {
@@ -135,6 +136,13 @@ func runCoreOnlyBootstrapRuntimeWithHA(t *testing.T, role coreinstallation.Machi
 	if _, err := installCore(firstStart, strings.NewReader(""), io.Discard, opts); err == nil {
 		t.Fatal("an established Core accepted bootstrap authority without an operator")
 	}
+	preEnrollment, err := inspectControlPlane(firstStart)
+	if err != nil || !preEnrollment.Ready || preEnrollment.Installation != nil || len(preEnrollment.Running) != 0 {
+		t.Fatalf("local pre-enrollment inspection must expose only Core readiness: %+v %v", preEnrollment, err)
+	}
+	// The remaining runtime checks use the standard managed-operation test
+	// actor after proving the independent local bootstrap boundary above.
+	ctx = testOperatorContext(withTargetOverride(ctx, target.Name))
 	report, err := inspectControlPlane(ctx)
 	if err != nil || !report.Ready || report.Installation == nil || report.Installation.ID != first.ID {
 		t.Fatalf("independent inspection failed: %+v %v", report, err)
@@ -265,14 +273,7 @@ done
 		runFinalBugRuntimeRegression(t, ctx, target, opts)
 	}
 	if role == coreinstallation.Development && os.Getenv("BASEHARBOR_BUG_HUNT_LIFECYCLE_ACCEPTANCE") == "1" {
-		// Application Doctor reads the target policy as well as the verified
-		// fixture operator. Core bootstrap itself still begins with empty state.
-		operator := operatorauth.TestOperatorPrincipal()
-		if err := deployment.SetOperatorAuthForTargetEnvironment(target.Name, "dev", deployment.OperatorAuthEnvironmentConfig{
-			Provider: "external-oidc", Issuer: operator.Issuer, ClientID: "cli-test",
-		}); err != nil {
-			t.Fatalf("configure isolated application doctor operator policy: %v", err)
-		}
+		configureRuntimeIntegrationTestOperatorAuth(t)
 		runManagedProviderOnlyReadinessRegression(t, ctx)
 		runManagedReadinessAndBackupRegression(t, ctx)
 		runGeneratedSecretDeliveryRegression(t, ctx)
@@ -668,7 +669,7 @@ func runGeneratedSecretDeliveryRegression(t *testing.T, ctx context.Context) {
 	if err := runWithIOAsTestOperator(ctx, []string{"app", "data", "secrets", "set", "API_TOKEN", "--file", secretPath}, &output, &output); err != nil {
 		t.Fatalf("supply required managed secret: %v\n%s", err, output.String())
 	}
-	if err := runWithIOAsTestOperator(preparedCoreBootstrapFixtureConsent(t, ctx), []string{"app", "up", "--yes"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up", "--yes"}, &output, &output); err != nil {
 		t.Fatalf("resume generated application: %v\n%s", err, output.String())
 	}
 	status, err := collectApplicationStatus(ctx, application.DefaultStore(), nil)
@@ -760,6 +761,20 @@ func TestGeneratedBootstrapConsentRetainsCurrentIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
+	verifyPreparedBootstrapFixtureConsent(t)
+}
+
+func TestProviderOnlyBootstrapConsentRetainsCurrentIntent(t *testing.T) {
+	configureTestTarget(t)
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), string(capability.ScopeShared))
+	t.Chdir(t.TempDir())
+	manifest := application.New("provider-only-readiness", "dev", true, false, false)
+	mustWriteInitializedAuthoredManifest(t, application.RepositoryManifestName, manifest)
+	verifyPreparedBootstrapFixtureConsent(t)
+}
+
+func verifyPreparedBootstrapFixtureConsent(t *testing.T) {
+	t.Helper()
 	ctx := machineNoninteractiveContext(testOperatorContext(t.Context()))
 	beforeInitialization := coreBootstrapFixtureConsent(t, ctx)
 	consent := preparedCoreBootstrapFixtureConsent(t, ctx)
@@ -777,10 +792,10 @@ func TestGeneratedBootstrapConsentRetainsCurrentIntent(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := revalidateApplicationProviderIntent(ctx, resolved); err != nil {
-			t.Fatalf("unchanged generated intent: %v", err)
+			t.Fatalf("unchanged prepared intent: %v", err)
 		}
 		if err := authorizeApplicationProviderChanges(consent, resolved, nil, &bytes.Buffer{}); err != nil {
-			t.Fatalf("unchanged generated consent: %v", err)
+			t.Fatalf("unchanged prepared consent: %v", err)
 		}
 	}
 }

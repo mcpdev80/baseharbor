@@ -52,6 +52,9 @@ func collectMachineApplicationList(ctx context.Context, input machineApplication
 		Deployments:     make([]machineDeploymentSummary, 0, len(items)),
 	}
 	for _, item := range items {
+		if input.Environment != "" && item.Identity.Environment != input.Environment {
+			continue
+		}
 		result.Deployments = append(result.Deployments, machineDeploymentSummary{
 			ContractVersion: machine.ContractVersion,
 			DeploymentID:    item.Identity.DeploymentID,

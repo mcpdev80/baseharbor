@@ -181,6 +181,7 @@ func registerCanonicalPlatformAndEnrollment(root *cli.Command) {
 	remote := registeredCLICommand(root, []string{"platform", "remote"})
 	remote.Children = append(remote.Children,
 		platformRemoteConnectCommand(),
+		remoteOffboardCommand(),
 		&cli.Command{
 			Name: "status", CompatibilityPath: "baha status", Summary: "Show the selected remote Core state",
 			Usage: "baha platform remote status [-o json]",

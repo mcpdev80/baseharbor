@@ -81,6 +81,15 @@ type sharedPostgresResource struct {
 	Database            string `json:"database"`
 	Username            string `json:"username"`
 	CredentialReference string `json:"credential_reference"`
+	// BackupUsername and BackupCredentialReference identify the server-side,
+	// database-scoped backup authority for this registered database. The
+	// ordinary runtime role above must never become the backup principal:
+	// backup reads go through this restricted authority, which holds only
+	// read access to its bound database. Both fields are absent in state
+	// written before this authority existed; consumers must fail closed and
+	// require a reconcile instead of falling back to the runtime role.
+	BackupUsername            string `json:"backup_username,omitempty"`
+	BackupCredentialReference string `json:"backup_credential_reference,omitempty"`
 }
 
 type SharedPostgresResourceObservation struct {
@@ -302,6 +311,13 @@ func ReconcileSharedBackends(ctx context.Context, compose bhruntime.RuntimeProvi
 				if err := bhruntime.EnsureCoreSQLConsumer(ctx, compose, core, resource.Database, resource.Username, password, "baseharbor:shared:application:"+appKey+":"+resource.Database); err != nil {
 					return false, err
 				}
+				backupPassword, err := readSharedBackendCredential(shared.Dir, resource.BackupCredentialReference)
+				if err != nil {
+					return false, fmt.Errorf("load shared SQL backup credential for %s: %w", resource.Database, err)
+				}
+				if err := ensureCoreSharedPostgresBackupAuthority(ctx, compose, core, resource, backupPassword); err != nil {
+					return false, err
+				}
 			}
 		} else {
 			if err := waitSharedPostgresReady(ctx, compose, shared, state.Environment); err != nil {
@@ -383,10 +399,20 @@ func reconcileSharedPostgresConfig(ctx context.Context, compose bhruntime.Runtim
 		if err != nil {
 			return err
 		}
+		// The backup authority is a separate server-side principal for this
+		// database only. Its credential stays in the protected shared backend
+		// state directory and never enters the application runtime values: the
+		// ordinary runtime role must not become the backup principal.
+		backupRef, err := ensureSharedPostgresCredential(dir, sharedBackendApplicationKey(m)+"-backup", instance)
+		if err != nil {
+			return err
+		}
 		resource := sharedPostgresResource{
-			Database:            database,
-			Username:            username,
-			CredentialReference: ref,
+			Database:                  database,
+			Username:                  username,
+			CredentialReference:       ref,
+			BackupUsername:            sharedPostgresBackupRoleName(m, instance),
+			BackupCredentialReference: backupRef,
 		}
 		app.SQL[instance] = resource
 		values[postgresRuntimeKey(instance, "DB")] = database

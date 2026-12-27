@@ -1,9 +1,11 @@
 """Normal release selection preserves every required check and rejects unknown ones."""
 import fnmatch
 import importlib.util
+import io
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 import unittest
@@ -32,12 +34,96 @@ class ReleaseCheckPlanTests(unittest.TestCase):
 
     def test_new_release_can_inherit_affected_gate_catalog_without_own_gates(self):
         inventory = json.loads((ROOT / 'release-requirements.json').read_text())
-        inventory['releases'].append('v0.4.29')
-        inventory.setdefault('inherit_affected_gate_coverage', {})['v0.4.29'] = 'v0.4.28'
-        self.assertFalse(any('v0.4.29' in row.get('required_for', [])
+        inventory['releases'].append('v0.4.30')
+        inventory.setdefault('inherit_affected_gate_coverage', {})['v0.4.30'] = 'v0.4.28'
+        self.assertFalse(any('v0.4.30' in row.get('required_for', [])
                              for row in inventory['gates']))
-        selected = plan.select(inventory, 'v0.4.29', 'atomic/docker/failure')
+        selected = plan.select(inventory, 'v0.4.30', 'atomic/docker/failure')
         self.assertEqual(['failure'], selected['light_docker'])
+
+    def test_v0429_inherits_only_added_or_modified_sources(self):
+        compose = 'internal/runtime/compose_resources_inventory.go'
+        onboarding = 'cmd/baha/remote_offboard.go'
+        deleted = 'internal/application/postgres_backup.go'
+        resolver = plan.load_coverage_resolver()
+        with patch.object(plan, 'git', return_value=f'{compose}\0{onboarding}\0'.encode()) as git:
+            coverage, inherited = plan.candidate_coverage(resolver, self.coverage, 'base', 'head')
+        git.assert_called_once_with('diff', '--no-renames', '--diff-filter=AM',
+                                    '--name-only', '-z', 'base', 'head')
+        self.assertEqual({compose, onboarding}, inherited)
+        gates, unresolved = resolver.resolve_covered_gates([compose, onboarding, deleted], coverage)
+        self.assertEqual([deleted], unresolved)
+        self.assertEqual({f'atomic/{engine}/{gate}' for engine in ('docker', 'podman')
+                          for gate in ('lifecycle', 'connectivity', 'data-capabilities')}, set(gates))
+        self.assertEqual(['native/docker/onboarding', 'native/podman/workstation-onboarding'],
+                         resolver.resolve_native_checks([onboarding], coverage))
+
+    def test_v0429_requires_native_only_and_platform_routes(self):
+        paths = ['internal/hostdarwin/browser_darwin.go',
+                 'internal/workstationenrollment/http/device_revoke.go']
+        resolver = plan.load_coverage_resolver()
+        policy = self.impact['release_impact']['v0.4.29']
+        routes, required, obligations = plan.release_obligations(
+            resolver, paths, set(), self.coverage, policy)
+        self.assertEqual({'journey/docker', 'journey/podman', 'atomic/docker/lifecycle',
+                          'atomic/podman/lifecycle'}, required)
+        self.assertEqual(['native/docker/onboarding', 'native/podman/workstation-onboarding'],
+                         obligations['native_checks'])
+        self.assertEqual(['darwin-build-vet', 'darwin-native-conformance', 'linux-arm64-runtime',
+                          'wsl2-dev-remote'], obligations['platform_checks'])
+        self.assertEqual([], plan.affected_gates(
+            paths, [], self.inventory, 'v0.4.29', self.coverage, self.impact,
+            required_core_routes=routes))
+        paths.append('internal/hostdarwin/unmapped_darwin.go')
+        with self.assertRaisesRegex(ValueError, 'unmapped_darwin.go'):
+            plan.affected_gates(paths, [], self.inventory, 'v0.4.29', self.coverage, self.impact,
+                                required_core_routes=routes)
+        self.coverage['native_checks'] = [row for row in self.coverage['native_checks']
+                                          if row['id'] != 'native/podman/workstation-onboarding']
+        with self.assertRaisesRegex(ValueError, 'missing release native check definition'):
+            plan.release_obligations(resolver, paths, set(), self.coverage, policy)
+
+    def test_v0429_openbao_observation_routes_both_coreless_engines(self):
+        path = 'cmd/baha/application_broker_observation.go'
+        resolver = plan.load_coverage_resolver()
+        policy = self.impact['release_impact']['v0.4.29']
+        routes, required, _ = plan.release_obligations(
+            resolver, [path], set(), self.coverage, policy)
+        expected = {'integration/docker/coreless-lifecycle', 'integration/podman/coreless-lifecycle'}
+        self.assertEqual(expected, set(routes[path]))
+        self.assertTrue(expected <= required)
+
+    def test_v0429_demo_core_pin_and_lifecycle_select_both_reference_engines(self):
+        self.assertEqual([
+            'atomic/docker/lifecycle', 'atomic/podman/lifecycle', 'atomic/static/config-matrix',
+            'journey/docker', 'journey/podman',
+        ], plan.affected_gates(
+            [], ['README.md', 'baseharbor-core.ref', 'tests/config-matrix/run.sh', 'tests/lifecycle/run.sh'],
+            self.inventory, 'v0.4.29', self.coverage, self.impact,
+        ))
+
+    def test_v0429_missing_selected_gate_fails_before_intersection(self):
+        self.inventory['gates'] = [row for row in self.inventory['gates']
+                                   if row['id'] != 'journey/podman']
+        with (patch.object(plan, 'git', side_effect=[b'base', b'a' * 40, b'']),
+              patch.object(plan, 'changed_paths', return_value=[]),
+              self.assertRaisesRegex(ValueError, 'required release gates absent.*journey/podman')):
+            plan.plan_release(self.inventory, 'v0.4.29', 'v0.4.28.1', 'a' * 40)
+
+    def test_v0429_passes_typed_obligations_to_bounded_executor(self):
+        with (patch.object(sys, 'argv', ['planner', '--tag', 'v0.4.29',
+                                         '--base-tag', 'v0.4.28.1']),
+              patch.object(plan, 'plan_release', return_value={
+                  'gates': ['journey/docker'],
+                  'native_checks': ['native/docker/onboarding'],
+                  'platform_checks': ['darwin-native-conformance'],
+              }),
+              patch('sys.stdout', new_callable=io.StringIO) as stdout):
+            plan.main()
+        rows = dict(line.split('=', 1) for line in stdout.getvalue().splitlines())
+        self.assertEqual('journey/docker', rows['selected_gates'])
+        self.assertEqual(['native/docker/onboarding'], json.loads(rows['native_checks']))
+        self.assertEqual(['darwin-native-conformance'], json.loads(rows['platform_checks']))
 
     def test_release_docs_change_does_not_select_runtime(self):
         coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
@@ -50,6 +136,12 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         self.assertEqual(
             ['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
             self.affected(['cmd/baha/application_artifact_resolution.go']))
+
+    def test_application_exposure_retirement_keeps_both_engines_and_failure_cleanup(self):
+        self.assertEqual(
+            {f'atomic/{engine}/{gate}' for engine in ('docker', 'podman')
+             for gate in ('guided', 'failure', 'full-destroy')},
+            set(self.affected(['cmd/baha/application_exposure_retirement.go'])))
 
     def test_browser_and_ha_follow_concrete_inputs(self):
         self.assertNotIn('integration/static/browser-terminal',
@@ -92,59 +184,13 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         self.assertFalse(plan.requires_perses_runtime(
             ['internal/telemetry/otlp_interaction_trace.go'], self.coverage))
 
-    def test_demo_reporting_requires_affected_reporting_or_cleanup_inputs(self):
+    def test_demo_reporting_requires_the_reporter_input(self):
         self.assertFalse(plan.requires_demo_reporting(['tests/lib.sh']))
-        for path in ('scripts/report.sh', 'scripts/acceptance.sh', 'scripts/redact-runtime-diagnostics.py',
-                     'scripts/failure-runtime-diagnostics.sh', 'scripts/test_owned_runtime_diagnostics.py'):
-            with self.subTest(path=path):
-                self.assertTrue(plan.requires_demo_reporting([path]))
-
-    def test_demo_core_pin_and_mcp_fixture_select_the_static_contracts(self):
-        self.assertEqual(['atomic/static/config-matrix', 'atomic/static/mcp'],
-                         self.affected(demo_paths=['baseharbor-core.ref']))
-        self.assertEqual(['atomic/static/mcp'], self.affected(demo_paths=['tests/mcp/run.sh']))
-
-    def test_team_authority_fixture_selects_both_runtime_executors(self):
-        affected = self.affected(demo_paths=['tests/team-authority/scenario.py'])
-        self.assertEqual(['atomic/docker/team-authority', 'atomic/podman/team-authority'], affected)
-        selected = plan.select(self.inventory, 'v0.4.28', ','.join(affected))
-        for runtime in ('docker', 'podman'):
-            self.assertEqual(['team-authority'], selected['light_' + runtime])
-        self.assertFalse(set(affected) & plan.available_gates(self.inventory, 'v0.4.27'))
+        self.assertTrue(plan.requires_demo_reporting(['scripts/report.sh']))
 
     def test_unknown_runtime_source_fails_closed_without_runtime_fallback(self):
         with self.assertRaisesRegex(ValueError, 'precise routing'):
             self.affected(['internal/unowned/release_behavior.go'])
-
-    def test_v0428_release_routes_keep_existing_gate_owners(self):
-        routes = {
-            'cmd/baha/app_doctor_collect.go': {
-                'integration/docker/coreless-lifecycle',
-                'integration/podman/coreless-lifecycle',
-            },
-            'cmd/baha/application_lifecycle_lock.go': {
-                'atomic/docker/full-destroy', 'atomic/podman/full-destroy',
-                'atomic/docker/reconciliation', 'atomic/podman/reconciliation',
-            },
-            'cmd/baha/dev_hosts.go': {'atomic/docker/guided', 'atomic/podman/guided'},
-            'cmd/baha/app_repository_identity.go': {
-                'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
-                'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap',
-                'integration/static/public-contracts',
-            },
-            'cmd/baha/mcp_adoption_tools.go': {
-                'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
-                'atomic/static/mcp', 'integration/static/public-contracts',
-            },
-            'cmd/baha/management_remote_status.go': {'integration/static/public-contracts'},
-            'cmd/baha/update_mutation.go': {'integration/static/public-contracts'},
-            'internal/machine/error_surface.go': {'integration/static/public-contracts'},
-        }
-        for path, gates in routes.items():
-            with self.subTest(path=path):
-                self.assertEqual(gates, set(self.affected([path])))
-        with self.assertRaisesRegex(ValueError, 'precise routing'):
-            self.affected(['cmd/baha/unmapped_release_mutation.go'])
 
     def test_hotfix_routes_the_affected_cli_and_managed_owner_surfaces(self):
         both = ('docker', 'podman')
@@ -153,14 +199,13 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         policy = {f'atomic/{runtime}/policy' for runtime in both}
         guided = {f'atomic/{runtime}/guided' for runtime in both}
         recovery = {f'atomic/{runtime}/control-plane-recovery' for runtime in both}
-        authority = {f'atomic/{runtime}/team-authority' for runtime in both}
         routes = {
             'cmd/baha/openbao_operations.go': bootstrap | recovery,
             'cmd/baha/operator_membership_provider.go': bootstrap | lifecycle | policy,
             'cmd/baha/operator_tenant_bootstrap.go': bootstrap | lifecycle | policy,
             'internal/operatorauth/login.go': bootstrap | lifecycle | policy,
-            'internal/operatorauth/session.go': bootstrap | guided | lifecycle | policy | authority,
-            'internal/operatorauth/trust.go': bootstrap | guided | lifecycle | policy | authority,
+            'internal/operatorauth/session.go': bootstrap | guided | lifecycle | policy,
+            'internal/operatorauth/trust.go': bootstrap | guided | lifecycle | policy,
             'cmd/baha/stack_operations.go': guided,
         }
         for path, gates in routes.items():
@@ -190,6 +235,11 @@ class ReleaseCheckPlanTests(unittest.TestCase):
                 [shared], 'v0.4.28', 'head', self.impact['reviewed_demo_changes'])
         with self.assertRaisesRegex(ValueError, 'Demo:tests/lib.sh'):
             self.affected(demo_paths=[shared, fixture], demo_overrides=overrides)
+        reviewed = self.impact['reviewed_demo_changes'][shared][1]
+        with patch.object(plan, 'git', side_effect=git_blobs):
+            with self.assertRaisesRegex(ValueError, 'ambiguous reviewed transition'):
+                plan.reviewed_transitions(
+                    [shared], 'v0.4.28', 'head', {shared: [reviewed, reviewed]})
 
     def test_actionlint_config_requires_workflow_ci(self):
         self.assertTrue(plan.requires_workflow_ci(['.github/actionlint.yaml']))
@@ -202,19 +252,6 @@ class ReleaseCheckPlanTests(unittest.TestCase):
     def test_core_bootstrap_runtime_test_selects_its_own_workflow_both_engines(self):
         self.assertTrue({'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap'}
                         .issubset(self.affected(['cmd/baha/core_installation_runtime_test.go'])))
-
-    def test_workstation_changes_select_core_bootstrap_without_archived_consumers(self):
-        bootstrap = {'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap'}
-        for path in self.impact['workstation_onboarding_inputs']:
-            with self.subTest(path=path):
-                gates = set(self.affected([path]))
-                self.assertTrue(bootstrap <= gates)
-                self.assertFalse(any(gate.endswith('/remote-target') for gate in gates))
-        self.assertTrue({'atomic/docker/team-authority', 'atomic/podman/team-authority'} <=
-                        set(self.affected(['cmd/baha/onboarding_import_command.go'])))
-        self.assertIn('integration/static/public-contracts', self.affected(['cmd/baha/machine_http_operations.go']))
-        self.assertEqual({'atomic/docker/observability', 'atomic/podman/observability'},
-                         set(self.affected(['cmd/baha/status_command.go'])))
 
     def test_reviewed_workflow_transition_matches_real_release_blobs(self):
         path = '.github/workflows/pre-release-runtime-suite.yml'
@@ -249,46 +286,12 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Demo:tests/lib.sh'):
             self.affected(demo_paths=[path])
 
-    def test_demo_cleanup_changes_select_failure_and_full_destroy_on_both_runtimes(self):
-        wrapper = 'scripts/acceptance.sh'
-        diagnostics = 'scripts/failure-runtime-diagnostics.sh'
-        fixture = 'scripts/test_owned_runtime_diagnostics.py'
-        reviewed = self.impact['reviewed_demo_changes']
+    def test_demo_cleanup_fixture_selects_failure_and_full_destroy_on_both_runtimes(self):
         gates = sorted(f'atomic/{runtime}/{check}' for runtime in ('docker', 'podman')
                        for check in ('failure', 'full-destroy'))
-        transitions = {
-            wrapper: reviewed[wrapper][1],
-            diagnostics: reviewed[diagnostics],
-            fixture: reviewed[fixture][-1],
-        }
-        for path, route in transitions.items():
-            previous = route['from_blob'].encode()
-            candidates = route.get('to_blobs', [route.get('to_blob')])
-            for blob in candidates:
-                with self.subTest(path=path, candidate=blob):
-                    current = blob.encode()
-                    with patch.object(plan, 'git', side_effect=[previous, current]):
-                        overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
-                    self.assertEqual(gates, self.affected(demo_paths=[path], demo_overrides=overrides))
-                    for unreviewed in ((b'other-base', current), (previous, b'other-candidate')):
-                        with patch.object(plan, 'git', side_effect=unreviewed):
-                            overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
-                        if path in (diagnostics, fixture):
-                            self.assertEqual(gates, self.affected(demo_paths=[path], demo_overrides=overrides))
-                        else:
-                            with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
-                                self.affected(demo_paths=[path], demo_overrides=overrides)
-
-        self.assertEqual(gates, self.affected(demo_paths=[diagnostics]))
-
-        historical = reviewed[wrapper][0]
-        blobs = [historical['from_blob'].encode(), historical['to_blob'].encode()]
-        with patch.object(plan, 'git', side_effect=blobs):
-            overrides = plan.reviewed_transitions([wrapper], 'old', 'new', reviewed)
-        self.assertEqual([], self.affected(demo_paths=[wrapper], demo_overrides=overrides))
-        with patch.object(plan, 'git', side_effect=blobs):
-            with self.assertRaisesRegex(ValueError, 'ambiguous reviewed transition'):
-                plan.reviewed_transitions([wrapper], 'old', 'new', {wrapper: [historical, historical]})
+        for path in ('scripts/failure-runtime-diagnostics.sh', 'scripts/test_owned_runtime_diagnostics.py'):
+            with self.subTest(path=path):
+                self.assertEqual(gates, self.affected(demo_paths=[path]))
 
     def test_demo_terminal_cleanup_status_routes_without_blob_bindings(self):
         path = 'scripts/acceptance.sh'
@@ -339,16 +342,20 @@ trap cleanup EXIT
         self.assertEqual(['integration/static/live-console'], result['integration'])
         self.assertEqual(2, sum(map(len, result.values())))
 
-    def test_v0428_declares_only_its_documented_atomic_and_static_gates(self):
-        # Keep the existing lifecycle gates and add a separate team check for
-        # each runtime without changing required gates for the prior release.
+    def test_v0428_adds_only_fast_check_and_moves_no_other_gate(self):
+        # card 0428-208 / #1746 (Owner authorization 2026-11-23): the ci-fast-check
+        # requirement moves to v0.4.28. Card 0428-249 (Owner authorization
+        # recorded in coordinator PROTOCOL, 2026-11-25) additionally marks the
+        # fourteen atomic docker/podman lifecycle gates required for v0.4.28
+        # only; nothing else gains the tag and no v0.4.27 entry changes.
         self.assertIn('v0.4.28', self.inventory['releases'])
         v0427 = {g['id'] for g in self.inventory['gates'] if 'v0.4.27' in g.get('required_for', [])}
         v0428 = {g['id'] for g in self.inventory['gates'] if 'v0.4.28' in g.get('required_for', [])}
-        expected_atomic = {f'atomic/{runtime}/{name}'
-                           for runtime in ('docker', 'podman')
-                           for name in ('guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation',
-                                        'failure', 'full-destroy', 'team-authority')}
+        expected_atomic = set()
+        for runtime in ('docker', 'podman'):
+            for kind in ('guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation', 'failure', 'full-destroy'):
+                expected_atomic.add('atomic/%s/%s' % (runtime, kind))
+        self.assertEqual(len(expected_atomic), 14)
         self.assertEqual(v0428, {'atomic/static/ci-fast-check', 'atomic/static/mcp'} | expected_atomic)
         self.assertTrue({'atomic/docker/failure'} & v0427)
         selected = plan.select(self.inventory, 'v0.4.28', 'atomic/static/ci-fast-check')

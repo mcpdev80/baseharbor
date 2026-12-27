@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/delivery"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 )
 
 func TestInspectGitApplicationUpdateDetectsFastForwardAndDirtyTree(t *testing.T) {
@@ -156,7 +159,7 @@ func TestApplicationUpdateCommandIsDiscoverable(t *testing.T) {
 		for _, appChild := range child.Children {
 			if appChild.Name == "update" {
 				updateFound = true
-				if appChild.Usage != "baha app update [--check] [--backup-password-file FILE | --no-backup]" {
+				if appChild.Usage != "baha app update [--check] [--backup-password-file FILE | --no-backup] [--confirm-candidate DIGEST]" {
 					t.Fatalf("unexpected update usage: %s", appChild.Usage)
 				}
 			}
@@ -164,6 +167,201 @@ func TestApplicationUpdateCommandIsDiscoverable(t *testing.T) {
 	}
 	if !appFound || !updateFound {
 		t.Fatalf("application update command not discoverable: app=%v update=%v", appFound, updateFound)
+	}
+}
+
+// updateCandidateFixture builds a Git-backed application repository whose
+// upstream carries one pushed update, inspects the clean fast-forward state and
+// returns the clone, the seed checkout and the resolved identity the update
+// consent gate validates against. The manifest is authored directly (no runtime
+// state), so the fingerprint comparison sees exactly the tracked tree.
+func updateCandidateFixture(t *testing.T) (work, seed string, state gitUpdateState, resolved resolvedApplication) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not available")
+	}
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	mustGitUpdateTest(t, "", "init", "--bare", remote)
+	seed = filepath.Join(t.TempDir(), "seed")
+	mustGitUpdateTest(t, "", "init", "-b", "main", seed)
+	configureGitUpdateTestIdentity(t, seed)
+	m := application.New("demo", "dev", false, false, false)
+	if err := os.WriteFile(filepath.Join(seed, application.RepositoryManifestName), []byte(m.AuthoredYAML()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seed, "compose.yaml"), []byte("services: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seed, ".env"), []byte("DEMO_ENV=seed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGitUpdateTest(t, seed, "add", ".")
+	mustGitUpdateTest(t, seed, "commit", "-m", "initial")
+	mustGitUpdateTest(t, seed, "remote", "add", "origin", remote)
+	mustGitUpdateTest(t, seed, "push", "-u", "origin", "main")
+	work = filepath.Join(t.TempDir(), "work")
+	mustGitUpdateTest(t, "", "clone", "--branch", "main", remote, work)
+	configureGitUpdateTestIdentity(t, work)
+	if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte("updated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGitUpdateTest(t, seed, "add", "README.md")
+	mustGitUpdateTest(t, seed, "commit", "-m", "upstream")
+	mustGitUpdateTest(t, seed, "push", "origin", "main")
+	var err error
+	state, err = inspectGitApplicationUpdate(context.Background(), work, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Relation != "update-available" || state.Dirty {
+		t.Fatalf("expected clean fast-forward update: %#v", state)
+	}
+	manifest, err := application.LoadManifestFile(filepath.Join(work, application.RepositoryManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The authored manifest carries no app.id; identity resolution assigns it
+	// from the protected store, exactly like the real repository flow.
+	manifest.ApplicationID = m.ApplicationID
+	resolved = resolvedApplication{
+		FromRepository:      true,
+		RepositoryRoot:      work,
+		ManifestPath:        filepath.Join(work, application.RepositoryManifestName),
+		Manifest:            manifest,
+		Target:              deployment.ResolvedTarget{Name: "test-target"},
+		DeploymentIdentity:  deployment.DeploymentIdentity{ApplicationID: manifest.ApplicationID, Target: "test-target", Application: manifest.Name, Environment: manifest.Environment},
+		DeploymentStateRoot: t.TempDir(),
+	}
+	return work, seed, state, resolved
+}
+
+// TestApplicationUpdateCandidateConsentRefusesBeforeFastForward proves the
+// update consent gate fails closed at the exact fetched target candidate:
+// absent confirmation is the typed usage challenge carrying the exact target
+// digest, a wrong digest is refused as stale, and neither refusal advances Git.
+func TestApplicationUpdateCandidateConsentRefusesBeforeFastForward(t *testing.T) {
+	work, _, state, resolved := updateCandidateFixture(t)
+	ctx := context.Background()
+
+	consentErr := requireApplicationUpdateCandidateConsent(ctx, resolved, state)
+	if !errors.Is(consentErr, errConsentRequiredForCandidateSubmission) {
+		t.Fatalf("absent consent not refused as candidate challenge: %v", consentErr)
+	}
+	fingerprint, fingerprintErr := applicationUpdateTargetFingerprint(ctx, resolved, state)
+	if fingerprintErr != nil {
+		t.Fatal(fingerprintErr)
+	}
+	submission := applicationUpdateTargetSubmission(resolved, fingerprint)
+	want := delivery.CandidateConsentDigest(submission)
+	if want == "" {
+		t.Fatal("target candidate digest is empty")
+	}
+	if got := candidateConsentDigestFromError(consentErr); got != want {
+		t.Fatalf("challenge digest %q != exact target candidate digest %q", got, want)
+	}
+	if head := mustGitUpdateTest(t, work, "rev-parse", "HEAD"); head != state.Current {
+		t.Fatalf("HEAD advanced despite refused consent: %s", head)
+	}
+
+	wrong := strings.Repeat("0", 64)
+	err := requireApplicationUpdateCandidateConsent(withCandidateConsentDigest(ctx, wrong), resolved, state)
+	if !errors.Is(err, errCandidateConsentDigestMismatch) {
+		t.Fatalf("wrong digest not refused as stale: %v", err)
+	}
+	if head := mustGitUpdateTest(t, work, "rev-parse", "HEAD"); head != state.Current {
+		t.Fatalf("HEAD advanced despite stale consent: %s", head)
+	}
+
+	if err := requireApplicationUpdateCandidateConsent(withCandidateConsentDigest(ctx, want), resolved, state); err != nil {
+		t.Fatalf("exact target confirmation rejected: %v", err)
+	}
+}
+
+// TestApplicationUpdateTargetFingerprintEqualsAppliedFingerprint proves the
+// read-only target candidate digest is exactly the digest the post-fast-forward
+// apply binds: after the fast-forward, repositoryDesiredStateFingerprint over
+// the working tree must equal the target fingerprint computed before it.
+func TestApplicationUpdateTargetFingerprintEqualsAppliedFingerprint(t *testing.T) {
+	work, _, state, resolved := updateCandidateFixture(t)
+	ctx := context.Background()
+	targetFingerprint, err := applicationUpdateTargetFingerprint(ctx, resolved, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if targetFingerprint == "" {
+		t.Fatal("target fingerprint is empty")
+	}
+	if err := revalidateApplicationUpdateGitState(ctx, state); err != nil {
+		t.Fatal(err)
+	}
+	if err := fastForwardGitApplicationUpdate(ctx, state); err != nil {
+		t.Fatal(err)
+	}
+	if head := mustGitUpdateTest(t, work, "rev-parse", "HEAD"); head != state.Target {
+		t.Fatalf("unexpected HEAD after fast-forward: %s", head)
+	}
+	applied, err := repositoryDesiredStateFingerprint(ctx, resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if targetFingerprint != applied {
+		t.Fatalf("target candidate fingerprint %q != applied fingerprint %q", targetFingerprint, applied)
+	}
+}
+
+// TestApplicationUpdateCandidateConsentRejectsChangedTargetManifest proves a
+// fetched target revision that declares a different application identity is
+// refused before any mutation, even with an otherwise well-formed confirmation.
+func TestApplicationUpdateCandidateConsentRejectsChangedTargetManifest(t *testing.T) {
+	work, seed, _, resolved := updateCandidateFixture(t)
+	ctx := context.Background()
+	state, err := inspectGitApplicationUpdate(ctx, work, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace the upstream manifest with a different application identity.
+	foreign := application.New("foreign", "dev", false, false, false)
+	if err := os.WriteFile(filepath.Join(seed, application.RepositoryManifestName), []byte(foreign.AuthoredYAML()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGitUpdateTest(t, seed, "add", application.RepositoryManifestName)
+	mustGitUpdateTest(t, seed, "commit", "-m", "foreign identity")
+	mustGitUpdateTest(t, seed, "push", "origin", "main")
+	state, err = inspectGitApplicationUpdate(ctx, work, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Relation != "update-available" {
+		t.Fatalf("expected clean fast-forward state: %#v", state)
+	}
+	fingerprint, err := applicationUpdateTargetFingerprint(ctx, resolved, state)
+	if err == nil || !strings.Contains(err.Error(), "different application identity") {
+		t.Fatalf("foreign target manifest not refused: fingerprint=%q err=%v", fingerprint, err)
+	}
+	if head := mustGitUpdateTest(t, work, "rev-parse", "HEAD"); head != state.Current {
+		t.Fatalf("HEAD advanced despite foreign target manifest: %s", head)
+	}
+}
+
+// TestApplicationUpdateRevalidateRejectsMovedUpstream proves the effect-boundary
+// revalidation refuses the fast-forward once the fetched upstream no longer
+// points at the exact preflight target revision.
+func TestApplicationUpdateRevalidateRejectsMovedUpstream(t *testing.T) {
+	work, seed, state, _ := updateCandidateFixture(t)
+	ctx := context.Background()
+	if err := os.WriteFile(filepath.Join(seed, "NOTES.md"), []byte("moved\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGitUpdateTest(t, seed, "add", "NOTES.md")
+	mustGitUpdateTest(t, seed, "commit", "-m", "moved upstream")
+	mustGitUpdateTest(t, seed, "push", "origin", "main")
+	// A fetch inside the update worktree moves its upstream tracking ref.
+	mustGitUpdateTest(t, work, "fetch", "origin", "main")
+	if err := revalidateApplicationUpdateGitState(ctx, state); err == nil || !strings.Contains(err.Error(), "changed after preflight") {
+		t.Fatalf("moved upstream not refused: %v", err)
+	}
+	if head := mustGitUpdateTest(t, work, "rev-parse", "HEAD"); head != state.Current {
+		t.Fatalf("HEAD advanced despite refused revalidation: %s", head)
 	}
 }
 

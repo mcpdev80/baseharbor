@@ -59,7 +59,7 @@ func TestHumanOpenFailsClosedBeforeBrowserInvocation(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unknown open option") {
 		t.Fatalf("unrecognized open options must fail before target lookup: %v", err)
 	}
-	endpoint, err := verifiedApplicationOpenURL(resolvedApplication{})
+	endpoint, err := verifiedApplicationOpenURL(t.Context(), resolvedApplication{})
 	if err == nil || endpoint != "" || !strings.Contains(err.Error(), "no declared HTTP exposure") {
 		t.Fatalf("undeclared exposure was opened: %q %v", endpoint, err)
 	}

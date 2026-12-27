@@ -145,26 +145,54 @@ func (r *runtimePrometheusRealization) RegisterTarget(_ context.Context, target 
 	if err != nil {
 		return err
 	}
-	labels := map[string]string{
-		"job":                       "baseharbor-applications",
-		"baseharbor_application":    target.Application,
-		"baseharbor_environment":    target.Environment,
-		"baseharbor_service":        target.Service,
-		"baseharbor_source":         target.Source,
-		"baseharbor_source_class":   string(application.MetricsSourceApplication),
-		"baseharbor_metrics_path":   target.Path,
-		"baseharbor_metrics_scheme": target.Scheme,
+	source := observability.MetricsSource{
+		ID:               observability.ApplicationMetricsSourceID(target.Application, target.Environment, target.Source),
+		Provider:         capability.ProviderPrometheus,
+		Class:            observability.SourceApplication,
+		Scope:            capability.ScopeApplication,
+		OwnerApplication: target.Application,
+		Network:          application.MetricsProviderNetworkNameForNamespace(r.app, r.namespace),
+		Target:           net.JoinHostPort(application.MetricsTargetAliasFor(target.Application, target.Environment, target.Service), strconv.Itoa(target.Port)),
+		Path:             target.Path,
+		Scheme:           target.Scheme,
+		Verification:     capability.ObservabilityVerifyBackend,
 	}
-	group := targetGroup{
-		Targets: []string{net.JoinHostPort(application.MetricsTargetAliasFor(target.Application, target.Environment, target.Service), strconv.Itoa(target.Port))},
-		Labels:  labels,
+	canonicalName := appTargetFileName(source)
+	if canonicalName == "" {
+		return fmt.Errorf("Prometheus target %q has no canonical application target filename", source.ID)
 	}
-	data, err := json.MarshalIndent([]targetGroup{group}, "", "  ")
+	address := net.JoinHostPort(application.MetricsTargetAliasFor(target.Application, target.Environment, target.Service), strconv.Itoa(target.Port))
+	data, err := json.MarshalIndent([]targetGroup{{
+		Targets: []string{address},
+		Labels:  applicationTargetLabels(target.Application, target.Environment, target.Source, target.Path, target.Scheme),
+	}}, "", "  ")
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	path := filepath.Join(files.TargetsDir, targetFileNameFor(target.Application, target.Environment, target.Source))
+	// The legacy unprefixed <app>--<env>--<source>.json file was written by the
+	// earlier registration writer for this exact identity. Prove it is a duplicate
+	// owned by this identity before anything is projected; an ambiguous, malformed
+	// or conflicting file at the legacy slot fails closed and leaves every
+	// existing file untouched.
+	legacyName := targetFileNameFor(target.Application, target.Environment, target.Source)
+	legacy := targetGroup{
+		Targets: []string{address},
+		Labels: map[string]string{
+			"job":                       "baseharbor-applications",
+			"baseharbor_application":    target.Application,
+			"baseharbor_environment":    target.Environment,
+			"baseharbor_service":        target.Service,
+			"baseharbor_source":         target.Source,
+			"baseharbor_source_class":   string(observability.SourceApplication),
+			"baseharbor_metrics_path":   target.Path,
+			"baseharbor_metrics_scheme": target.Scheme,
+		},
+	}
+	if err := validateOwnedLegacyTargetFile(files.TargetsDir, legacyName, legacy); err != nil {
+		return err
+	}
+	path := filepath.Join(files.TargetsDir, canonicalName)
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return fmt.Errorf("write Prometheus target: %w", err)
@@ -177,18 +205,14 @@ func (r *runtimePrometheusRealization) RegisterTarget(_ context.Context, target 
 		_ = os.Remove(tmp)
 		return fmt.Errorf("replace Prometheus target: %w", err)
 	}
-	return observability.Update(observability.MetricsSource{
-		ID:               observability.ApplicationMetricsSourceID(target.Application, target.Environment, target.Source),
-		Provider:         capability.ProviderPrometheus,
-		Class:            observability.SourceApplication,
-		Scope:            capability.ScopeApplication,
-		OwnerApplication: target.Application,
-		Network:          application.MetricsProviderNetworkNameForNamespace(r.app, r.namespace),
-		Target:           net.JoinHostPort(application.MetricsTargetAliasFor(target.Application, target.Environment, target.Service), strconv.Itoa(target.Port)),
-		Path:             target.Path,
-		Scheme:           target.Scheme,
-		Verification:     capability.ObservabilityVerifyBackend,
-	})
+	// The canonical replacement is in place; retire the proven legacy duplicate.
+	// A crash between the rename and this removal converges on the next
+	// registration: the legacy file still matches the owned payload and is then
+	// removed without rewriting anything.
+	if err := removeProvenLegacyTargetFile(files.TargetsDir, legacyName); err != nil {
+		return err
+	}
+	return observability.Update(source)
 }
 
 func (r *runtimePrometheusRealization) Destroy(ctx context.Context) error {
@@ -221,7 +245,12 @@ func (r *runtimePrometheusRealization) instance(files ProviderFiles) (Prometheus
 	return PrometheusInstance{Endpoint: endpoint, HTTPClient: client}, nil
 }
 
+// targetFileNameFor derives the legacy unprefixed <app>--<env>--<source>.json
+// filename the earlier registration writer produced. It exists only so the
+// legacy-duplicate migration can locate the file to prove and retire; new
+// target files use the canonical name derived from the registry source grammar
+// (appTargetFileName).
 func targetFileNameFor(applicationName, environment, source string) string {
 	m := application.Manifest{Name: applicationName, Environment: environment}
-	return targetFileName(m, source)
+	return targetFilePrefix(m) + source + ".json"
 }

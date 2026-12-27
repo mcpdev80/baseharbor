@@ -120,12 +120,10 @@ func verifySharedCoreDeduplicationFixture(t *testing.T, ctx context.Context, rt 
 	}
 	assertInventory("two-consumers", "")
 	// Explicit application placement remains an independent deployment.
-	previous := os.Getenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL))
-	if err := os.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), string(capability.ScopeApplication)); err != nil {
-		t.Fatal(err)
-	}
-	func() {
-		defer os.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), previous)
+	scopeKey := application.ProviderScopeEnv(capability.ProviderPostgreSQL)
+	previousScope, hadScope := os.LookupEnv(scopeKey)
+	if !t.Run("explicit-application-scope", func(t *testing.T) {
+		t.Setenv(scopeKey, string(capability.ScopeApplication))
 		scoped := application.New("shared-dedup-independent", "dev", true, false, false)
 		scopedFiles, err := application.EnsureRuntime(ctx, issuer, store, scoped)
 		if err != nil {
@@ -160,7 +158,12 @@ func verifySharedCoreDeduplicationFixture(t *testing.T, ctx context.Context, rt 
 			}
 		}
 		assertInventory("explicit-app-scoped-coexists", scopedFiles.Project)
-	}()
+	}) {
+		t.FailNow()
+	}
+	if got, exists := os.LookupEnv(scopeKey); got != previousScope || exists != hadScope {
+		t.Fatalf("application scope leaked after scoped operation: value=%q exists=%v", got, exists)
+	}
 	assertInventory("app-scoped-destroyed", "")
 	if err := application.ReleaseSharedBackendApplication(ctx, rt, dataDir, namespace, second); err != nil {
 		t.Fatal(err)

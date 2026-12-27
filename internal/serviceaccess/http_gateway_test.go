@@ -97,9 +97,15 @@ func TestGatewayComposeRunsCaddyWithLeastPrivilege(t *testing.T) {
 	}
 	got := HTTPGatewayComposeService(files, HTTPGatewaySpec{ServiceName: "openbao-access", ContainerPort: 8443})
 	for _, want := range []string{
+		"user: \"65534:65534\"",
+		"read_only: true",
 		"cap_drop: [\"ALL\"]",
+		"security_opt: [\"no-new-privileges:true\"]",
 		"entrypoint: [\"/bin/sh\", \"-ec\"]",
+		"/tmp:rw,noexec,nosuid,nodev",
 		"/run/baseharbor:rw,exec,nosuid,nodev,mode=1777",
+		"/config:rw,noexec,nosuid,nodev,mode=1777",
+		"/data:rw,noexec,nosuid,nodev,mode=1777",
 		"cat /usr/bin/caddy > /run/baseharbor/caddy",
 		"chmod 0755 /run/baseharbor/caddy",
 		"exec /run/baseharbor/caddy run --watch --config /etc/caddy/Caddyfile --adapter caddyfile",
@@ -115,6 +121,10 @@ func TestGatewayComposeRunsCaddyWithLeastPrivilege(t *testing.T) {
 	privilegedPort := HTTPGatewayComposeService(files, HTTPGatewaySpec{ServiceName: "https-access", ContainerPort: 443})
 	if !strings.Contains(privilegedPort, "cap_add: [\"NET_BIND_SERVICE\"]") {
 		t.Fatalf("gateway on privileged port must add NET_BIND_SERVICE:\n%s", privilegedPort)
+	}
+	// Verify privileged port still runs as nonroot user 65534:65534.
+	if !strings.Contains(privilegedPort, "user: \"65534:65534\"") {
+		t.Fatalf("gateway on privileged port must still run as nonroot user 65534:65534:\n%s", privilegedPort)
 	}
 }
 
@@ -261,5 +271,40 @@ func TestHTTPGatewayRelativeUpstreamTLSBindIsExplicit(t *testing.T) {
 	)
 	if !strings.Contains(compose, "./members/service-access/runtime:/upstream:ro") {
 		t.Fatalf("relative upstream TLS directory is not rendered as an explicit bind mount:\n%s", compose)
+	}
+}
+
+func TestGatewayComposeRejectsRootUser(t *testing.T) {
+	// Negative regression: ensure the renderer never emits an empty or root user.
+	files := HTTPGatewayFiles{
+		Caddyfile: "/tmp/access/Caddyfile",
+		Material: TLSMaterial{
+			CA:                "/tmp/access/ca.pem",
+			ServerCertificate: "/tmp/access/server.pem",
+			ServerKey:         "/tmp/access/server-key.pem",
+		},
+	}
+	compose := HTTPGatewayComposeService(files, HTTPGatewaySpec{ServiceName: "test-gateway", ContainerPort: 8443})
+
+	// The user field must be present and non-root.
+	if !strings.Contains(compose, "user: \"65534:65534\"") {
+		t.Fatalf("gateway must run as nonroot user 65534:65534, got:\n%s", compose)
+	}
+
+	// Ensure no root user is configured.
+	if strings.Contains(compose, "user: \"root\"") || strings.Contains(compose, "user: \"0\"") || strings.Contains(compose, "user: \"0:0\"") {
+		t.Fatalf("gateway must not run as root:\n%s", compose)
+	}
+
+	// Ensure no unexpected capabilities are added.
+	if strings.Contains(compose, "cap_add:") && !strings.Contains(compose, "NET_BIND_SERVICE") {
+		t.Fatalf("gateway must not add unexpected capabilities:\n%s", compose)
+	}
+
+	// Only privileged ports (<1024) may have NET_BIND_SERVICE.
+	unprivilegedSpec := HTTPGatewaySpec{ServiceName: "unprivileged", ContainerPort: 8080}
+	unprivilegedCompose := HTTPGatewayComposeService(files, unprivilegedSpec)
+	if strings.Contains(unprivilegedCompose, "cap_add:") {
+		t.Fatalf("gateway on unprivileged port must not add any capabilities:\n%s", unprivilegedCompose)
 	}
 }

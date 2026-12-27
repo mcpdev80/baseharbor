@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Bind native PR follow-ups to the planner's exact integration source."""
 import argparse
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -15,21 +14,14 @@ def git(repository, *args):
     return result.stdout.strip()
 
 
-def verify(repository, event_base, base, head, candidate, target):
+def verify(repository, event_base, base, head, candidate):
     for value in (event_base, base, head, candidate):
         if not re.fullmatch('[0-9a-f]{40}', value or ''):
             raise ValueError('runtime source requires complete commit identities')
-    if not target:
-        raise ValueError('runtime source requires the PR target branch')
-    target_history = 'develop'
-    if target.startswith('release/'):
-        if not re.fullmatch(r'release/v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+|-[0-9A-Za-z.-]+)?', target):
-            raise ValueError('runtime source requires a versioned release target')
-        target_history = target
     if git(repository, 'rev-parse', 'HEAD') != candidate:
         raise ValueError('runtime checkout differs from the selected candidate')
     git(repository, 'fetch', '--no-tags', 'origin', event_base, base, head, candidate,
-        f'+refs/heads/{target_history}:refs/remotes/origin/runtime-target-tip')
+        '+refs/heads/develop:refs/remotes/origin/runtime-target-tip')
     git(repository, 'merge-base', '--is-ancestor', event_base, base)
     git(repository, 'merge-base', '--is-ancestor', base, 'refs/remotes/origin/runtime-target-tip')
     parents = git(repository, 'rev-list', '--parents', '-n', '1', candidate).split()[1:]
@@ -50,8 +42,7 @@ def main():
     parser.add_argument('--candidate', required=True)
     args = parser.parse_args()
     try:
-        verify(args.repository, args.event_base, args.base, args.head, args.candidate,
-               os.environ.get('GITHUB_BASE_REF', ''))
+        verify(args.repository, args.event_base, args.base, args.head, args.candidate)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 

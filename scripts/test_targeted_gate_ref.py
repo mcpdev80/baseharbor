@@ -348,6 +348,9 @@ class WorkflowWiring(unittest.TestCase):
             source_validator = write_source_validator_fixture(root)
             (root / 'scripts').mkdir()
             (root / 'scripts/ci-runtime-reset.sh').write_text('printf "%s\\n" "$1" > "$RUNNER_TEMP/reset"\n')
+            (root / 'scripts/ci-local-oci-registry.sh').write_text(
+                'if [ "$#" -ne 3 ] || [ "$1" != publish ] || [ "$2" != localhost/baseharbor-runtime:pre-release ] || [ "$3" != localhost:5000/baseharbor-runtime:pre-release ]; then exit 9; fi\n'
+                'printf "%s\\n" "$*" >> "$RUNNER_TEMP/registry-publish"\n')
             bindir = root / 'bin'
             bindir.mkdir()
             git = bindir / 'git'
@@ -359,7 +362,7 @@ class WorkflowWiring(unittest.TestCase):
                            '  *) exit 2;;\nesac\n')
             git.chmod(0o755)
             go = bindir / 'go'
-            go.write_text('#!/bin/sh\nprintf "%s %s %s\\n" "$BASEHARBOR_OBSERVABILITY_ACCEPTANCE" "$BASEHARBOR_PROVIDER_POSTGRESQL_SCOPE" "$BASEHARBOR_PROVIDER_VALKEY_SCOPE" > "$RUNNER_TEMP/test-env"\n'
+            go.write_text('#!/bin/sh\nprintf "%s %s %s %s\\n" "$BASEHARBOR_OBSERVABILITY_ACCEPTANCE" "$BASEHARBOR_PROVIDER_POSTGRESQL_SCOPE" "$BASEHARBOR_PROVIDER_VALKEY_SCOPE" "$BASEHARBOR_TEST_RUNTIME" > "$RUNNER_TEMP/test-env"\n'
                           'case "$FAKE_RESULT" in\n'
                           '  pass) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 4 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
                           '  zero) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 0 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
@@ -376,11 +379,14 @@ class WorkflowWiring(unittest.TestCase):
                        QUALIFICATION_BASE_SHA='', PR_BASE_SHA='c' * 40, EVENT_BASE_SHA='c' * 40)
             for result, expected in (('pass', 0), ('zero', 1), ('missing', 1), ('skip', 1), ('empty', 1), ('fail', 1)):
                 with self.subTest(result=result):
+                    (root / 'registry-publish').unlink(missing_ok=True)
                     execution = subprocess.run(['bash', '-c', block], env={**env, 'FAKE_RESULT': result},
                                                capture_output=True, text=True)
                     self.assertEqual(expected, execution.returncode, execution.stderr)
+                    self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
+                                     (root / 'registry-publish').read_text().strip())
             self.assertEqual('podman', (root / 'reset').read_text().strip())
-            self.assertEqual('1 application application', (root / 'test-env').read_text().strip())
+            self.assertEqual('1 application application podman', (root / 'test-env').read_text().strip())
             wrong_sha = subprocess.run(['bash', '-c', block],
                                        env={**env, 'FAKE_RESULT': 'pass', 'GIT_ACTUAL_SHA': 'b' * 40},
                                        capture_output=True, text=True)
@@ -391,11 +397,13 @@ class WorkflowWiring(unittest.TestCase):
                                         capture_output=True, text=True)
             self.assertEqual(0, other_gate.returncode, other_gate.stderr)
             self.assertFalse((root / 'reset').exists())
+            (root / 'registry-publish').unlink(missing_ok=True)
             unrelated = subprocess.run(['bash', '-c', block],
                                        env={**env, 'FAKE_RESULT': 'pass', 'DIFF_STATUS': '0'},
                                        capture_output=True, text=True)
             self.assertEqual(0, unrelated.returncode, unrelated.stderr)
             self.assertFalse((root / 'reset').exists())
+            self.assertFalse((root / 'registry-publish').exists())
             for override in ({'PR_BASE_SHA': ''}, {'EVENT_BASE_SHA': 'd' * 40},
                              {'FETCH_STATUS': '2'}, {'DIFF_STATUS': '2'}):
                 with self.subTest(override=override):
@@ -444,7 +452,8 @@ class WorkflowWiring(unittest.TestCase):
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA='a' * 40,
                        PR_HEAD_SHA='f' * 40, FAKE_SOURCE_VALIDATOR=str(source_validator),
                        RUNTIME='podman', GATE='lifecycle', GITHUB_EVENT_NAME='pull_request', GITHUB_BASE_REF='feature/native',
-                       QUALIFICATION_BASE_SHA='', PR_BASE_SHA='c' * 40, EVENT_BASE_SHA='c' * 40, FAKE_OUTCOME='pass')
+                       QUALIFICATION_BASE_SHA='', QUALIFICATION_TAG='', PR_BASE_SHA='c' * 40,
+                       EVENT_BASE_SHA='c' * 40, FAKE_OUTCOME='pass')
             for path, expected in mapping.items():
                 with self.subTest(path=path):
                     calls = root / 'calls'
@@ -455,6 +464,19 @@ class WorkflowWiring(unittest.TestCase):
                     self.assertEqual(expected, calls.read_text().splitlines())
                     self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
                                      (root / 'registry-publish').read_text().strip())
+            expected_release_cases = [name for cases in mapping.values() for name in cases]
+            for runtime in ('docker', 'podman'):
+                with self.subTest(qualification=runtime):
+                    calls = root / 'calls'
+                    calls.unlink(missing_ok=True)
+                    promotion = dict(env, RUNTIME=runtime, QUALIFICATION_TAG='v0.4.29',
+                                     QUALIFICATION_BASE_SHA='d' * 40, CHANGED_PATH='',
+                                     PR_BASE_SHA='', PR_HEAD_SHA=env['CANDIDATE_SHA'],
+                                     GITHUB_BASE_REF='main')
+                    result = subprocess.run(['bash', '-c', block], env=promotion,
+                                            capture_output=True, text=True)
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertEqual(expected_release_cases, calls.read_text().splitlines())
             bad = {**env, 'CHANGED_PATH': next(iter(mapping)), 'FAKE_OUTCOME': 'skip'}
             self.assertNotEqual(0, subprocess.run(['bash', '-c', block], env=bad, capture_output=True).returncode)
             bad = {**env, 'CHANGED_PATH': next(iter(mapping)), 'DIFF_ERROR': '1'}
@@ -546,14 +568,6 @@ esac
                           'assert os.environ["BASEHARBOR_APP_BACKUP_ACCEPTANCE"] == "true"\n'
                           'assert sys.argv[sys.argv.index("-timeout")+1] == "35m"\n'
                           'assert "BASEHARBOR_TARGET" not in os.environ\n'
-                          'args = sys.argv[1:]\n'
-                          'tag = os.environ.get("RELEASE_TAG")\n'
-                          'candidate = os.environ["CANDIDATE_SHA"]\n'
-                          'if tag:\n'
-                          '  flags = args[args.index("-ldflags") + 1]\n'
-                          '  package = "github.com/mcpdev80/baseharbor/cmd/baha"\n'
-                          '  assert flags == f"-X {package}.version={tag} -X {package}.commit={candidate}"\n'
-                          'else: assert "-ldflags" not in args\n'
                           'open(os.path.join(os.environ["RUNNER_TEMP"],"called"),"w").write("called")\n'
                           'mode=os.environ["FAKE_MODE"]\n'
                           'if mode == "failure": sys.exit(1)\n'
@@ -575,12 +589,6 @@ esac
                     self.assertEqual(mode == 'pass', result.returncode == 0, result.stdout+result.stderr)
                     self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
                                      (root / 'registry-publish').read_text().strip())
-            promotion = {**env, 'PR_BASE_SHA': '', 'QUALIFICATION_BASE_SHA': 'd' * 40,
-                         'PR_HEAD_SHA': env['CANDIDATE_SHA'], 'GITHUB_BASE_REF': 'main',
-                         'RELEASE_TAG': 'v0.4.28', 'FAKE_MODE': 'pass'}
-            result = subprocess.run(['bash', '-euo', 'pipefail', '-c', block], env=promotion,
-                                    capture_output=True, text=True)
-            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
             (root / 'called').unlink()
             for status, expected in [('0', 0), ('2', 2)]:
                 result = subprocess.run(['bash', '-euo', 'pipefail', '-c', block],
@@ -622,11 +630,26 @@ esac
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             source_validator = write_source_validator_fixture(root)
+            release_validator = root / 'release-validator.py'
+            release_validator.write_text(
+                'import argparse, json, os\n'
+                'p=argparse.ArgumentParser()\n'
+                'for name in ("repository", "target-base", "head", "integration", "base-tip"): '
+                'p.add_argument("--"+name, required=True)\n'
+                'a=p.parse_args()\n'
+                'assert a.base_tip == os.environ["FAKE_RELEASE_TIP"]\n'
+                'print(json.dumps(dict(broad_required=False, target_base_sha=a.target_base, '
+                'head_sha=a.head, integration_sha=a.integration)))\n')
             fake_git = root / 'git'
             fake_git.write_text('#!/bin/sh\ncase "$1" in\n'
-                                '  rev-parse) printf "%s\n" "$CANDIDATE_SHA";;\n'
-                                '  fetch) printf "%s\n" "$4" > "$RUNNER_TEMP/fetched-base";;\n'
-                                '  show) printf "%s\n" "$2" > "$RUNNER_TEMP/source-validator-ref"; cat "$FAKE_SOURCE_VALIDATOR";;\n'
+                                '  rev-parse) if [ "$2" = HEAD ]; then printf "%s\n" "$CANDIDATE_SHA"; '
+                                'else printf "%s\n" "$FAKE_RELEASE_TIP"; fi;;\n'
+                                '  fetch) printf "%s\n" "$4" > "$RUNNER_TEMP/fetched-base"; '
+                                'printf "%s\n" "$@" > "$RUNNER_TEMP/fetch-args";;\n'
+                                '  merge-base) [ "${FAKE_DIVERGENT:-0}" = 0 ];;\n'
+                                '  show) printf "%s\n" "$2" > "$RUNNER_TEMP/source-validator-ref"; '
+                                'case "$2" in *:scripts/pr-diff-base.py) cat "$FAKE_RELEASE_VALIDATOR";; '
+                                '*) cat "$FAKE_SOURCE_VALIDATOR";; esac;;\n'
                                 '  *) exit 2;;\nesac\n')
             fake_git.chmod(0o755)
             candidate = 'a' * 40
@@ -636,8 +659,9 @@ esac
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA=candidate,
                        PR_HEAD_SHA=candidate, EVENT_BASE_SHA=pr_base, PR_BASE_SHA='',
                        QUALIFICATION_BASE_SHA=qualification, GITHUB_EVENT_NAME='pull_request',
-                       GITHUB_BASE_REF='main', GATE='lifecycle', RELEASE_TAG='v0.4.28',
-                       FAKE_SOURCE_VALIDATOR=str(source_validator))
+                       GITHUB_BASE_REF='main', GATE='lifecycle', QUALIFICATION_TAG='v0.4.28',
+                       FAKE_SOURCE_VALIDATOR=str(source_validator), FAKE_RELEASE_VALIDATOR=str(release_validator),
+                       FAKE_RELEASE_TIP='e' * 40)
             promotion = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected], env=env,
                                         capture_output=True, text=True)
             self.assertEqual(0, promotion.returncode, promotion.stdout + promotion.stderr)
@@ -657,6 +681,19 @@ esac
             self.assertEqual(f'{pr_base}:scripts/pr-runtime-source.py',
                              (root / 'source-validator-ref').read_text().strip())
 
+            release_env = {**pr_env, 'GITHUB_BASE_REF': 'release/v0.4.29'}
+            release_pr = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected],
+                                        env=release_env, capture_output=True, text=True)
+            self.assertEqual(0, release_pr.returncode, release_pr.stdout + release_pr.stderr)
+            self.assertEqual(f'{pr_base}:scripts/pr-diff-base.py',
+                             (root / 'source-validator-ref').read_text().strip())
+            self.assertIn('+refs/heads/release/v0.4.29:refs/remotes/origin/runtime-target-tip',
+                          (root / 'fetch-args').read_text().splitlines())
+            divergent = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected],
+                                       env={**release_env, 'FAKE_DIVERGENT': '1'},
+                                       capture_output=True, text=True)
+            self.assertNotEqual(0, divergent.returncode)
+
             (root / 'selected-base').unlink()
             (root / 'fetched-base').unlink()
             invalid_promotion = subprocess.run(
@@ -665,12 +702,6 @@ esac
             )
             self.assertNotEqual(0, invalid_promotion.returncode)
             self.assertFalse((root / 'fetched-base').exists())
-            for tag in ('', 'dev', 'v0.4.28 -X main.version=other'):
-                with self.subTest(tag=tag):
-                    failed = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected],
-                                            env={**env, 'RELEASE_TAG': tag}, capture_output=True, text=True)
-                    self.assertNotEqual(0, failed.returncode)
-                    self.assertFalse((root / 'fetched-base').exists())
 
     def test_observability_scope_detects_git_rename_and_delete(self):
         gate = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'runtime_gate')

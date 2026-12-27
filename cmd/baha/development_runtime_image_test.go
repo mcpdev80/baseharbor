@@ -83,6 +83,41 @@ func TestDevelopmentRuntimeImageUsesInstalledBinaryAndPreservesOverrides(t *test
 	}
 }
 
+// TestDevelopmentRuntimeImagePreservesExactCandidateSelection proves an exact
+// CI candidate image is never rebuilt over: even on a stamped development
+// build that would otherwise package a fresh dev image, the candidate
+// selection stays untouched and unhandled, so the pull path verifies the
+// trusted candidate receipt against the selected engine instead of any
+// registry lookup.
+func TestDevelopmentRuntimeImagePreservesExactCandidateSelection(t *testing.T) {
+	previousVersion, previousCommit, previousExecutable := version, commit, developmentRuntimeExecutable
+	t.Cleanup(func() {
+		version, commit, developmentRuntimeExecutable = previousVersion, previousCommit, previousExecutable
+	})
+	version, commit = "dev", strings.Repeat("a", 40)
+	binary := filepath.Join(t.TempDir(), "baha")
+	if err := os.WriteFile(binary, []byte("candidate runtime binary"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	developmentRuntimeExecutable = func() (string, error) { return binary, nil }
+	for _, image := range []string{
+		"localhost/baseharbor-runtime:docker-" + strings.Repeat("a", 40),
+		"localhost/baseharbor-runtime:ci-native-docker-" + strings.Repeat("b", 40),
+		"localhost/baseharbor-runtime:ci-native-podman-" + strings.Repeat("c", 40),
+		"localhost/baseharbor-runtime:mcp-" + strings.Repeat("d", 40),
+	} {
+		t.Setenv("BASEHARBOR_RUNTIME_IMAGE", image)
+		engine := &developmentImageRuntime{}
+		handled, err := ensureMatchingDevelopmentRuntimeImage(context.Background(), engine, io.Discard)
+		if handled || err != nil || engine.built != 0 {
+			t.Fatalf("candidate %q: handled=%t err=%v builds=%d", image, handled, err, engine.built)
+		}
+		if os.Getenv("BASEHARBOR_RUNTIME_IMAGE") != image {
+			t.Fatalf("candidate %q was replaced by %q", image, os.Getenv("BASEHARBOR_RUNTIME_IMAGE"))
+		}
+	}
+}
+
 func TestDevelopmentRuntimeImageSupportsDynamicallyLinkedDeveloperBuilds(t *testing.T) {
 	for _, required := range []string{
 		"FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2",

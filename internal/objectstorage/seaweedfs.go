@@ -27,7 +27,7 @@ const (
 	ProviderProject = "baseharbor-object-storage"
 	ProviderService = "seaweedfs-node-1"
 	ProviderNetwork = "baseharbor-object-storage"
-	ProviderImage   = "docker.io/chrislusf/seaweedfs:4.47"
+	ProviderImage   = "docker.io/chrislusf/seaweedfs:4.59"
 
 	sharedProviderReconcileTimeout = 120 * time.Second
 	providerReadinessTimeout       = 90 * time.Second

@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -214,6 +215,32 @@ func remoteJourneyFixture(t *testing.T) (context.Context, deployment.ResolvedTar
 		t.Fatal(err)
 	}
 	return ctx, target, f
+}
+
+func TestRemoteAppListUsesCoreMembership(t *testing.T) {
+	_, target, core := remoteJourneyFixture(t)
+	core.id = application.MustNewApplicationID()
+	ctx := operatorauth.WithVerifiedPrincipal(withTargetOverride(context.Background(), target.Name),
+		&identity.Principal{Issuer: "https://issuer.example", Subject: "test-operator", IssuerVerified: true})
+	var out bytes.Buffer
+	if err := appListCommand().Run(ctx, []string{"-o", "json"}, &out, io.Discard); err != nil {
+		t.Fatalf("the Core must authorize the selected Target inventory: %v", err)
+	}
+	var result machineApplicationListResult
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Deployments) != 1 || result.Deployments[0].Target != target.Name || result.Deployments[0].ApplicationID != core.id {
+		t.Fatalf("expected the Core deployment under the workstation alias: %+v", result.Deployments)
+	}
+
+	if err := operatorauth.ClearSession(target.Name, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := appListCommand().Run(ctx, []string{"-o", "json"}, &out, io.Discard); err == nil || machine.Classify(err).Code != machine.ErrorAuthenticationFailed || out.Len() != 0 {
+		t.Fatalf("remote listing must authenticate to the Core without a local fallback: %v", err)
+	}
 }
 
 func TestRemoteRepositoryInitThenBareUpUsesCoreIdentityAndPrompts(t *testing.T) {

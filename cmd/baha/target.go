@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -658,16 +659,35 @@ func ensureTargetRuntimeFiles(ctx context.Context, ports bhruntime.Ports, ha boo
 	if err != nil {
 		return deployment.ResolvedTarget{}, bhruntime.Files{}, err
 	}
+	origin, appCreation := ctx.Value(appControlPlaneCreationKey{}).(*appControlPlaneOrigin)
+	if appCreation && origin.TargetBinding != appControlPlaneTargetBinding(target) {
+		return target, bhruntime.Files{}, errors.New("application control-plane creation Target binding changed")
+	}
 	if err := ensureTargetDockerBinding(ctx, target); err != nil {
 		return target, bhruntime.Files{}, err
 	}
 	// Verify any pre-existing native network before creating this Core owner.
 	// Generating a matching Compose file cannot manufacture prior authority.
 	planned := bhruntime.Files{Project: targetRuntimeProjectName(target), ResourceProject: bhruntime.SharedResourceProjectName(target.Name), HA: ha}
-	if _, err := inspectCoreDefaultNetworkBinding(ctx, target, planned); err != nil {
+	sharedNetwork, err := inspectCoreDefaultNetworkBinding(ctx, target, planned)
+	if err != nil {
 		return target, bhruntime.Files{}, err
 	}
-	files, err := bhruntime.EnsureFilesForProjectAndResources(root, targetRuntimeProjectName(target), bhruntime.SharedResourceProjectName(target.Name), ports, ha)
+	if appCreation && !sharedNetwork {
+		provider, err := detectRuntimeForTarget(ctx, target)
+		if err != nil {
+			return target, bhruntime.Files{}, err
+		}
+		files, err := ensureFreshAppControlPlaneFiles(ctx, provider, root, planned, ports, bhruntime.TargetInstallationProject(target.Name))
+		if err != nil {
+			return target, bhruntime.Files{}, err
+		}
+		// The absence proof includes the default network, so there is no
+		// existing network to bind after writing the owner files.
+		origin.nativeAbsent = true
+		return target, files, nil
+	}
+	files, err := bhruntime.EnsureFilesForProjectAndResources(root, planned.Project, planned.ResourceProject, ports, planned.HA)
 	if err != nil {
 		return target, bhruntime.Files{}, err
 	}

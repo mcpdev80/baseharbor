@@ -24,20 +24,23 @@ build_date="$(git show -s --format=%cI HEAD)"
 rm -rf dist
 mkdir -p dist
 
-for arch in amd64 arm64; do
-  stage="${RUNNER_TEMP:-/tmp}/baseharbor-linux-${arch}"
+for os_arch in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+  os="${os_arch%-*}"
+  arch="${os_arch#*-}"
+  stage="${RUNNER_TEMP:-/tmp}/baseharbor-${os}-${arch}"
   rm -rf "${stage}"
   mkdir -p "${stage}"
 
-  CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build     -trimpath     -ldflags "-s -w -X main.version=${version} -X main.commit=${commit} -X main.date=${build_date}"     -o "${stage}/baha"     ./cmd/baha
+  CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build     -trimpath     -ldflags "-s -w -X main.version=${version} -X main.commit=${commit} -X main.date=${build_date}"     -o "${stage}/baha"     ./cmd/baha
 
   cp LICENSE README.md CHANGELOG.md docs/man/baha.1 "${stage}/"
-  tar -C "${stage}" -czf "dist/baseharbor_linux_${arch}.tar.gz"     baha baha.1 LICENSE README.md CHANGELOG.md
+  tar -C "${stage}" -czf "dist/baseharbor_${os}_${arch}.tar.gz"     baha baha.1 LICENSE README.md CHANGELOG.md
 done
 
 (
   cd dist
-  sha256sum baseharbor_linux_amd64.tar.gz baseharbor_linux_arm64.tar.gz > checksums.txt
+  sha256sum baseharbor_linux_amd64.tar.gz baseharbor_linux_arm64.tar.gz \
+    baseharbor_darwin_amd64.tar.gz baseharbor_darwin_arm64.tar.gz > checksums.txt
 )
 
 (cd dist && sha256sum --strict -c checksums.txt)

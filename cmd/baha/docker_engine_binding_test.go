@@ -163,6 +163,39 @@ func TestProtectedDockerBindingRejectsAmbiguousRecords(t *testing.T) {
 	}
 }
 
+func TestProtectedDockerBindingNeverCarriesVMIsolationProof(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	target := deployment.ResolvedTarget{Name: "vm-proof", RuntimeProvider: "docker", AccessProvider: "local"}
+	root, _ := targetRuntimeStateRoot(target)
+	provider := bindingRuntimeFixture{engine: bhruntime.DockerEngineObservation{Endpoint: "unix:///run/user/1000/docker.sock", Mode: "rootless", DaemonID: "desktop-vm-daemon", Verified: true}}
+	if err := validateTargetDockerBinding(context.Background(), target, provider, true); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "docker-engine.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The engine observation carries no vm-isolation proof, so the protected
+	// binding never persists one and round-trips cleanly.
+	if bytes.Contains(data, []byte("vm_isolation")) {
+		t.Fatal("protected binding persisted a vm-isolation proof")
+	}
+	if _, err := readDockerEngineBinding(path, target.Name); err != nil {
+		t.Fatal(err)
+	}
+	// A record claiming a VM-isolation proof — the shape a fabricated probe
+	// would have written as an unverified zero struct — is rejected instead
+	// of adopted as verified isolation.
+	stale := []byte(`{"schema":"baseharbor.docker-engine/v1","target":"vm-proof","engine":{"endpoint":"unix:///run/user/1000/docker.sock","mode":"rootless","daemon_id":"desktop-vm-daemon","selection_origin":"active-default","verified":true,"vm_isolation":{}}}`)
+	if err := os.WriteFile(path, stale, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readDockerEngineBinding(path, target.Name); err == nil {
+		t.Fatal("binding claiming a persisted VM-isolation proof accepted")
+	}
+}
+
 func TestHumanDoctorAlwaysDisplaysSelectedDockerEndpointAndMode(t *testing.T) {
 	var out bytes.Buffer
 	term := cli.NewTerminal(context.Background(), &out, &out)

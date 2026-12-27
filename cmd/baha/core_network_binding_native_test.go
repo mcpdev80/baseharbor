@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -14,8 +15,11 @@ import (
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
+	"github.com/mcpdev80/baseharbor/internal/targetaccess"
 )
 
 // Qualify the actual shared network before/after independent management setup.
@@ -26,16 +30,36 @@ func TestCoreBootstrapRetainsApplicationSharedNetworkAndSQL(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(machineNoninteractiveContext(t.Context()), 15*time.Minute)
 	defer cancel()
+	// The fixture's CLI invocations already run as the canonical verified test
+	// operator (runWithIOAsTestOperator). Its direct in-process lifecycle calls
+	// (management bootstrap, retirement, recovery and the cleanup plan) are
+	// managed-environment machine operations that fail closed without an
+	// authenticated operator, so compose the same canonical identity once for
+	// the whole fixture instead of per call site.
+	ctx = testOperatorContext(ctx)
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("BASEHARBOR_TARGET", "")
 	kind := os.Getenv("BASEHARBOR_TEST_RUNTIME")
 	if kind != "docker" && kind != "podman" {
 		t.Fatal("explicit native runtime required")
 	}
+	// Canonical shared provider scope with test-local isolation/restoration:
+	// the retained shared-network fixture requires the application's SQL
+	// backend to resolve the canonical shared placement (the documented
+	// default), never an application-scoped override. t.Setenv pins it for
+	// this test and restores any ambient value afterwards.
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), string(capability.ScopeShared))
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"target", "new", "shared-network-native", "--runtime-provider", kind, "--access", "shared-network-native", "--reference", "local", "--default"}, &out, &out); err != nil {
+	// Explicit local Target: the narrow unowned Coreless owner path is only
+	// permitted for an explicit --scope local, local-access, tenant-free
+	// Docker/Podman Target (internal/deployment/deployment_local_owner.go).
+	if err := runWithIOAsTestOperator(ctx, []string{"target", "new", "shared-network-native", "--runtime-provider", kind, "--access", "shared-network-native", "--access-provider", "local", "--reference", "local", "--scope", "local", "--default"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
+	// Prove the intended selected Target/ownership and genuine coreless
+	// absence before the first apply instead of assuming them. Manufacturing
+	// an installation or bypassing the owner/tenant guards is not allowed.
+	proveRetainedSharedNetworkLocalTargetOwnership(t, kind)
 	t.Chdir(t.TempDir())
 	for name, content := range map[string]string{
 		"compose.yaml":    corelessHTTPWorkload,
@@ -58,7 +82,7 @@ func TestCoreBootstrapRetainsApplicationSharedNetworkAndSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(machineNoninteractiveContext(context.Background()), 3*time.Minute)
+		cleanup, cancel := context.WithTimeout(testOperatorContext(machineNoninteractiveContext(context.Background())), 3*time.Minute)
 		defer cancel()
 		// Acknowledge this isolated application's exact full-reset plan before
 		// the separate installation cleanup. Outer installation consent must
@@ -95,9 +119,24 @@ func TestCoreBootstrapRetainsApplicationSharedNetworkAndSQL(t *testing.T) {
 	// Capture only native network ID/labels, never container environment secrets.
 	network := func() string {
 		t.Helper()
-		output, err := exec.CommandContext(ctx, kind, "network", "inspect", shared.Files.Network).Output()
+		// Podman resolves networks from the host storage that BaseHarbor's own
+		// provider commands query: the provider filters the package-scoped
+		// XDG_CONFIG_HOME/XDG_DATA_HOME isolation from every Podman command
+		// (internal/providers/runtime/podman/command_env.go). The direct
+		// inspection must drop the same overrides instead of querying the
+		// application-scoped temporary roots, exactly like the foreign-network
+		// refusal fixture's native command helper.
+		command := exec.CommandContext(ctx, kind, "network", "inspect", shared.Files.Network)
+		if kind == "podman" {
+			for _, entry := range os.Environ() {
+				if !strings.HasPrefix(entry, "XDG_CONFIG_HOME=") && !strings.HasPrefix(entry, "XDG_DATA_HOME=") {
+					command.Env = append(command.Env, entry)
+				}
+			}
+		}
+		output, err := command.CombinedOutput()
 		if err != nil {
-			t.Fatal("native shared network inspection failed")
+			t.Fatalf("native shared network inspection failed: %v\n%s", err, output)
 		}
 		var records []struct {
 			ID     string            `json:"Id"`
@@ -201,4 +240,34 @@ func TestCoreBootstrapRetainsApplicationSharedNetworkAndSQL(t *testing.T) {
 	qualifySelectedBackendData(t, ctx, provider, app, shared, "sql", 2, &credentials)
 	t.Log("independent management bootstrap and repeat retained original shared network ID/labels, excluded Core ownership, preserved original application SQL credentials and once-seeded verify-full TLS data")
 	t.Log("canonical pending reference recovered; selected Core retirement/reactivation preserved original shared-network ownership and actual application TLS data")
+}
+
+// proveRetainedSharedNetworkLocalTargetOwnership asserts that the retained
+// shared-network fixture selected its intended explicit local Target and is
+// genuinely coreless before the first apply. The narrow unowned Coreless
+// owner path is permitted only for an explicit local-scope, local-access,
+// tenant-free Docker/Podman Target with no pre-existing Core installation
+// (internal/deployment/deployment_local_owner.go). Proving the real selection
+// here keeps the fixture from manufacturing an installation or bypassing the
+// product's owner/tenant guards; a wrong scope or foreign owner stays denied.
+func proveRetainedSharedNetworkLocalTargetOwnership(t *testing.T, runtime string) {
+	t.Helper()
+	config, err := deployment.ReadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := config.ResolveTarget("shared-network-native", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.Scope != "local" || selected.AccessProvider != string(targetaccess.ProviderLocal) || selected.TenantID != "" || selected.RuntimeProvider != runtime {
+		t.Fatalf("intended local Target/ownership not selected before first apply: scope=%q access=%q tenant=%q runtime=%q", selected.Scope, selected.AccessProvider, selected.TenantID, selected.RuntimeProvider)
+	}
+	targetRoot, err := deployment.TargetStateRoot("shared-network-native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coreinstallation.Load(filepath.Join(targetRoot, "runtime")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Target is not genuinely coreless before first apply: %v", err)
+	}
 }

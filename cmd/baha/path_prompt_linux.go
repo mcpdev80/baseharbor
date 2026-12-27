@@ -166,22 +166,6 @@ func redrawPathPrompt(out io.Writer, prompt, promptPath, value string) {
 	_ = drawPathPrompt(out, prompt, promptPath, value, false)
 }
 
-func shellDisplayPath(path string) string {
-	cleaned := filepath.Clean(path)
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.ToSlash(cleaned)
-	}
-	home = filepath.Clean(home)
-	if cleaned == home {
-		return "~"
-	}
-	if rel, err := filepath.Rel(home, cleaned); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-		return "~/" + filepath.ToSlash(rel)
-	}
-	return filepath.ToSlash(cleaned)
-}
-
 func completeDirectoryPath(typed string) (string, []string) {
 	return completeDirectoryPathFrom("", typed)
 }

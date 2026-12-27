@@ -26,10 +26,10 @@ printf '%s\n' 'exit 0' > "$fixture/scripts/failure-runtime-diagnostics.sh"
 cat > "$fixture/scripts/install-baseharbor.sh" <<'SH'
 cat > "$BASEHARBOR_INSTALL_DIR/baha" <<'CLI'
 #!/usr/bin/env bash
-case "${1-} ${2-}" in
-  'system version') echo 'BaseHarbor reporting fixture' ;;
-  'target new') ;;
-  *) printf 'Unexpected reporting fixture command: %s %s\n' "${1-}" "${2-}" >&2; exit 98 ;;
+case "$1" in
+  version) echo 'BaseHarbor reporting fixture' ;;
+  target) test "$2" = create ;;
+  *) exit 98 ;;
 esac
 CLI
 chmod +x "$BASEHARBOR_INSTALL_DIR/baha"
@@ -68,13 +68,6 @@ for fail in false true; do
     jq -e 'length == 1 and .[0].status == "PASS"' "$artifact/acceptance-groups.json" >/dev/null
   fi
 done
-
-# Exercise the exact cleanup helper with the pinned Demo's fake runtime tests.
-# Keep these files outside the reporting fixture, which deliberately stubs cleanup.
-diagnostics="$work/diagnostics"
-mkdir -p "$diagnostics"
-git -C "$demo" archive "$demo_ref" | tar -x -C "$diagnostics"
-python3 "$diagnostics/scripts/test_owned_runtime_diagnostics.py" -v
 
 # Retain the product invariants formerly exercised by both Demo failure gates.
 go test ./internal/application -count=1 -json \

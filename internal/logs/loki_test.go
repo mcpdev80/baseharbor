@@ -29,6 +29,8 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/logs"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
+	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 )
 
 // The golden witness pins the marshalled Perses Loki datasource against a
@@ -902,4 +904,121 @@ func writeLokiRuntimeSourceSnapshot(files logs.ProviderFiles, placement logs.Pla
 		return err
 	}
 	return os.WriteFile(filepath.Join(files.Dir, "runtime-sources.json"), data, 0o600)
+}
+
+// journaldProbeRuntime records lifecycle calls and reports the journald
+// collection mode so the driver realization takes the Podman journald path.
+type journaldProbeRuntime struct {
+	calls []string
+}
+
+func (*journaldProbeRuntime) LogCollectionMode() bhruntime.LogCollectionMode {
+	return bhruntime.LogCollectionJournald
+}
+func (r *journaldProbeRuntime) ConfigProject(context.Context, string, string, string) error {
+	r.calls = append(r.calls, "config")
+	return nil
+}
+func (r *journaldProbeRuntime) UpProject(context.Context, string, string, string) error {
+	r.calls = append(r.calls, "up")
+	return nil
+}
+func (*journaldProbeRuntime) StopProject(context.Context, string, string, string) error { return nil }
+func (*journaldProbeRuntime) DestroyProject(context.Context, string, string, string) error {
+	return nil
+}
+
+// cancelledContextRuntime reports the caller context state like a runtime that
+// honors cancellation at its first lifecycle step.
+type cancelledContextRuntime struct {
+	calls []string
+}
+
+func (r *cancelledContextRuntime) ConfigProject(ctx context.Context, _, _, _ string) error {
+	r.calls = append(r.calls, "config")
+	return ctx.Err()
+}
+func (r *cancelledContextRuntime) UpProject(context.Context, string, string, string) error {
+	r.calls = append(r.calls, "up")
+	return nil
+}
+func (*cancelledContextRuntime) StopProject(context.Context, string, string, string) error {
+	return nil
+}
+func (*cancelledContextRuntime) DestroyProject(context.Context, string, string, string) error {
+	return nil
+}
+
+func lokiProbeBinding(m application.Manifest) (capability.Resource, capability.Binding) {
+	resource := capability.Resource{Application: m.Name, Kind: capability.Logs, Name: "api", Provider: capability.ProviderLoki}
+	return resource, capability.Binding{
+		Resource: resource,
+		Workload: "service/api",
+		Logs:     &capability.LogsBinding{Direction: "collect", Format: "syslog-rfc5424", Service: "api"},
+	}
+}
+
+func TestLokiProvisionRejectsUndelegatedJournalGIDBeforeRuntimeWork(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root does not require subordinate GID delegation")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(application.LogsEnabledEnv, "true")
+	// No subordinate mapping realistically delegates a GID this high, so
+	// provisioning must reject before any provider work instead of consuming
+	// the Quadlet start budget with an opaque deadline error.
+	t.Setenv("BASEHARBOR_SYSTEMD_JOURNAL_GID", "4294967290")
+
+	m := application.WithLogsCollection(application.New("logs-acceptance", "test", false, false, false), "application")
+	runtime := &journaldProbeRuntime{}
+	driver := logs.NewDriver(runtime, m, serviceissuer.New(t))
+	resource, binding := lokiProbeBinding(m)
+	if err := driver.Preflight(ctx, resource, binding); err != nil {
+		t.Fatal(err)
+	}
+	err := driver.Provision(ctx, resource, binding)
+	if err == nil {
+		t.Fatal("provision accepted an undelegated journal GID")
+	}
+	if !strings.Contains(err.Error(), "4294967290") || !strings.Contains(err.Error(), "delegated") {
+		t.Fatalf("provision error lost the delegation cause: %v", err)
+	}
+	if len(runtime.calls) != 0 {
+		t.Fatalf("rejected provisioning reached the runtime: %v", runtime.calls)
+	}
+	placement, err := logs.PlacementFor(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(placement.Dir); !os.IsNotExist(statErr) {
+		t.Fatalf("rejected provisioning changed provider state: %v", statErr)
+	}
+}
+
+func TestLokiProvisionStopsPromptlyOnCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(application.LogsEnabledEnv, "true")
+
+	m := application.WithLogsCollection(application.New("logs-acceptance", "test", false, false, false), "application")
+	runtime := &cancelledContextRuntime{}
+	driver := logs.NewDriver(runtime, m, serviceissuer.New(t))
+	resource, binding := lokiProbeBinding(m)
+
+	start := time.Now()
+	err := driver.Provision(ctx, resource, binding)
+	if elapsed := time.Since(start); elapsed > 20*time.Second {
+		t.Fatalf("provisioning ignored cancellation for %s", elapsed)
+	}
+	if err == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("provisioning did not report cancellation: %v", err)
+	}
+	for _, call := range runtime.calls {
+		if call == "up" {
+			t.Fatal("cancelled provisioning reached the provider start")
+		}
+	}
 }

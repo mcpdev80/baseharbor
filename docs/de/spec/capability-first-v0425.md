@@ -570,6 +570,11 @@ Verhandlung, keine neue Runtime, Registry, Scheduler oder Multi-OS-Implementieru
 | Runtime-Ausführung | Bestehender RuntimeProvider verantwortet Lifecycle und Provider-Verifikation |
 | Enrollment / Remote-Autorität | Bestehende Core-/Node-Autorität und mTLS; lokaler Host-Adapter erzeugt keine Remote-Autorität |
 
+**D1** bindet die Engine- oder VM-Auswahl an nachgewiesenes Endpunkteigentum.
+**D2** verlangt aktuelle Kapazitätsnachweise der ausgewählten Runtime mit
+Quelle, Qualität und anwendbaren Limits. Die Regeln für beide Entscheidungen
+stehen in der [Host-Plattform-Spezifikation](host-platform-ownership-capacity.md).
+
 Linux-, WSL2- und Darwin-Implementierungen folgen später. Adapter melden echte
 Unterstützung, statt Erfolg nicht unterstützter Operationen vorzutäuschen.
 Host-Pfade, Sockets und Plattform-Defaults verändern weder ApplicationID,

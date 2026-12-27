@@ -1,5 +1,7 @@
 # Release Notes
 
+[v0.4.29](v0.4.29.md) — Entwicklerabläufe unter Linux und WSL2, Darwin-CLI-Archive und Lebenszykluskorrekturen.
+
 [v0.4.28.1](v0.4.28.1.md) — lokaler Core-Start, Repository-Analyse und CLI-Korrekturen.
 
 [v0.4.28](v0.4.28.md) — konsequente CLI-Befehlssemantik und optionale Perses-Integration.

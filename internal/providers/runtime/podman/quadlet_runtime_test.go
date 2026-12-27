@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -56,7 +57,7 @@ func TestQuadletProjectInstalledUnchanged(t *testing.T) {
 		}
 	}
 
-	unchanged, err := quadletProjectInstalledUnchanged(dir, project)
+	unchanged, err := quadletProjectInstalledUnchanged(context.Background(), dir, project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +68,7 @@ func TestQuadletProjectInstalledUnchanged(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "baseharbor-demo-api.container"), []byte("[Container]\nImage=changed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	unchanged, err = quadletProjectInstalledUnchanged(dir, project)
+	unchanged, err = quadletProjectInstalledUnchanged(context.Background(), dir, project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +163,7 @@ func TestQuadletChangedServiceUnitsDetectsDefinitionAndEnvironmentChanges(t *tes
 		}
 	}
 
-	units, err := quadletChangedServiceUnits(project)
+	units, err := quadletChangedServiceUnits(context.Background(), project)
 	if err != nil {
 		t.Fatal(err)
 	}

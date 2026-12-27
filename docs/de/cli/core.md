@@ -27,12 +27,12 @@ getrennt. Siehe [Befehle für Sicherheit und Vertrauen](security-trust.md).
 
 | Befehl | Aufgabe | Eingriff |
 | --- | --- | --- |
-| `baha app setup init` | Aktuelles Repository initialisieren oder übernehmen | Verändernd |
-| `baha platform local up` | Lokalen Core starten oder abgleichen | Verändernd |
-| `baha platform local down` | Lokalen Core stoppen und Daten behalten | Verändernd |
-| `baha platform local status` | Status des lokalen Cores anzeigen | Lesend |
+| `baha app setup init` | Aktuelles Repository übernehmen und benötigten Core einrichten | Verändernd |
+| `baha platform local up` | Core wiederverwenden/einrichten und Application abgleichen | Verändernd |
+| `baha platform local down` | Im Repository die Application, sonst die Control Plane stoppen | Verändernd |
+| `baha platform local status` | Im Repository Application-, sonst Control-Plane-Status | Lesend |
 | `baha app plan` | Application-Plan anzeigen | Lesend |
-| `baha platform local doctor` | Lokalen Core diagnostizieren | Standardmäßig lesend |
+| `baha platform local doctor` | Application/Control Plane diagnostizieren | Standardmäßig lesend |
 | `baha platform destroy` | Gesamte Installation über konfigurierte Targets entfernen | Destruktiv |
 | `baha system update` | Unterstützten Update-Pfad ausführen | Verändernd |
 | `baha system version` | Build-Version anzeigen | Lesend |
@@ -51,15 +51,17 @@ baha platform local up --ha --yes
 Das implizite Target `local` verwendet Docker. Auf einem Rechner mit Podman registrierst du zuerst Rootless Podman mit `baha target new podman-local --runtime-provider podman --access local-podman --reference local --default`. Danach startest du den Core mit `baha platform local up`.
 
 Starte einen neuen Core mit `baha platform local up` auf dem Rechner, dem die
-Installation gehört. Der Erststart setzt verifiziertes Rootless Docker oder
-Podman und lokalen Besitz voraus. Er kann seine eigene unterbrochene Installation
+Installation gehört. Verwende unter Linux verifiziertes Rootless Docker oder
+Podman. Für Docker Desktop oder eine Rootless Podman Machine unter macOS folge
+der [Anleitung für Dev Local auf Apple Silicon](../how-to/macos-dev-local.md).
+Der Erststart prüft den lokalen Besitz und kann seine eigene unterbrochene Installation
 fortsetzen. Sobald der Core `READY` meldet, führe `baha access tenant init -e dev`
 aus, wähle **Managed/shared Keycloak** und schließe die Anmeldung im Browser ab.
 Für spätere Core-Änderungen brauchst du ein Operator-Login. Wenn bereits externes
 OIDC konfiguriert ist, gilt die vorhandene Operator-Richtlinie.
 Siehe [Operator-Zugriff](../explanation/authentication.md#operator-zugriff).
 
-Der Core benötigt SQL, Secrets und Identity mit PostgreSQL, OpenBao und Keycloak. `baha platform local up` richtet den Core ein. Verwende `baha app up` für den Abgleich einer Anwendung. TLS und geschützte Zugangsdaten bleiben verpflichtend.
+Der Core benötigt SQL, Secrets und Identity mit PostgreSQL, OpenBao und Keycloak. `baha platform local up` richtet den Core ein. Verwende `baha app up` für den Abgleich einer Anwendung. Baha bietet einen fehlenden Core beim ersten Anwendungsablauf an und setzt diesen nach geprüfter Bereitschaft fort. TLS und geschützte Zugangsdaten bleiben verpflichtend.
 
 Frische Standard-Targets verwenden einen nativen PostgreSQL- und einen OpenBao-Server; Endpunkte, Administration und Bootstrap sind zusätzliche Dienste. Identity kann weitere Abhängigkeiten benötigen. Capability-Anzahl ist keine Container-Anzahl. [Gemessene Topologien](../explanation/core-resources.md) sind von Planungsbudgets zu unterscheiden.
 

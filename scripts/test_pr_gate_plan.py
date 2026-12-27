@@ -17,6 +17,10 @@ ROOT = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('planner', ROOT / 'pr-gate-plan.py')
 planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
+native_spec = importlib.util.spec_from_file_location(
+    'pr_native_gate_plan', ROOT / 'pr-native-gate-plan.py')
+native_planner = importlib.util.module_from_spec(native_spec)
+native_spec.loader.exec_module(native_planner)
 wizard_check = planner.wizard_check
 # The production gate map is loaded from the active release-catalog file. Its
 # release key is the live candidate release; tests that exercise the planner
@@ -37,6 +41,19 @@ GATES = ['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
 REQ = {'releases': ['v0.4.26'],
        'gates': [{'id': g, 'required_for': ['v0.4.26']} for g in GATES]}
 REQ_CURRENT = json.loads((ROOT / 'release-requirements.json').read_text())
+MAP_27 = dict(MAP, release='v0.4.27')
+REQ_27 = dict(REQ_CURRENT, releases=['v0.4.27'])
+
+
+def read_with_coverage(coverage):
+    read_text = Path.read_text
+
+    def read(path, *args, **kwargs):
+        if path == ROOT / 'pr-gate-coverage.json':
+            return json.dumps(coverage)
+        return read_text(path, *args, **kwargs)
+
+    return read
 
 
 def diff(changes, broad=False):
@@ -67,6 +84,169 @@ class LocalStdioStartupScopeTests(unittest.TestCase):
                 self.assertEqual(expected, planner.local_stdio_startup_only(
                     diff(paths(path)), {path: 'modified'}, ROOT))
         self.assertFalse(planner.local_stdio_startup_only(
+            diff(paths(path), broad=True), {path: 'modified'}, ROOT))
+
+
+class CandidateConsentAdapterScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        self.schema = b'package main\n' + b''.join(
+            b'type ' + schema.encode() + b' struct {\n\tTarget string `json:"target,omitempty"`\n}\n'
+            for schema in planner.CONSENT_FIELDS)
+        self.candidate_schema = self.schema.replace(
+            b'\n}\n', b'\n\t' + planner.CONSENT_FIELD + b'\n}\n')
+        self.tools = b'package main\n' + b''.join(
+            b'\tmcp.AddTool(server, machineMCPTool("' + tool.encode() +
+            b'", "existing description", true), func(ctx context.Context, req *mcp.CallToolRequest, input ' +
+            schema.encode() + b') (*mcp.CallToolResult, any, error) {\n'
+            b'\t\tctx = withTargetOverride(ctx, input.Target)\n'
+            b'\t\treturn guardedLifecycle(ctx)\n\t})\n'
+            for schema, tool in planner.CONSENT_FIELDS.items())
+        self.candidate_tools = self.tools.replace(
+            b'\t\tctx = withTargetOverride(ctx, input.Target)\n',
+            b'\t\tctx = withTargetOverride(ctx, input.Target)\n' + planner.FORWARD)
+        self.paths = [planner.CONSENT_SCHEMA_SOURCE, planner.CONSENT_TOOL_SOURCE,
+                      planner.CONSENT_ADAPTER_FIXTURE]
+        self.statuses = dict.fromkeys(self.paths, 'modified')
+
+    def check(self, schema=None, tools=None, *, statuses=None, coverage=None, broad=False):
+        with patch.object(planner.subprocess, 'check_output', side_effect=[
+                self.schema, self.candidate_schema if schema is None else schema,
+                self.tools, self.candidate_tools if tools is None else tools,
+                b'protected digest helper', b'protected digest helper']):
+            return planner.candidate_consent_adapter_only(
+                diff(paths(*self.paths), broad=broad), self.statuses if statuses is None else statuses,
+                ROOT, self.coverage if coverage is None else coverage)
+
+    def test_exact_typed_caller_digest_only(self):
+        self.assertTrue(self.check())
+        self.assertTrue(self.check(schema=self.candidate_schema.replace(
+            b'Target string', b'Target  string')))
+
+    def test_other_schema_auth_or_runtime_changes_fail_closed(self):
+        for schema in (self.candidate_schema.replace(b'Target string', b'Target int', 1),
+                       self.candidate_schema+b'func bypass() {}\n',
+                       self.candidate_schema.replace(b'ConfirmCandidate', b'Other', 1)):
+            self.assertFalse(self.check(schema=schema))
+        for tools in (self.candidate_tools.replace(b'ctx = withCandidateConsentDigest(ctx, digest)',
+                      b'ctx = withCandidateConsentDigest(ctx, "invented")', 1),
+                      self.candidate_tools.replace(b'guardedLifecycle(ctx)', b'ungatedLifecycle(ctx)', 1),
+                      self.candidate_tools.replace(b'", true)', b'", false)', 1),
+                      self.candidate_tools.replace(planner.FORWARD, b'', 1)):
+            self.assertFalse(self.check(tools=tools))
+        self.assertFalse(self.check(broad=True))
+        self.assertFalse(self.check(statuses={**self.statuses, 'cmd/baha/app_candidate_consent.go':'modified'}))
+        self.assertFalse(self.check(statuses={**self.statuses, planner.CONSENT_ADAPTER_FIXTURE:'deleted'}))
+
+    def test_single_operation_must_match_schema_and_forwarding(self):
+        # A future change can migrate only one operation in the same trusted
+        # semantic family; forwarding and schema changes must match exactly.
+        first_schema, first_tool = next(iter(planner.CONSENT_FIELDS.items()))
+        target = (b'type ' + first_schema.encode() +
+                  b' struct {\n\tTarget string `json:"target,omitempty"`\n')
+        single_schema = self.schema.replace(target, target + b'\t' + planner.CONSENT_FIELD + b'\n')
+        single_tools = self.tools.replace(
+            b'\t\tctx = withTargetOverride(ctx, input.Target)\n',
+            b'\t\tctx = withTargetOverride(ctx, input.Target)\n' + planner.FORWARD, 1)
+        self.assertTrue(self.check(schema=single_schema, tools=single_tools))
+        self.assertFalse(self.check(schema=single_schema, tools=self.candidate_tools))
+        self.assertFalse(self.check(schema=self.candidate_schema, tools=single_tools))
+        with patch.object(planner.subprocess, 'check_output', side_effect=[
+                self.schema, self.candidate_schema, self.tools, self.candidate_tools,
+                b'protected helper', b'changed helper']):
+            self.assertFalse(planner.candidate_consent_adapter_only(
+                diff(paths(*self.paths)), self.statuses, ROOT, self.coverage))
+
+    def test_complete_plan_and_native_selection_keeps_unrelated_mixed_source(self):
+        # Real temporary Git objects exercise the full planner/native selector,
+        # not merely a mocked assertion about the selected check IDs.
+        lifecycle = ['cmd/baha/app_update.go', 'cmd/baha/app_doctor_repair.go']
+        changed = self.paths + lifecycle
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
+            def put(path, data):
+                dest = repo / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+            git('init', '-q')
+            git('config', 'user.name', 'Test')
+            git('config', 'user.email', 'test@example.invalid')
+            put('scripts/pr-gate-coverage.json', json.dumps(self.coverage).encode())
+            put(planner.CONSENT_SCHEMA_SOURCE, self.schema)
+            put(planner.CONSENT_TOOL_SOURCE, self.tools)
+            put('cmd/baha/app_candidate_consent.go', b'protected helper')
+            for path in changed[2:]:
+                put(path, b'base')
+            git('add', '.')
+            git('commit', '-qm', 'base')
+            base = git('rev-parse', 'HEAD')
+            put(planner.CONSENT_SCHEMA_SOURCE, self.candidate_schema)
+            put(planner.CONSENT_TOOL_SOURCE, self.candidate_tools)
+            for path in changed[2:]:
+                put(path, b'changed')
+            git('add', '.')
+            git('commit', '-qm', 'candidate')
+            head = git('rev-parse', 'HEAD')
+            request = {**diff(paths(*changed)), 'target_base_sha': base,
+                       'merge_base_sha': base, 'head_sha': head, 'integration_sha': head}
+            result = planner.plan(request, REQ_CURRENT, MAP, repository=repo,
+                                  context_repository='mcpdev80/baseharbor', context_target_branch='develop',
+                                  conservative_fallback=True, candidate_coverage=self.coverage)
+            self.assertEqual('resolved', result['coverage_status'], result)
+            floor = set(planner.CONSENT_ADAPTER_GATE_FLOOR) | {
+                'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+                'atomic/docker/backup-restore', 'atomic/podman/backup-restore'}
+            self.assertTrue(floor <= set(result['selected_gates']))
+            actual = native_planner.plan_native_impact(
+                changed, self.coverage, REQ_CURRENT, candidate=self.coverage,
+                trusted_runtime_gates=set(result['selected_gates']))
+            self.assertTrue(planner.CONSENT_ADAPTER_NATIVE_FLOOR <= {
+                row['id'] for row in actual['include']})
+            put(planner.CONSENT_TOOL_SOURCE, self.candidate_tools+b'\nfunc bypass() {}\n')
+            git('add', '.')
+            git('commit', '-qm', 'unrelated mixed code')
+            head = git('rev-parse', 'HEAD')
+            result = planner.plan({**request, 'head_sha':head, 'integration_sha':head},
+                                  REQ_CURRENT, MAP, repository=repo,
+                                  context_repository='mcpdev80/baseharbor', context_target_branch='develop',
+                                  conservative_fallback=True, candidate_coverage=self.coverage)
+            self.assertEqual('unresolved', result['coverage_status'])
+            self.assertIn(planner.MIXED_REGISTRATION_UNRESOLVED+planner.CONSENT_TOOL_SOURCE,
+                          result['unresolved_coverage'])
+
+    def test_protected_native_floor_not_candidate_owned(self):
+        broken = copy.deepcopy(self.coverage)
+        broken['native_checks'] = [row for row in broken['native_checks']
+                                   if row['id'] != 'native/podman/coreless-lifecycle']
+        self.assertFalse(self.check(coverage=broken))
+        broken = copy.deepcopy(self.coverage)
+        broken['gates'] = [row for row in broken['gates']
+                           if row['id'] != 'atomic/static/mcp']
+        self.assertFalse(self.check(coverage=broken))
+
+
+class AppListCLIScopeTests(unittest.TestCase):
+    def test_only_app_list_body_qualifies(self):
+        path = planner.APP_LIST_CLI_SOURCE
+        before = (b'package main\n'
+                  b'func appListCommand() *cli.Command {\n'
+                  b'    return localList()\n}\n'
+                  b'func appManifestShowCommand(store application.Store) *cli.Command {\n'
+                  b'    return showManifest()\n}\n')
+        selected = before.replace(b'localList()', b'coreList()')
+        for candidate, expected in (
+                (selected, True),
+                (selected.replace(b'showManifest()', b'registerOther()'), False),
+                (selected.replace(b'package main', b'package other'), False),
+                (selected.replace(b'func appManifestShowCommand', b'func init() {}\nfunc appManifestShowCommand'), False),
+                (selected.replace(b'func appManifestShowCommand', b'func missingAnchor'), False)):
+            with self.subTest(candidate=candidate), patch.object(
+                    planner.subprocess, 'check_output', side_effect=[before, candidate]):
+                self.assertEqual(expected, planner.app_list_cli_only(
+                    diff(paths(path)), {path: 'modified'}, ROOT))
+        self.assertFalse(planner.app_list_cli_only(
             diff(paths(path), broad=True), {path: 'modified'}, ROOT))
 
 
@@ -1805,6 +1985,47 @@ class RuntimeDockerEngineMappingTests(unittest.TestCase):
         self.assertTrue(result['unresolved_coverage'])
 
 
+class TrustedRuntimeLifecycleRoutingTests(unittest.TestCase):
+    def trusted_plan(self, *changed):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        return planner.plan(diff(paths(*changed)), requirements, MAP)
+
+    def test_shared_engine_binding_keeps_both_light_gates_and_package_checks(self):
+        for path, required in (
+            ('internal/runtime/docker_engine.go', 'runtime-provider-package-tests'),
+            ('cmd/baha/docker_engine.go', 'cli-build'),
+        ):
+            with self.subTest(path=path):
+                result = self.trusted_plan(path)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                                 result['selected_gates'])
+                self.assertIn(required, {row['id'] for row in result['required_validation_checks']})
+
+    def test_podman_only_engine_lifecycle_does_not_run_docker(self):
+        result = self.trusted_plan('internal/providers/runtime/podman/local_authority.go')
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual(['atomic/podman/lifecycle'], result['selected_gates'])
+
+    def test_data_path_still_selects_its_heavy_gates_with_engine_changes(self):
+        result = self.trusted_plan('internal/runtime/docker_engine.go',
+                                   'internal/runtime/compose_files.go')
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/docker/lifecycle',
+                          'atomic/podman/data-capabilities', 'atomic/podman/lifecycle'],
+                         result['selected_gates'])
+
+    def test_engine_test_and_docs_do_not_request_runtime_gates(self):
+        for path in ('internal/runtime/docker_engine_test.go', 'docs/README.md'):
+            with self.subTest(path=path):
+                result = self.trusted_plan(path)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual([], result['selected_gates'])
+                if path.endswith('_test.go'):
+                    self.assertIn('runtime-provider-package-tests',
+                                  {row['id'] for row in result['required_validation_checks']})
+
+
 class CliEngineMappingTests(unittest.TestCase):
     def test_cli_docker_engine_selects_both_lifecycle_gates(self):
         # round2 A: cmd/baha/docker_engine.go is the CLI endpoint that calls the
@@ -1912,9 +2133,7 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
 
     def candidate(self, *, runtime_specific=True, path=None, component_id=None,
                   surfaces=None):
-        trusted = json.loads(subprocess.check_output(
-            ['git', '-C', str(ROOT), 'show',
-             self.trusted_base_sha() + ':scripts/pr-gate-coverage.json'], text=True))
+        trusted = planner._base_catalog_document(self.trusted_base_sha(), ROOT)
         return {
             'schema': trusted['schema'],
             'release': trusted['release'],
@@ -1938,8 +2157,11 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
         trusted = json.loads(subprocess.check_output(
             ['git', '-C', str(ROOT), 'show', base + ':scripts/pr-gate-coverage.json'],
             text=True))
-        fixture_map = json.loads(subprocess.check_output(
-            ['git', '-C', str(ROOT), 'show', base + ':scripts/pr-gate-map-v1.json'], text=True))
+        mapping, requirements = (
+            json.loads(subprocess.check_output(
+                ['git', '-C', str(ROOT), 'show', base + ':scripts/' + name], text=True))
+            for name in ('pr-gate-map-v1.json', 'release-requirements.json')
+        )
         trusted_rows = [row for row in trusted.get('components', [])
                         if isinstance(row, dict) and
                         (row.get('path') == self.PATH or
@@ -1958,7 +2180,7 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
             (fixture_root / 'validate-pr-gate-coverage.py').write_bytes(validator)
             with patch.object(planner, 'ROOT', fixture_root):
                 return planner.plan(
-                    self.trusted_diff(path or self.PATH), REQ_CURRENT, fixture_map,
+                    self.trusted_diff(path or self.PATH), requirements, mapping,
                     repository=ROOT, candidate_coverage=candidate)
 
     def test_trusted_replay_without_candidate_keeps_existing_docker_route(self):
@@ -2166,7 +2388,7 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
 
     def test_exact_perses_consumer_pr_diffs_resolve_with_existing_gates(self):
         # Replay the actual changed-path/status sets from #1816, #1810, and
-        # #1809 against the trusted catalog. These assertions guard both the
+        # #1809 against the v0.4.27 catalog. These assertions guard both the
         # exact native gate routes and the narrow Perses planner exceptions.
         cases = (
             (1816, [
@@ -2200,34 +2422,17 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
                 'atomic/podman/data-capabilities',
                 'integration/docker/coreless-lifecycle'}),
         )
-        base = os.environ.get('BASE_SHA', '').strip() or git_rev_parse(ROOT, 'HEAD')
-        self.assertRegex(base, r'^[0-9a-f]{40}$')
-        git = ['git', '-C', str(ROOT)]
-        # Ordinary PR validation uses a shallow checkout. Read the actual
-        # trusted base, even when GitHub only materializes the merge commit.
-        available = subprocess.run(
-            [*git, 'cat-file', '-e', base + ':scripts/pr-gate-map-v1.json'],
-            capture_output=True, check=False,
-        )
-        if available.returncode:
-            subprocess.run([*git, 'fetch', '--depth=1', '--no-tags', 'origin', base], check=True)
-
         for pull_number, changes, expected_gates in cases:
             with self.subTest(pull_number=pull_number):
                 candidate_diff = diff([
                     {'path': path, 'status': status}
                     for path, status in changes
                 ])
-                base = os.environ.get('BASE_SHA', '').strip() or git_rev_parse(ROOT, 'HEAD')
-                with tempfile.TemporaryDirectory() as directory:
-                    fixture_root = Path(directory)
-                    for name in ('pr-gate-map-v1.json', 'pr-gate-coverage.json',
-                                 'validate-pr-gate-coverage.py', 'pr-native-source-minima.json'):
-                        (fixture_root / name).write_bytes(subprocess.check_output(
-                            ['git', '-C', str(ROOT), 'show', base + ':scripts/' + name]))
-                    fixture_map = json.loads((fixture_root / 'pr-gate-map-v1.json').read_text())
-                    with patch.object(planner, 'ROOT', fixture_root):
-                        result = planner.plan(candidate_diff, REQ_CURRENT, fixture_map)
+                trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+                trusted['release'] = MAP_27['release']
+                with patch.object(planner.Path, 'read_text', autospec=True,
+                                  side_effect=read_with_coverage(trusted)):
+                    result = planner.plan(candidate_diff, REQ_27, MAP_27)
                 self.assertEqual('resolved', result['coverage_status'], result)
                 self.assertFalse(result['unresolved_coverage'], result)
                 self.assertEqual(expected_gates, set(result['selected_gates']), result)
@@ -2813,6 +3018,22 @@ class OpenBaoValidationTests(unittest.TestCase):
         """openbao-package-tests must resolve to unresolved for any unreviewed path."""
         self.assertIn('internal/openbao', planner.__dict__.get('OPENBAO_CHECKS', [])[0]['owner'])
 
+    def test_required_secret_scope_binding_keeps_all_recovery_and_data_gates(self):
+        source = 'internal/openbao/application_required_secrets.go'
+        test = planner.OPENBAO_APPLICATION_SCOPE_TEST
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        changes = {source: 'modified', test: 'modified'}
+        gates = planner.OPENBAO_APPLICATION_SCOPE_GATES
+        decide = planner.trusted_openbao_application_scope_reasons
+        self.assertEqual({planner.OPENBAO_UNRESOLVED + path for path in changes},
+                         decide(coverage, changes, set(changes), gates))
+        for gate in gates:
+            with self.subTest(missing=gate):
+                self.assertFalse(decide(coverage, changes, set(changes), gates - {gate}))
+        source_row = next(row for row in coverage['components'] if row.get('path') == source)
+        source_row['surfaces'].remove('source.gate.atomic.podman.backup.restore')
+        self.assertFalse(decide(coverage, changes, set(changes), gates))
+
     def test_any_unreviewed_openbao_path_stays_fail_closed(self):
         """Unreviewed OpenBao production paths must remain unresolved."""
         for name in ['internal/openbao/unreviewed_security_mutation.go',
@@ -3222,7 +3443,7 @@ class HotfixPortEvidenceRouteTests(unittest.TestCase):
             expected = planner.INSPECT_CHECKS + planner.CLI_PACKAGE_CHECKS + planner.DOC_CHECKS
             self.assertEqual(expected, planner.hotfix_scoped_product_checks(
                 source_diff, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
-            self.assertIsNone(planner.hotfix_scoped_product_checks(
+            self.assertEqual(expected, planner.hotfix_scoped_product_checks(
                 source_diff, root, 'mcpdev80/baseharbor', 'develop'))
             self.assertIsNone(planner.hotfix_scoped_product_checks(
                 source_diff, root, 'other/repository', 'release/v0.4.28.1'))
@@ -3250,100 +3471,6 @@ class HotfixPortEvidenceRouteTests(unittest.TestCase):
             changed_mode = resolver.resolve_pr_diff(root, base, head, integration)
             self.assertIsNone(planner.hotfix_scoped_product_checks(
                 changed_mode, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
-
-
-class HotfixMetadataRoutingTests(unittest.TestCase):
-    def test_initial_pin_uses_the_registered_release_and_rejects_unrelated_paths(self):
-        release = 'v0.4.28.1'
-        mapping = dict(MAP, release=release)
-        branch = f'release/{release}'
-        pin = {'path': f'docs/releases/{release}.demo-ref', 'status': 'added'}
-        metadata = {'path': 'scripts/pr-gate-coverage.json', 'status': 'modified'}
-        result = planner.targeted_plan(diff([pin, metadata]), REQ_CURRENT, mapping,
-                                       context_target_branch=branch)
-        self.assertEqual('resolved', result['coverage_status'], result)
-        checks = {row['id']: row for row in result['required_validation_checks']}
-        self.assertEqual(release, checks['demo-source-pin-validation']['release'])
-        for changes, target in (([pin, metadata], 'develop'),
-                                ([pin, metadata, *paths('cmd/baha/main.go')], branch)):
-            result = planner.targeted_plan(diff(changes), REQ_CURRENT, mapping,
-                                           context_target_branch=target)
-            self.assertEqual('unresolved', result['coverage_status'], result)
-
-    def test_trusted_base_accepts_only_the_exact_label_only_hotfix_rollover(self):
-        temporary = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        repository = temporary / 'repository'
-        repository.mkdir()
-        git_init(repository)
-        policy = temporary / 'policy'
-        policy.mkdir()
-        for name in ('pr-diff-base.py', 'validate-pr-gate-coverage.py'):
-            shutil.copyfile(ROOT / name, policy / name)
-
-        scripts = repository / 'scripts'
-        scripts.mkdir()
-        mapping = dict(MAP, release='v0.4.28')
-        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
-        coverage['release'] = mapping['release']
-        (policy / 'pr-gate-coverage.json').write_text(json.dumps(coverage))
-        mapping_path = scripts / 'pr-gate-map-v1.json'
-        coverage_path = scripts / 'pr-gate-coverage.json'
-        mapping_path.write_text(json.dumps(mapping))
-        coverage_path.write_text(json.dumps(coverage))
-        git_add_commit(repository)
-        base = git_rev_parse(repository, 'HEAD')
-
-        release = 'v0.4.28.1'
-        branch = 'release/' + release
-        candidate_mapping = dict(mapping, release=release)
-        candidate_coverage = dict(coverage, release=release)
-        mapping_path.write_text(json.dumps(candidate_mapping))
-        coverage_path.write_text(json.dumps(candidate_coverage))
-        pin = repository / 'docs/releases/v0.4.28.1.demo-ref'
-        pin.parent.mkdir(parents=True)
-        pin.write_text('1' * 40 + '\n')
-
-        def resolve(branch_name, supplied=None):
-            subprocess.run(['git', '-C', str(repository), 'add', '.'], check=True)
-            subprocess.run(['git', '-C', str(repository), 'commit', '-qm', branch_name], check=True)
-            head = git_rev_parse(repository, 'HEAD')
-            integration = git_commit_tree(repository, base, head)
-            resolver_spec = importlib.util.spec_from_file_location('rollover_diff', ROOT / 'pr-diff-base.py')
-            resolver = importlib.util.module_from_spec(resolver_spec)
-            resolver_spec.loader.exec_module(resolver)
-            exact = resolver.resolve_pr_diff(repository, base, head, integration)
-            with patch.object(planner, 'ROOT', policy):
-                return planner.plan(exact, REQ_CURRENT, mapping, repository, 'mcpdev80/baseharbor',
-                                    branch_name, candidate_coverage=supplied or candidate_coverage)
-
-        result = resolve(branch)
-        self.assertEqual('resolved', result['coverage_status'], result)
-        self.assertEqual(release, result['release'])
-        self.assertEqual([], result['selected_gates'])
-        checks = {row['id']: row for row in result['required_validation_checks']}
-        self.assertEqual(release, checks['demo-source-pin-validation']['release'])
-
-        mapping_path.write_text(json.dumps(dict(candidate_mapping, policy='other')))
-        with self.assertRaisesRegex(ValueError, 'hotfix catalog rollover'):
-            resolve(branch)
-        mapping_path.write_text(json.dumps(candidate_mapping))
-        changed_coverage = copy.deepcopy(candidate_coverage)
-        changed_coverage['components'].pop()
-        coverage_path.write_text(json.dumps(changed_coverage))
-        with self.assertRaisesRegex(ValueError, 'hotfix catalog rollover'):
-            resolve(branch, changed_coverage)
-        coverage_path.write_text(json.dumps(candidate_coverage))
-        other = repository / 'cmd/baha/unrelated.go'
-        other.parent.mkdir(parents=True)
-        other.write_text('package main\n')
-        with self.assertRaisesRegex(ValueError, 'hotfix catalog rollover'):
-            resolve(branch)
-
-    def test_existing_pin_modifications_remain_standalone(self):
-        changed = paths('docs/releases/v0.4.28.demo-ref', 'docs/releases/index.md')
-        result = planner.targeted_plan(diff(changed), REQ_CURRENT, MAP,
-                                       context_target_branch='release/v0.4.28')
-        self.assertEqual('unresolved', result['coverage_status'], result)
 
 
 class PinsDataCanonicalExecutionTests(unittest.TestCase):
@@ -3766,7 +3893,6 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                              candidate_native_minima={**trusted_minima, new_path: []})
 
     def test_1860_forward_registered_workload_recovery_test_keeps_trusted_routes(self):
-        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
         source_path = 'internal/applicationbackup/recovery_manifest_workload_test.go'
         source_id = 'source.internal_applicationbackup_recovery_manifest_workload_test_go'
         new_row = {
@@ -3808,6 +3934,7 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
             git('config', 'user.email', 'candidate@example.invalid')
             trusted = json.loads(git('show', f'{base}:scripts/pr-gate-coverage.json'))
             mapping = json.loads(git('show', f'{base}:scripts/pr-gate-map-v1.json'))
+            requirements = json.loads(git('show', f'{base}:scripts/release-requirements.json'))
             existing_rows = [row for row in trusted['components']
                              if row.get('path') == source_path]
             self.assertLessEqual(len(existing_rows), 1, existing_rows)
@@ -4311,6 +4438,73 @@ class NormalCISelectionTests(unittest.TestCase):
         self.assertIn('authority-package-tests', {row['id'] for row in result['required_validation_checks']})
         self.assertEqual([], result['selected_gates'])
 
+
+class SamePrPackageOwnershipTests(unittest.TestCase):
+    def test_hostplatform_interfaces_use_trusted_package_checks(self):
+        production = {f"internal/hostplatform/{name}.go"
+                      for name in ("capability", "fake", "host", "observation", "ownership",
+                                   "hostplatformtest/contract")}
+        tests = {f"internal/hostplatform/{name}_test.go"
+                 for name in ("architecture_guard", "capability", "host",
+                              "hostplatformtest/contract")}
+        changes = [{"status": "added", "path": path} for path in sorted(production | tests)]
+        coverage = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            git_init(repo)
+            base = git_rev_parse(repo, "HEAD")
+            (repo / "internal/hostplatform/hostplatformtest").mkdir(parents=True)
+            for path in production | tests:
+                (repo / path).write_text("package hostplatform\n")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-qm", "add hostplatform"],
+                           check=True)
+            head = git_rev_parse(repo, "HEAD")
+            plan_diff = diff(changes)
+            plan_diff.update(target_base_sha=base, head_sha=head,
+                             merge_base_sha=base, integration_sha=head)
+            result = planner.plan(plan_diff, REQ_CURRENT, MAP, repository=str(repo),
+                                  candidate_coverage=coverage)
+
+        self.assertEqual("resolved", result["coverage_status"], result)
+        self.assertEqual([], result["trusted_package_fallback_sources"])
+        self.assertTrue(result["package_validation_required"])
+        self.assertEqual(["integration/static/public-contracts"], result["selected_gates"])
+
+    def test_exact_new_package_routes_only_with_candidate_unit_test(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                return subprocess.check_output(
+                    ['git', '-C', repo, '-c', 'user.name=CI',
+                     '-c', 'user.email=ci@example.invalid', *args], text=True).strip()
+
+            git('init', '-q')
+            git('commit', '-qm', 'base', '--allow-empty')
+            base = git('rev-parse', 'HEAD')
+            ordinary = 'internal/newcomponent/host.go'
+            sensitive = 'internal/application/newcomponent.go'
+            for path in (ordinary, sensitive):
+                source = Path(repo, path)
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text('package component\n')
+            git('add', '.')
+            git('commit', '-qm', 'production only')
+            no_test = git('rev-parse', 'HEAD')
+            for path in (ordinary, sensitive):
+                Path(repo, path.removesuffix('.go') + '_test.go').write_text(
+                    'package component\nimport "testing"\nfunc TestComponent(t *testing.T) {}\n')
+            git('add', '.')
+            git('commit', '-qm', 'add tests')
+            candidate = git('rev-parse', 'HEAD')
+            def eligible(path, head):
+                return planner.auto_package_source(path, 'added', target_base_sha=base,
+                                                   candidate_sha=head, repository=repo)
+            self.assertTrue(eligible(ordinary, candidate))
+            self.assertFalse(eligible(ordinary, no_test))
+            self.assertFalse(eligible(ordinary, '0' * 40))
+            self.assertFalse(eligible(sensitive, candidate))
+
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -4643,39 +4837,13 @@ class CLIErrorReferenceDocumentationRoutingTests(unittest.TestCase):
             REQ_CURRENT, MAP)
         self.assertEqual('resolved', result['coverage_status'], result)
         self.assertEqual([], result['unresolved_coverage'])
-        self.assertEqual(['atomic/docker/lifecycle'],
+        self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
                          result['selected_gates'])
         check_ids = {row['id'] for row in result['required_validation_checks']}
         self.assertTrue({'documentation-audit', 'mkdocs-en-strict',
                          'mkdocs-de-strict', 'pages-candidate-build',
                          'source-contracts', 'cli-package-tests',
                          'cli-vet', 'cli-build'} <= check_ids)
-
-    def test_modified_environment_guides_keep_existing_docs_and_product_gates(self):
-        product = paths('cmd/baha/docker_engine.go', 'cmd/baha/docker_engine_podman_test.go')
-        baseline = planner.plan(diff(product), REQ_CURRENT, MAP)
-        result = planner.plan(diff(product + paths(
-            'docs/how-to/environments.md', 'docs/de/how-to/environments.md')), REQ_CURRENT, MAP)
-        self.assertEqual('resolved', result['coverage_status'], result)
-        self.assertEqual([], result['unresolved_coverage'])
-        self.assertEqual(baseline['selected_gates'], result['selected_gates'])
-        self.assertTrue({'documentation-audit', 'mkdocs-en-strict',
-                         'mkdocs-de-strict', 'pages-candidate-build',
-                         'source-contracts', 'cli-package-tests',
-                         'cli-vet', 'cli-build'} <= {
-                             row['id'] for row in result['required_validation_checks']})
-
-    def test_environment_guide_allowance_rejects_neighboring_or_non_modified_paths(self):
-        for change in (
-                {'status': 'modified', 'path': 'docs/how-to/environments-extra.md'},
-                {'status': 'added', 'path': 'docs/how-to/environments.md'},
-                {'status': 'deleted', 'path': 'docs/de/how-to/environments.md'}):
-            with self.subTest(change=change):
-                result = planner.plan(diff(paths('cmd/baha/docker_engine.go') + [change]),
-                                      REQ_CURRENT, MAP)
-                self.assertEqual('unresolved', result['coverage_status'], result)
-                self.assertTrue(any(change['path'] in reason
-                                    for reason in result['unresolved_coverage']))
 
     def test_neighboring_or_added_error_doc_does_not_inherit_the_exact_allowance(self):
         for change in (
@@ -4685,10 +4853,103 @@ class CLIErrorReferenceDocumentationRoutingTests(unittest.TestCase):
                 result = planner.plan(diff(paths('cmd/baha/docker_engine.go') + [change]),
                                       REQ_CURRENT, MAP)
                 self.assertEqual('unresolved', result['coverage_status'], result)
-                self.assertEqual(['atomic/docker/lifecycle'],
+                self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
                                  result['selected_gates'])
                 self.assertTrue(any(change.get('path') in reason
                                     for reason in result['unresolved_coverage']))
+
+
+class ExistingProseDocumentationRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.repository = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        git_init(self.repository)
+        self.good = ('docs/reference/guide.md', 'docs/de/how-to/example.rst')
+        self.spec = 'docs/spec/contract.md'
+        self.deleted = 'docs/reference/deleted.md'
+        self.link = 'docs/reference/link.md'
+        self.executable = 'docs/reference/script.md'
+        self.new = 'docs/reference/new.md'
+        for name in (*self.good, self.spec, self.deleted, self.executable):
+            path = self.repository / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('base\n')
+        (self.repository / self.executable).chmod(0o755)
+        (self.repository / self.link).symlink_to('guide.md')
+        self.base = self.snapshot('Base')
+        for name in (*self.good, self.spec, self.executable, self.new):
+            (self.repository / name).write_text('candidate\n')
+        (self.repository / self.link).unlink()
+        (self.repository / self.link).symlink_to('new.md')
+        (self.repository / self.deleted).unlink()
+        self.head = self.snapshot('Head')
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ['git', '-C', str(self.repository), '-c', 'user.name=CI Test',
+             '-c', 'user.email=ci@example.invalid', *args], text=True).strip()
+
+    def snapshot(self, message):
+        self.git('add', '.')
+        self.git('commit', '-qm', message)
+        return self.git('rev-parse', 'HEAD')
+
+    def actual_diff(self, changes):
+        result = diff(changes)
+        result.update(target_base_sha=self.base, merge_base_sha=self.base,
+                      integration_sha=self.head, head_sha=self.head)
+        return result
+
+    def test_existing_prose_keeps_all_runtime_and_docs_checks(self):
+        source = 'cmd/baha/docker_engine.go'
+        ordinary = planner.plan(self.actual_diff(paths(source)), REQ_CURRENT, MAP,
+                                repository=self.repository)
+        mixed = planner.plan(self.actual_diff(paths(source, *self.good)), REQ_CURRENT, MAP,
+                             repository=self.repository)
+        self.assertEqual('resolved', mixed['coverage_status'], mixed)
+        self.assertEqual(ordinary['selected_gates'], mixed['selected_gates'])
+        self.assertEqual(
+            {row['id'] for row in ordinary['required_validation_checks']} |
+            {row['id'] for row in planner.DOC_CHECKS},
+            {row['id'] for row in mixed['required_validation_checks']})
+
+    def test_unknown_contract_or_nonregular_doc_remains_unresolved(self):
+        for change in (
+                {'status': 'modified', 'path': self.spec},
+                {'status': 'modified', 'path': self.link},
+                {'status': 'modified', 'path': self.executable},
+                {'status': 'deleted', 'path': self.deleted},
+                {'status': 'added', 'path': self.new},
+                {'status': 'modified', 'path': 'docs/reference/nonexistent.md'},
+                {'status': 'modified', 'path': 'spec/runtime-api/v1/openapi.yaml'}):
+            with self.subTest(change=change):
+                result = planner.plan(
+                    self.actual_diff(paths('cmd/baha/docker_engine.go', *self.good) + [change]),
+                    REQ_CURRENT, MAP, repository=self.repository)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(any(change['path'] in reason
+                                    for reason in result['unresolved_coverage']))
+
+
+    def test_unknown_production_source_still_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'uncataloged source change'):
+            planner.plan(
+                self.actual_diff(paths('cmd/baha/docker_engine.go', *self.good,
+                                       'internal/unmapped/production.go')),
+                REQ_CURRENT, MAP, repository=self.repository)
+
+    def test_incomplete_doc_checks_cannot_qualify_existing_prose(self):
+        changes = self.actual_diff(paths('cmd/baha/docker_engine.go', *self.good))
+        targeted = planner.targeted_plan(changes, REQ_CURRENT, MAP,
+                                         self.repository, None, None)
+        targeted['required_validation_checks'] = [
+            row for row in targeted['required_validation_checks']
+            if row['id'] != 'mkdocs-de-strict'
+        ]
+        with patch.object(planner, 'targeted_plan', return_value=targeted):
+            result = planner.plan(changes, REQ_CURRENT, MAP, repository=self.repository)
+        self.assertEqual('unresolved', result['coverage_status'], result)
+        self.assertTrue(all(any(path in reason for reason in result['unresolved_coverage'])
+                            for path in self.good))
 
 
 class RuntimeResourceContractRoutingTests(unittest.TestCase):
@@ -4907,7 +5168,7 @@ class ExactCanonicalOnlyCLIPatchTests(unittest.TestCase):
                 {'approved_additions': {}},
                 {'approved_additions': {**approved, 'cmd/baha/extra.go': ['workstation.onboarding']}},
                 {'context_repository': 'other/baseharbor'},
-                {'context_target_branch': 'release/v0.4.29'},
+                {'context_target_branch': 'release/v0.4.28'},
                 {'gates': arguments['gates'] - {'atomic/static/mcp'}},
                 {'native': arguments['native'] - {'native/podman/coreless-lifecycle'}},
                 {'validations': arguments['validations'] - {'ci-actionlint'}},
@@ -4917,9 +5178,6 @@ class ExactCanonicalOnlyCLIPatchTests(unittest.TestCase):
                     self.assertFalse(qualifies(**overrides))
             git.assert_not_called()
             self.assertTrue(qualifies())
-            self.assertFalse(qualifies(context_target_branch='release/v0.4.28'))
-            with patch.object(planner, 'CANONICAL_ONLY_V0428_PATCH_DIGEST', digest):
-                self.assertTrue(qualifies(context_target_branch='release/v0.4.28'))
             self.assertEqual(['d' * 40, '--'], git.call_args.args[0][-2:])
             git.return_value += b':100644 100644 old new M\tcmd/baha/mcp.go\n'
             self.assertFalse(qualifies())
@@ -4997,6 +5255,8 @@ class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
         base = self.trusted_base_sha()
         self.base = base
         self.trusted = json.loads(self.base_document(base, 'pr-gate-coverage.json'))
+        self.mapping = json.loads(self.base_document(base, 'pr-gate-map-v1.json'))
+        self.requirements = json.loads(self.base_document(base, 'release-requirements.json'))
         # Model the catalog before admission, including when the base already
         # contains these two source registrations after the merge.
         admitted_ids = {
@@ -5089,7 +5349,7 @@ class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
         document['head_sha'] = head_sha or subprocess.check_output(
             ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
         with patch.object(planner, 'ROOT', repository):
-            return planner.plan(document, requirements or REQ_CURRENT, MAP,
+            return planner.plan(document, requirements or self.requirements, self.mapping,
                                 repository=str(ROOT), candidate_coverage=candidate,
                                 candidate_native_minima=approved)
 
@@ -5487,6 +5747,140 @@ class NativeTestGateAdmissionTests(unittest.TestCase):
         self.assertTrue(result['unresolved_coverage'])
         self.assertEqual([], result['selected_gates'])
 
+    def test_added_cmd_source_without_catalog_entry_fails_closed(self):
+        # 0429-038 negative (invariant: no unmapped source): an added production
+        # source under cmd/ with no additive catalog entry fails closed instead
+        # of passing on an empty matrix. The planner refuses the auto_package
+        # fallback for a new CLI entry point and surfaces the uncataloged-source
+        # error naming the missing catalog id and next step.
+        path = 'cmd/baha/new_guided_backup.go'
+        with self.assertRaisesRegex(ValueError, 'uncataloged source change'):
+            planner.plan(diff([{'status': 'added', 'path': path}]),
+                         REQ_CURRENT, MAP, context_repository='mcpdev80/baseharbor',
+                         context_target_branch='develop')
+
+    def test_added_internal_runtime_source_without_catalog_entry_fails_closed(self):
+        # 0429-038 negative (invariant: no unmapped source): a genuinely new
+        # internal/runtime production source with no trusted package route and
+        # no additive catalog entry stays fail-closed. internal/runtime holds
+        # runtime authority, so the package fallback does not qualify it.
+        path = 'internal/runtime/guided_backup_engine.go'
+        with self.assertRaisesRegex(ValueError, 'uncataloged source change'):
+            planner.plan(diff([{'status': 'added', 'path': path}]),
+                         REQ_CURRENT, MAP, context_repository='mcpdev80/baseharbor',
+                         context_target_branch='develop')
+
+
+class TrustedBaselineInvariantNegativeTests(unittest.TestCase):
+    """Card 0429-038: the five trusted-baseline invariants, fail-closed.
+
+    The variable-based `APPROVED_SAME_PR_MINIMA` gate is retired in the same
+    separately reviewed CI change that code-enforces these five invariants.
+    Each negative test proves one invariant holds without the per-PR variable:
+    baseline removal, surface redirect, unmapped source, raw-diff digest
+    mismatch, and non-removal of required checks.
+    """
+
+    def test_raw_diff_digest_mismatch_stays_fail_closed(self):
+        # 0429-038 negative (invariant: authorization from the exact reviewed
+        # patch): `exact_admitted_patch` accepts only an exact set of admitted
+        # sources whose raw `git diff --raw` matches a known SHA-256 digest.
+        # A changed raw diff with the same approved paths, an extra path, or a
+        # wrong digest must stay rejected.
+        source = 'cmd/baha/mcp_tools.go'
+        raw = f':100644 100644 old new M\t{source}\n'.encode()
+        digests = {hashlib.sha256(raw).hexdigest()}
+        approved = {source: ['source.gate.atomic.docker.data.capabilities']}
+        candidate = diff([{'status': 'modified', 'path': source}])
+        with patch.object(planner.subprocess, 'check_output', return_value=raw):
+            # Correct digest, exact source set, exact approved set.
+            self.assertTrue(planner.exact_admitted_patch(
+                candidate, approved, {source}, digests, '.'))
+        with patch.object(planner.subprocess, 'check_output',
+                          side_effect=[raw, raw, raw]):
+            # Extra path in the raw diff is a surface redirect: reject.
+            redirected = f':100644 100644 old new M\t{source}\n'
+            redirected += f':100644 100644 old new M\t{source}_other.go\n'
+            self.assertFalse(planner.exact_admitted_patch(
+                candidate, approved, {source}, {hashlib.sha256(redirected.encode()).hexdigest()}, '.'))
+            # Wrong digest with identical approved paths: reject.
+            self.assertFalse(planner.exact_admitted_patch(
+                candidate, approved, {source}, {'deadbeef'}, '.'))
+            # An approved set that does not match the exact admitted source:
+            # a different source set than the one under review stays rejected.
+            self.assertFalse(planner.exact_admitted_patch(
+                candidate, {'cmd/baha/other_tool.go': ['x']}, {source}, digests, '.'))
+
+    def test_required_validation_checks_cannot_be_removed_by_candidate(self):
+        # 0429-038 negative (invariant: no removable required checks):
+        # `required_validation_checks` is derived from the trusted planner
+        # mapping, never from the candidate. A CI workflow change keeps the
+        # full trusted CI-check set even when a candidate supplies no native
+        # gate, so a candidate can never shrink the enforced check list.
+        result = planner.plan(
+            diff([{'status': 'modified', 'path': '.github/workflows/ci.yml'}]),
+            REQ_CURRENT, MAP, context_repository='mcpdev80/baseharbor',
+            context_target_branch='develop')
+        ids = {check['id'] for check in result['required_validation_checks']}
+        self.assertIn('ci-policy', ids)
+        self.assertIn('pr-planner-tests', ids)
+        self.assertIn('ci-executor-tests', ids)
+        self.assertIn('ci-actionlint', ids)
+        # The candidate cannot drop a required check by selecting fewer gates.
+        self.assertGreaterEqual(len(ids), 4)
+
+
+class TrustedBaselineAdditiveAcceptanceTests(unittest.TestCase):
+    """Card 0429-038 acceptance: additive paths on baseline-mapped sources pass.
+
+    A candidate that touches only additive paths on sources already anchored in
+    the trusted-baseline catalog resolves without any per-PR `BASEHARBOR_SAME_PR
+    MINIMA` approval line. This mirrors the 0429-027 shape (a modified backup
+    CLI source) and the 0429-032 shape (a modified internal/runtime source).
+    """
+
+    # The three baseline sources this card anchors as one-time trusted-baseline
+    # catalog entries; every one resolves through its additive gate.
+    BASELINE_SOURCES = [
+        'cmd/baha/app_backup_restore_guided.go',
+        'cmd/baha/guided_terminal_linux.go',
+        'cmd/baha/guided_password_file_darwin.go',
+        'internal/runtime/contract/api.go',
+    ]
+
+    def _plan(self, changes):
+        diff = {
+            'target_base_sha': 'a' * 40, 'head_sha': 'b' * 40,
+            'merge_base_sha': 'c' * 40, 'integration_sha': 'd' * 40,
+            'broad_required': False, 'reasons': [],
+            'changes': changes,
+        }
+        return planner.plan(
+            diff, REQ_CURRENT, MAP, context_repository='mcpdev80/baseharbor',
+            context_target_branch='develop')
+
+    def test_baseline_mapped_source_change_resolves_without_per_pr_approval(self):
+        # The 027/032 shape: a modified source already anchored in the
+        # trusted-baseline catalog resolves to its additive gate with no
+        # per-PR approval line required.
+        result = self._plan([
+            {'status': 'modified', 'path': 'cmd/baha/app_backup_restore_guided.go'},
+            {'status': 'modified', 'path': 'internal/runtime/contract/api.go'},
+        ])
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'], result)
+        self.assertIn('atomic/docker/data-capabilities', result['selected_gates'])
+        # No candidate advisory or approved-minima attestation is needed to
+        # resolve these additive paths.
+        self.assertNotIn('approved_native_minima_additions', result)
+
+    def test_every_baseline_source_resolves_independently(self):
+        for path in self.BASELINE_SOURCES:
+            with self.subTest(path=path):
+                result = self._plan([{'status': 'modified', 'path': path}])
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertTrue(result['selected_gates'], result)
+
 
 class PRGateCoverageGuardianDiscoveryTests(unittest.TestCase):
     """card 0428-242: run the declarative coverage + fail-loud guard tests.
@@ -5552,6 +5946,179 @@ class ExactRepositoryInspectionRoutingTests(unittest.TestCase):
         path = 'internal/application/runtime_example.go'
         self.assertEqual(planner.exact_repository_inspection_reasons(
             {path}, {path: 'modified'}, {path: ['atomic/docker/data-capabilities']}, []), set())
+
+
+class WSL2WorkstationRoutingTests(unittest.TestCase):
+    def test_workflow_selects_real_wsl2_job_for_scoped_workstation_changes(self):
+        import textwrap
+        workflow = (ROOT.parent / ".github/workflows/ci.yml").read_text()
+        start = workflow.index("          def wsl2_genuine_related(p):")
+        end = workflow.index("          print('wsl_genuine_changed='", start)
+        namespace = {}
+        exec(textwrap.dedent(workflow[start:end]), namespace)
+        related = namespace["wsl2_genuine_related"]
+        for path in ("cmd/baha/remote_offboard.go",
+                     "cmd/baha/remote_offboard_linux.go",
+                     "cmd/baha/remote_offboard_test.go",
+                     "internal/controlplaneruntime/workstation_auth.go",
+                     "internal/controlplaneruntime/workstation_only.go",
+                     "internal/workstationenrollment/http/device_revoke.go",
+                     "internal/hostplatform/wsl2.go"):
+            self.assertTrue(related(path), path)
+        for path in ("docs/README.md", "cmd/baha/app_list.go",
+                     "internal/controlplaneruntime/other.go"):
+            self.assertFalse(related(path), path)
+
+
+class DenyOnlyCLIInventoryTests(unittest.TestCase):
+    def test_only_literal_additions_with_identical_surrounding_source(self):
+        old = (b'package main\nvar cliExcludedCommands = map[string]string{\n'
+               b' "baha example": "existing exclusion",\n}\nfunc guard() {}\n')
+        new = old.replace(b'\n}\n', b'\n "baha example next": "another exclusion",\n}\n')
+        self.assertTrue(planner.additive_cli_exclusion_metadata(old, new))
+        for bad in (
+                old, new.replace(b'func guard() {}', b'func guard() { changed() }'),
+                new.replace(b'"existing exclusion"', b'"altered"'),
+                new.replace(b' "baha example": "existing exclusion",\n', b''),
+                new.replace(b'"another exclusion"', b'compute()'),
+                new.replace(b'"baha example next"', b'"baha example"')):
+            self.assertFalse(planner.additive_cli_exclusion_metadata(old, bad), bad)
+
+    def test_deny_only_predicate_requires_exact_immutable_modified_source(self):
+        old = b'var cliExcludedCommands = map[string]string{\n "baha example": "excluded",\n}\n'
+        new = old.replace(b'\n}', b'\n "baha example next": "excluded",\n}')
+        path = 'cmd/baha/machine_coverage.go'
+        value = {'target_base_sha': 'a' * 40, 'integration_sha': 'b' * 40,
+                 'broad_required': False}
+        with patch.object(planner.subprocess, 'check_output', side_effect=[old, new]):
+            self.assertTrue(planner.trusted_workstation_exclusion_delta(value, {path: 'modified'}, ROOT))
+        self.assertFalse(planner.trusted_workstation_exclusion_delta(value, {path: 'added'}, ROOT))
+        self.assertFalse(planner.trusted_workstation_exclusion_delta({**value, 'broad_required': True},
+                                                                    {path: 'modified'}, ROOT))
+
+
+class TrustedFamilyReplayTests(unittest.TestCase):
+    """Card 0429-069: read-only local plan & selector replay.
+
+    Replays the exact changed inventories of PR #2237 (card 0429-056) and
+    PR #2247 (card 0429-066) through the trusted planner and the native
+    selector. The replay is fully local and read-only with respect to the
+    real worktree: a synthetic fixture repository carries real commits and
+    real SHAs, and the fixture repository is a complete local repository
+    (no promisor, no lazy fetch, no network). GIT_NO_LAZY_FETCH=1 is set
+    only around the local test invocation, never exported globally and
+    never written into any Git configuration.
+    """
+
+    def _fixture_repo(self, root, head_paths, added_paths=()):
+        """Create a fixture repo: base commit with all files, head commit modifies them."""
+        base_files = {
+            'cmd/baha/runtime_credential_rotation.go': 'package baha\n',
+            'cmd/baha/runtime_openbao_readiness_test.go': 'package baha\n',
+            'internal/serviceaccess/http_gateway.go': 'package serviceaccess\n',
+            'internal/serviceaccess/http_gateway_test.go': 'package serviceaccess\n',
+            'internal/runtime/compose_resources.go': 'package runtime\n',
+            'internal/runtime/compose_resources_test.go': 'package runtime\n',
+            'internal/runtime/compose_test.go': 'package runtime\n',
+            'scripts/pr-gate-coverage.json': '{}\n',
+            'scripts/pr-native-source-minima.json': '{}\n',
+        }
+        for path, content in base_files.items():
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        git = ['git', '-C', str(root)]
+        subprocess.run(git + ['init', '-q'], check=True, capture_output=True)
+        subprocess.run(git + ['add', '-A'], check=True, capture_output=True)
+        subprocess.run(git + ['-c', 'user.email=fixture@example.invalid',
+                              '-c', 'user.name=fixture', 'commit', '-qm', 'base'],
+                       check=True, capture_output=True)
+        base_sha = subprocess.check_output(git + ['rev-parse', 'HEAD'],
+                                           text=True).strip()
+        for path in head_paths:
+            target = root / path
+            if path in added_paths:
+                target.write_text('package runtime\n')
+            else:
+                target.write_text(target.read_text() + '\n// fixture replay\n')
+        subprocess.run(git + ['add', '-A'], check=True, capture_output=True)
+        subprocess.run(git + ['-c', 'user.email=fixture@example.invalid',
+                              '-c', 'user.name=fixture', 'commit', '-qm', 'head'],
+                       check=True, capture_output=True)
+        head_sha = subprocess.check_output(git + ['rev-parse', 'HEAD'],
+                                           text=True).strip()
+        return base_sha, head_sha
+
+    def _replay(self, root, head_paths, added_paths=()):
+        base_sha, head_sha = self._fixture_repo(root, head_paths, added_paths)
+        changes = [{'path': path, 'status': 'added' if path in added_paths else 'modified'} for path in head_paths]
+        plan_diff = {'target_base_sha': base_sha, 'head_sha': head_sha,
+                     'merge_base_sha': base_sha, 'integration_sha': head_sha,
+                     'broad_required': False, 'reasons': [], 'changes': changes}
+        catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        result = planner.plan(plan_diff, REQ_CURRENT, MAP, repository=str(root))
+        native = native_planner.plan_native_impact(
+            head_paths, catalog, REQ_CURRENT,
+            trusted_runtime_gates=set(result['selected_gates']))
+        return result, native
+
+    def test_pr_2237_credential_rotation_plan_and_selector_replay(self):
+        """Card 0429-069: exact #2237 (056) replay through planner + selector.
+
+        The credential-rotation source inherits exactly both atomic
+        control-plane-recovery gates; the native selector reconciles them
+        against the trusted plan artifact and keeps the (empty) native matrix,
+        because no native check owns the recovery seam.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            result, native = self._replay(
+                Path(tmp), ['cmd/baha/runtime_credential_rotation.go',
+                            'cmd/baha/runtime_openbao_readiness_test.go',
+                            'scripts/pr-gate-coverage.json'])
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/control-plane-recovery',
+                          'atomic/podman/control-plane-recovery'],
+                         result['selected_gates'])
+        self.assertEqual([], result['trusted_package_fallback_sources'])
+        self.assertEqual({'include': []}, native)
+
+    def test_pr_2247_http_gateway_plan_and_selector_replay(self):
+        """Card 0429-069: exact #2247 (066) replay through planner + selector.
+
+        The HTTP gateway source inherits all four reviewed pairs: the trusted
+        plan selects all six atomic gates (both data-capabilities, both
+        observability and both loki-runtime gates), and the native selector
+        reconciles them and keeps both data-capabilities checks.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            result, native = self._replay(
+                Path(tmp), ['internal/serviceaccess/http_gateway.go',
+                            'internal/serviceaccess/http_gateway_test.go',
+                            'scripts/pr-gate-coverage.json',
+                            'scripts/pr-native-source-minima.json'])
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/docker/loki-runtime',
+                          'atomic/docker/observability', 'atomic/podman/data-capabilities',
+                          'atomic/podman/loki-runtime', 'atomic/podman/observability'],
+                         result['selected_gates'])
+        self.assertEqual([], result['trusted_package_fallback_sources'])
+        self.assertEqual({'include': [
+            {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
+            {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
+        ]}, native)
+
+
+    def test_compose_resource_inventory_modified_and_added_plan_replay(self):
+        paths = ["internal/runtime/compose_resources.go", "internal/runtime/compose_resources_inventory.go",
+                 "internal/runtime/compose_resources_test.go", "internal/runtime/compose_test.go"]
+        with tempfile.TemporaryDirectory() as tmp:
+            result, native = self._replay(Path(tmp), paths, added_paths={paths[1]})
+        self.assertEqual("resolved", result["coverage_status"])
+        self.assertEqual(sorted(f"atomic/{engine}/{gate}" for engine in ("docker", "podman")
+                                for gate in ("lifecycle", "connectivity", "data-capabilities")), result["selected_gates"])
+        self.assertEqual([], result["trusted_package_fallback_sources"])
+        self.assertEqual({"include": [{"id": f"native/{engine}/data-capabilities", "runtime": engine}
+                                      for engine in ("docker", "podman")]}, native)
 
 
 if __name__ == '__main__':

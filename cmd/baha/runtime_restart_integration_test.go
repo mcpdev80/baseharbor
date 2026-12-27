@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,7 +14,10 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/identity"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/containersecurity"
 	testruntime "github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
@@ -51,6 +55,25 @@ func activeDockerMode(ctx context.Context, command string) string {
 		return "rootless"
 	}
 	return selection.Mode
+}
+
+// nativeFixtureCleanupBudget is the finite teardown budget of the deferred
+// native fixture cleanup. The deferred cleanup in
+// runControlPlaneRestartAcceptance and its regression tests share this value
+// so every assertion rides the exact production derivation.
+const nativeFixtureCleanupBudget = 2 * time.Minute
+
+// nativeFixtureCleanupContext derives the cleanup context used by the deferred
+// native fixture teardown. It retains the verified test operator and its
+// enforcement carried by ctx via context.WithoutCancel, replacing the
+// canceled/expired parent deadline with a fresh, finite budget instead of
+// falling back to the unauthenticated context.Background(), which would drop
+// the fixture's operator and fail the protected teardown. Callers must invoke
+// the returned cancel function to release the timer. The derivation never
+// creates an identity of its own: a context without a verified principal stays
+// unauthorized, so the fail-closed authorization seam keeps rejecting it.
+func nativeFixtureCleanupContext(ctx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), budget)
 }
 
 func runControlPlaneRestartAcceptance(t *testing.T, ha bool) {
@@ -178,7 +201,12 @@ func runControlPlaneRestartAcceptance(t *testing.T, ha bool) {
 	defer func() {
 		if !cleanupComplete {
 			var cleanupOutput bytes.Buffer
-			if err := approvedNativeFixtureCleanup(t, context.Background(), &cleanupOutput); err != nil {
+			// Retain the verified test operator established above through the
+			// shared cleanup-context derivation, the exact path the regression
+			// tests exercise below.
+			closeCtx, cancelCleanup := nativeFixtureCleanupContext(ctx, nativeFixtureCleanupBudget)
+			defer cancelCleanup()
+			if err := approvedNativeFixtureCleanup(t, closeCtx, &cleanupOutput); err != nil {
 				t.Errorf("native restart fixture cleanup after test: %v\n%s", err, cleanupOutput.String())
 			}
 		}
@@ -433,4 +461,165 @@ func waitForPostgresHAAfterFailure(t *testing.T, ctx context.Context, runtime bh
 		time.Sleep(time.Second)
 	}
 	t.Fatalf("stable PostgreSQL endpoint did not recover after primary failure: %v\n%s", last, runtime.DiagnosticsProject(ctx, files.Project, files.Compose, files.Env))
+}
+
+// TestDeferredFixtureCleanupRetainsTestOperatorOnCanceledContext guards the
+// failure-path regression for card 0429-055: the deferred native fixture
+// cleanup must keep the verified test operator the fixture established, even
+// when the original test context has already been canceled. The product
+// authorization path is fail-closed, so a cleanup context that drops the
+// principal (for example by falling back to context.Background) can never
+// authenticate teardown and leaves the fixture's owned runtime resources
+// behind for the next test. This unit exercises the shared cleanup-context
+// derivation on a canceled original context, without any destructive
+// production fixture operation.
+func TestDeferredFixtureCleanupRetainsTestOperatorOnCanceledContext(t *testing.T) {
+	ctx := testOperatorContext(context.Background())
+	principal, ok := operatorauth.PrincipalFromContext(ctx)
+	if !ok {
+		t.Fatalf("fixture did not establish a verified test operator: principal absent")
+	}
+	if !operatorauth.PrincipalsHaveVerifiedIdentity(principal) {
+		t.Fatalf("fixture verified operator principal has no verified identity")
+	}
+
+	// Simulate the failing test: the original context is canceled before the
+	// deferred cleanup runs.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+
+	// The cleanup path derives a fresh, finite context from the canceled
+	// original through the shared derivation. It must not already be canceled
+	// and must carry a deadline.
+	closeCtx, cancelCleanup := nativeFixtureCleanupContext(cancelCtx, nativeFixtureCleanupBudget)
+	defer cancelCleanup()
+
+	select {
+	case <-closeCtx.Done():
+		t.Fatalf("derived cleanup context was already terminated before teardown")
+	default:
+	}
+
+	if _, ok := closeCtx.Deadline(); !ok {
+		t.Fatalf("derived cleanup context has no finite deadline, unlike the existing fixture teardown budget")
+	}
+
+	// The verified operator must survive the cancel/expiry of the original
+	// context so the protected teardown can authenticate.
+	residual, ok := operatorauth.PrincipalFromContext(closeCtx)
+	if !ok {
+		t.Fatalf("derived cleanup context lost the verified test operator principal")
+	}
+	if residual.Subject != principal.Subject || residual.Issuer != principal.Issuer {
+		t.Fatalf("derived cleanup context changed the verified operator principal: was %s/%s, now %s/%s", principal.Issuer, principal.Subject, residual.Issuer, residual.Subject)
+	}
+	if !operatorauth.PrincipalsHaveVerifiedIdentity(residual) {
+		t.Fatalf("derived cleanup context stripped verified identity from the preserved operator")
+	}
+}
+
+// TestNativeFixtureCleanupContextRetainsOperatorOnExpiredOriginalContext
+// extends the card 0429-055 regression to the DeadlineExceeded shape: the
+// acceptance context's deadline expires before the deferred cleanup runs.
+// The shared derivation must still produce a live, finite cleanup context
+// that retains the verified operator, so the protected teardown authenticates
+// instead of failing on the expired parent deadline.
+func TestNativeFixtureCleanupContextRetainsOperatorOnExpiredOriginalContext(t *testing.T) {
+	ctx := testOperatorContext(context.Background())
+	principal, ok := operatorauth.PrincipalFromContext(ctx)
+	if !ok || !operatorauth.PrincipalsHaveVerifiedIdentity(principal) {
+		t.Fatalf("fixture did not establish a verified test operator: principal=%v present=%v", principal, ok)
+	}
+
+	// Simulate the failing acceptance run: the original context's deadline
+	// expires before the deferred cleanup runs.
+	expiredCtx, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer cancel()
+	<-expiredCtx.Done()
+	if !errors.Is(expiredCtx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("original context did not expire with DeadlineExceeded: %v", expiredCtx.Err())
+	}
+
+	closeCtx, cancelCleanup := nativeFixtureCleanupContext(expiredCtx, nativeFixtureCleanupBudget)
+	defer cancelCleanup()
+
+	select {
+	case <-closeCtx.Done():
+		t.Fatalf("derived cleanup context was already terminated after original expiry")
+	default:
+	}
+	if _, ok := closeCtx.Deadline(); !ok {
+		t.Fatalf("derived cleanup context has no finite deadline, unlike the existing fixture teardown budget")
+	}
+	residual, ok := operatorauth.PrincipalFromContext(closeCtx)
+	if !ok {
+		t.Fatalf("derived cleanup context lost the verified test operator principal after original expiry")
+	}
+	if residual.Subject != principal.Subject || residual.Issuer != principal.Issuer {
+		t.Fatalf("derived cleanup context changed the verified operator principal after original expiry: was %s/%s, now %s/%s", principal.Issuer, principal.Subject, residual.Issuer, residual.Subject)
+	}
+	if !operatorauth.PrincipalsHaveVerifiedIdentity(residual) {
+		t.Fatalf("derived cleanup context stripped verified identity from the preserved operator after original expiry")
+	}
+	if err := operatorauth.RequireHumanOperator(closeCtx); err != nil {
+		t.Fatalf("verified fixture operator was not authorized on the expired-original cleanup path: %v", err)
+	}
+}
+
+// TestNativeFixtureCleanupContextExhaustedBudgetFailsClosed proves the shared
+// derivation stays finite and fail-closed when its own cleanup budget
+// elapses: the derived cleanup context expires with DeadlineExceeded, so a
+// protected teardown bound to it cannot outlive the fixture's teardown budget
+// and leak past it.
+func TestNativeFixtureCleanupContextExhaustedBudgetFailsClosed(t *testing.T) {
+	ctx := testOperatorContext(context.Background())
+	closeCtx, cancelCleanup := nativeFixtureCleanupContext(ctx, 10*time.Millisecond)
+	defer cancelCleanup()
+	select {
+	case <-closeCtx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("derived cleanup budget did not expire")
+	}
+	if !errors.Is(closeCtx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("exhausted cleanup budget did not fail closed with DeadlineExceeded: %v", closeCtx.Err())
+	}
+}
+
+// TestNativeFixtureCleanupContextNeverFabricatesOperatorAuthorization guards
+// the negative side of card 0429-055: the shared cleanup-context derivation
+// must never create authorization on its own. A missing principal, an
+// unauthenticated principal or a wrong unverified identity stays unauthorized
+// through the derived cleanup context, and the normal human-operator
+// authorization path keeps rejecting them fail-closed exactly as before.
+func TestNativeFixtureCleanupContextNeverFabricatesOperatorAuthorization(t *testing.T) {
+	verified := operatorauth.TestOperatorPrincipal()
+	cases := []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"missing principal", context.Background()},
+		{"unauthenticated principal", operatorauth.WithVerifiedPrincipal(context.Background(), &identity.Principal{Issuer: verified.Issuer, Subject: verified.Subject})},
+		{"wrong unverified identity", operatorauth.WithVerifiedPrincipal(context.Background(), &identity.Principal{Issuer: "https://wrong-issuer.test", Subject: "not-the-fixture-operator", IssuerVerified: false})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			closeCtx, cancelCleanup := nativeFixtureCleanupContext(tc.ctx, nativeFixtureCleanupBudget)
+			defer cancelCleanup()
+			if principal, ok := operatorauth.PrincipalFromContext(closeCtx); ok && operatorauth.PrincipalsHaveVerifiedIdentity(principal) {
+				t.Fatalf("cleanup derivation established a verified authorization for %q", tc.name)
+			}
+			err := operatorauth.RequireHumanOperator(closeCtx)
+			if err == nil || machine.Classify(err).Code != machine.ErrorAuthenticationFailed {
+				t.Fatalf("human-operator authorization path did not fail closed for %q: err=%v", tc.name, err)
+			}
+		})
+	}
+
+	t.Run("verified fixture operator stays authorized", func(t *testing.T) {
+		closeCtx, cancelCleanup := nativeFixtureCleanupContext(testOperatorContext(context.Background()), nativeFixtureCleanupBudget)
+		defer cancelCleanup()
+		if err := operatorauth.RequireHumanOperator(closeCtx); err != nil {
+			t.Fatalf("verified fixture operator lost authorization through the cleanup derivation: %v", err)
+		}
+	})
 }

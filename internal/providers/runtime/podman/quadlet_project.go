@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -354,27 +353,6 @@ func RenderComposeProjectFilesQuadletsEnv(composePaths []string, envFile string,
 	}
 
 	return result, nil
-}
-
-func WriteQuadletProject(dir string, project QuadletProject) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	names := make([]string, 0, len(project.Files))
-	for name := range project.Files {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		mode := os.FileMode(0o600)
-		if strings.HasSuffix(name, ".network") || strings.HasSuffix(name, ".volume") || strings.HasSuffix(name, ".container") || strings.HasSuffix(name, ".build") {
-			mode = 0o644
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(project.Files[name]), mode); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func quadletComposeEnvironment(envFile string) (map[string]string, map[string]struct{}, error) {

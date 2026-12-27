@@ -3,10 +3,13 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 
+	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 	"github.com/mcpdev80/baseharbor/internal/hostresource"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -65,6 +68,11 @@ func stripConfirmCandidateOverride(args []string) (string, []string) {
 }
 
 func runHostMemoryPreflight(ctx context.Context, in io.Reader, out io.Writer, provider bhruntime.ProviderKind, estimate hostresource.MemoryEstimate, mutating bool) error {
+	return runLocalTargetMemoryPreflight(ctx, in, out, deployment.ResolvedTarget{RuntimeProvider: string(provider)}, estimate, mutating)
+}
+
+func runLocalTargetMemoryPreflight(ctx context.Context, in io.Reader, out io.Writer, target deployment.ResolvedTarget, estimate hostresource.MemoryEstimate, mutating bool) error {
+	provider := bhruntime.ProviderKind(target.RuntimeProvider)
 	switch provider {
 	case bhruntime.ProviderDocker, bhruntime.ProviderPodman:
 		// Local container runtimes consume resources on the runtime host, so
@@ -88,14 +96,19 @@ func runHostMemoryPreflight(ctx context.Context, in io.Reader, out io.Writer, pr
 			Next:        "Select a runtime provider with resource preflight support.",
 		}
 	}
-	evidence, err := hostresource.ReadLinux()
+	evidence, err := selectedLocalMemoryEvidence(ctx, target, mutating)
 	if err != nil {
-		// Linux host evidence is required for local Docker/Podman. If this host
-		// does not expose it, fail closed for mutations but keep read-only
-		// preflight useful on unsupported development hosts.
+		// Keep read-only preflight useful when a runtime cannot supply evidence.
 		if !mutating {
 			fmt.Fprintf(out, "[WARN] host memory: evidence unavailable: %v\n", err)
 			return nil
+		}
+		next := "Verify /proc/meminfo is available on the runtime host and retry."
+		if hostplatform.IsDarwin() {
+			next = "Verify the selected Podman Machine is running and retry."
+			if provider == bhruntime.ProviderDocker {
+				next = "Verify Docker Desktop is running and can pull the memory probe image from Docker Hub, then retry."
+			}
 		}
 		return &machine.Error{
 			Code:        machine.ErrorRuntimeUnavailable,
@@ -103,11 +116,35 @@ func runHostMemoryPreflight(ctx context.Context, in io.Reader, out io.Writer, pr
 			Message:     "Host memory evidence is unavailable before runtime mutation.",
 			Resource:    "host memory",
 			Remediation: string(machine.RemediationRequiresOperatorAction),
-			Next:        "Verify /proc/meminfo is available on the runtime host and retry.",
+			Next:        next,
 			Cause:       err,
 		}
 	}
 	return runMemoryEvidencePreflight(ctx, in, out, evidence, estimate, mutating)
+}
+
+func selectedLocalMemoryEvidence(ctx context.Context, target deployment.ResolvedTarget, mutating bool) (hostresource.MemoryEvidence, error) {
+	if !hostplatform.IsDarwin() {
+		return hostresource.ReadLinux()
+	}
+	if !mutating && (target.Name == "" || target.RuntimeProvider == string(bhruntime.ProviderDocker)) {
+		return hostresource.MemoryEvidence{}, errors.New("the local macOS VM is sampled during workload admission")
+	}
+	provider, err := detectRuntimeForTarget(ctx, target)
+	if err != nil {
+		return hostresource.MemoryEvidence{}, err
+	}
+	probe, ok := provider.(interface {
+		LinuxMemoryProbe(context.Context) ([]byte, error)
+	})
+	if !ok {
+		return hostresource.MemoryEvidence{}, errors.New("selected runtime does not provide verified Linux VM memory observations")
+	}
+	output, err := probe.LinuxMemoryProbe(ctx)
+	if err != nil {
+		return hostresource.MemoryEvidence{}, err
+	}
+	return hostresource.ParseLinuxMemoryProbe(output)
 }
 
 func runMemoryEvidencePreflight(ctx context.Context, in io.Reader, out io.Writer, evidence hostresource.MemoryEvidence, estimate hostresource.MemoryEstimate, mutating bool) error {
@@ -127,7 +164,7 @@ func runMemoryEvidencePreflight(ctx context.Context, in io.Reader, out io.Writer
 			Message:     fmt.Sprintf("Host memory is insufficient: %s available, %s reliable planned minimum.", formatMemoryBytes(evidence.AvailableBytes), formatMemoryBytes(estimate.MinimumBytes)),
 			Resource:    "host memory",
 			Remediation: string(machine.RemediationRequiresHostCapacity),
-			Next:        "Free memory, disable optional capabilities, or choose a host with more available memory. No runtime mutation was performed.",
+			Next:        "Free memory, disable optional capabilities, or choose a host with more available memory. No workload mutation was performed.",
 		}
 	case hostresource.DecisionTight:
 		if memoryPreflightOverride(ctx) {

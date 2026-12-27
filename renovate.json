@@ -7,7 +7,9 @@
   "schedule": [
     "* 2-5 * * *"
   ],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "rebaseWhen": "behind-base-branch",
   "automerge": false,
   "platformAutomerge": false,
@@ -17,53 +19,85 @@
   "branchConcurrentLimit": 1,
   "pruneStaleBranches": false,
   "configMigration": false,
-  "groupName": "all dependencies",
-  "groupSlug": "all-dependencies",
-  "groupSingleUpdates": true,
-  "separateMajorMinor": false,
+  "separateMajorMinor": true,
   "separateMinorPatch": false,
-  "separateMultipleMajor": false,
-  "separateMultipleMinor": false,
-  "branchTopic": "all-dependencies",
-  "group": {
-    "branchTopic": "all-dependencies",
-    "commitMessageTopic": "all dependencies",
-    "commitMessageExtra": ""
-  },
+  "separateMultipleMajor": true,
   "labels": [
     "dependencies"
   ],
   "packageRules": [
     {
-      "description": "One reviewed batch across managers, update types, pins and digests; override inherited groups and automerge rules",
-      "matchPackageNames": [
-        "*"
-      ],
-      "groupName": "all dependencies",
-      "groupSlug": "all-dependencies",
-      "groupSingleUpdates": true,
-      "separateMajorMinor": false,
-      "separateMinorPatch": false,
-      "separateMultipleMajor": false,
-      "separateMultipleMinor": false,
-      "automerge": false,
-      "branchTopic": "all-dependencies",
-      "commitMessageAction": "Update",
-      "commitMessageTopic": "all dependencies",
-      "commitMessageExtra": "",
-      "semanticCommitType": "chore",
-      "semanticCommitScope": "deps"
-    },
-    {
       "description": "Skip synthetic adoption fixture images",
-      "matchDatasources": ["docker"],
+      "matchDatasources": [
+        "docker"
+      ],
       "matchFileNames": [
         "testdata/adoption-parity/compose/compose.yaml",
         "testdata/adoption-parity/quadlet/api.container",
         "testdata/adoption-parity/quadlet/worker.container"
       ],
-      "matchPackageNames": ["example/api", "example/worker"],
+      "matchPackageNames": [
+        "example/api",
+        "example/worker"
+      ],
       "enabled": false
+    },
+    {
+      "description": "Go modules form one ecosystem branch for minor/patch updates; major updates stay separate",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "groupName": "Go modules (minor/patch)",
+      "groupSlug": "go-modules-minor-patch"
+    },
+    {
+      "description": "GitHub Actions form one ecosystem branch for minor/patch updates; major updates stay separate",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "groupName": "GitHub Actions (minor/patch)",
+      "groupSlug": "github-actions-minor-patch"
+    },
+    {
+      "description": "Container images from Dockerfiles and Compose form one ecosystem branch for minor/patch updates; major updates stay separate",
+      "matchManagers": [
+        "docker-compose",
+        "dockerfile"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "groupName": "Container images (minor/patch)",
+      "groupSlug": "container-images-minor-patch"
+    },
+    {
+      "description": "OCI image constants embedded in Go code form one ecosystem branch for minor/patch updates; major updates stay separate",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "groupName": "Embedded OCI images (minor/patch)",
+      "groupSlug": "embedded-oci-minor-patch"
     }
   ],
   "lockFileMaintenance": {
@@ -73,19 +107,7 @@
   "vulnerabilityAlerts": {
     "enabled": true,
     "minimumReleaseAge": null,
-    "groupName": "all dependencies",
-    "groupSlug": "all-dependencies",
-    "groupSingleUpdates": true,
-    "separateMajorMinor": false,
-    "separateMinorPatch": false,
-    "separateMultipleMajor": false,
-    "separateMultipleMinor": false,
     "automerge": false,
-    "branchTopic": "all-dependencies",
-    "commitMessageAction": "Update",
-    "commitMessageTopic": "all dependencies",
-    "commitMessageExtra": "",
-    "commitMessageSuffix": "",
     "prConcurrentLimit": 1,
     "branchConcurrentLimit": 1,
     "addLabels": [
@@ -112,12 +134,6 @@
       "datasourceTemplate": "docker"
     }
   ],
-  "replacement": {
-    "branchTopic": "all-dependencies",
-    "commitMessageAction": "Update",
-    "commitMessageTopic": "all dependencies",
-    "commitMessageExtra": ""
-  },
   "semanticCommits": "enabled",
   "semanticCommitType": "chore",
   "semanticCommitScope": "deps"

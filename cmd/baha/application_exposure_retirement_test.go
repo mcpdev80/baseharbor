@@ -2,13 +2,84 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
+	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/exposure"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
+
+func TestInterruptedDevelopmentExposureChecksItsOwnNativeResources(t *testing.T) {
+	configureTestTarget(t)
+	t.Chdir(httpsAdoptionFixture(t, false))
+	manifest := application.WithWorkloadComponents(application.New("demo", "dev", false, false, false), "demo-app")
+	manifest = application.WithHTTPExposure(manifest, "demo-app", "demo-app", 8080, "https")
+	mustWriteInitializedAuthoredManifest(t, application.RepositoryManifestName, manifest)
+	resolved, err := resolveApplication(t.Context(), application.DefaultStore(), nil, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deployment.SaveDeploymentRecord(deployment.DeploymentRecord{
+		Version: deployment.DeploymentRecordVersion, Identity: resolved.DeploymentIdentity,
+		Observed: deployment.ObservedDeployment{State: "failed"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	files := application.RuntimeFilesFor(resolved.Store, resolved.Manifest)
+	if err := os.MkdirAll(filepath.Dir(exposure.FilesFor(files).Dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	project := exposure.ProjectNameForRuntime(resolved.Manifest, files)
+	runtime := &interruptedExposureRuntime{project: project, resources: []bhruntime.ProjectResource{
+		{Kind: "container", Name: project + "-broker"},
+	}}
+	previous := retainedProviderRuntimeForApplication
+	retainedProviderRuntimeForApplication = func(context.Context, resolvedApplication) (bhruntime.RuntimeProvider, error) {
+		return runtime, nil
+	}
+	t.Cleanup(func() { retainedProviderRuntimeForApplication = previous })
+	absent, err := interruptedDevelopmentExposureVerifiedAbsent(t.Context(), resolved)
+	if err != nil || !absent || len(runtime.expected) != 2 {
+		t.Fatalf("verified absent exposure alongside a broker: absent=%v expected=%v err=%v", absent, runtime.expected, err)
+	}
+	runtime.resources = append(runtime.resources, bhruntime.ProjectResource{
+		Kind: "quadlet-unit", Name: project + "-baseharbor-internal-exposure-demo-app.container",
+	})
+	if absent, err := interruptedDevelopmentExposureVerifiedAbsent(t.Context(), resolved); err != nil || absent {
+		t.Fatalf("exposure with a retained boot definition: absent=%v err=%v", absent, err)
+	}
+	runtime.inspectErr = errors.New("foreign container at the expected identity")
+	if absent, err := interruptedDevelopmentExposureVerifiedAbsent(t.Context(), resolved); !errors.Is(err, runtime.inspectErr) || absent {
+		t.Fatalf("ambiguous native owner accepted: absent=%v err=%v", absent, err)
+	}
+}
+
+type interruptedExposureRuntime struct {
+	bhruntime.RuntimeProvider
+	project    string
+	resources  []bhruntime.ProjectResource
+	expected   []bhruntime.ProjectResource
+	inspectErr error
+}
+
+func (*interruptedExposureRuntime) Kind() bhruntime.ProviderKind { return bhruntime.ProviderPodman }
+
+func (r *interruptedExposureRuntime) InspectProjectResources(_ context.Context, _ string, expected []bhruntime.ProjectResource) ([]bhruntime.ProjectResource, error) {
+	r.expected = expected
+	return nil, r.inspectErr
+}
+
+func (r *interruptedExposureRuntime) ListOwnedProjectResources(_ context.Context, project string) ([]bhruntime.ProjectResource, error) {
+	if project == r.project {
+		return r.resources, nil
+	}
+	return nil, nil
+}
 
 func TestMissingExposureProjectionRequiresProtectedLocalDirectories(t *testing.T) {
 	root := t.TempDir()

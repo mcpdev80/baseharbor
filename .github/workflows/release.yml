@@ -289,10 +289,15 @@ jobs:
           --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
           --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --format json \
           | jq -e 'type == "array" and length > 0' > /dev/null
-    - name: Attest the release archives
+    - name: Attest the Linux release archives
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
         subject-path: dist/baseharbor_linux_*.tar.gz
+    - name: Attest the Darwin release archives
+      if: ${{ hashFiles('dist/baseharbor_darwin_*.tar.gz') != '' }}
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-path: dist/baseharbor_darwin_*.tar.gz
     - name: Attest the checksum manifest
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
@@ -313,8 +318,21 @@ jobs:
           latest="$(printf '%s\n' "$stable" "$TAG" | sort -Vr | sed -n '1p')"
           if [[ "$TAG" == "$latest" ]]; then flags=(--latest); fi
         fi
+        archives=(baseharbor_linux_amd64.tar.gz baseharbor_linux_arm64.tar.gz)
+        case "$TAG" in
+          v0.4.24|v0.4.25|v0.4.26|v0.4.27|v0.4.28|v0.4.28.1) ;;
+          *) archives+=(baseharbor_darwin_amd64.tar.gz baseharbor_darwin_arm64.tar.gz) ;;
+        esac
+        expected="$(printf '%s\n' "${archives[@]}" | LC_ALL=C sort)"
+        actual="$(awk '{print $2}' dist/checksums.txt | LC_ALL=C sort)"
+        test "$actual" = "$expected"
+        assets=(dist/checksums.txt)
+        for archive in "${archives[@]}"; do
+          test -s "dist/$archive"
+          assets+=("dist/$archive")
+        done
         if ! gh release view "$TAG" >/dev/null 2>&1; then
-          gh release create "$TAG" dist/baseharbor_linux_amd64.tar.gz dist/baseharbor_linux_arm64.tar.gz dist/checksums.txt \
+          gh release create "$TAG" "${assets[@]}" \
             --verify-tag --title "BaseHarbor $TAG" --notes-file "docs/releases/$TAG.md" "${flags[@]}"
         fi
         prerelease=false
@@ -323,7 +341,7 @@ jobs:
           | jq -e --arg tag "$TAG" --argjson prerelease "$prerelease" \
             '.tagName == $tag and .isDraft == false and .isPrerelease == $prerelease' >/dev/null
         target="$RUNNER_TEMP/published-release"
-        gh release download "$TAG" --pattern 'baseharbor_linux_*.tar.gz' --pattern checksums.txt --dir "$target"
+        gh release download "$TAG" --pattern 'baseharbor_*.tar.gz' --pattern checksums.txt --dir "$target"
         cmp dist/checksums.txt "$target/checksums.txt"
         (cd "$target" && sha256sum --strict -c checksums.txt)
     - name: Advance stable runtime image aliases

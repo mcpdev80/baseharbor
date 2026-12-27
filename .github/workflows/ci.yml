@@ -59,7 +59,7 @@ jobs:
 
       - name: Set up Go
         if: steps.lint.outputs.required == 'true'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -109,13 +109,13 @@ jobs:
         run: bash scripts/ci-workflow-policy.sh
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
 
@@ -174,7 +174,7 @@ jobs:
         run: "$RUNNER_TEMP/bin/actionlint -shellcheck="
 
       - name: Build release snapshot
-        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: '~> v2'
@@ -185,9 +185,16 @@ jobs:
         run: |
           set -euo pipefail
           test -f dist/checksums.txt
+          # Existing Linux archives are unchanged.
           test "$(find dist -maxdepth 1 -type f -name 'baseharbor_linux_*.tar.gz' | wc -l)" -eq 2
-          grep -q 'baseharbor_linux_amd64.tar.gz' dist/checksums.txt
-          grep -q 'baseharbor_linux_arm64.tar.gz' dist/checksums.txt
+          # New Darwin archives for both candidate architectures.
+          test "$(find dist -maxdepth 1 -type f -name 'baseharbor_darwin_*.tar.gz' | wc -l)" -eq 2
+          for arch in amd64 arm64; do
+            for os in linux darwin; do
+              test -f "dist/baseharbor_${os}_${arch}.tar.gz"
+              grep -q "baseharbor_${os}_${arch}.tar.gz" dist/checksums.txt
+            done
+          done
 
       - name: Build exact candidate binary
         shell: bash
@@ -213,7 +220,7 @@ jobs:
       - name: Prepare verified rootless runtime
         run: bash scripts/ci-core-rootless-runtime.sh
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -255,7 +262,7 @@ jobs:
       - name: Prepare verified rootless runtime
         run: bash scripts/ci-core-rootless-runtime.sh
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -301,7 +308,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -348,14 +355,14 @@ jobs:
 
       - name: Set up Go
         id: setup_go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
       - name: Set up Python
         id: setup_python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
 
@@ -511,7 +518,7 @@ jobs:
           ref: ${{ needs.pr_plan.outputs.trusted_base_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: trusted-pr-plan
       - name: Select exact PR native impact
@@ -589,7 +596,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -614,17 +621,96 @@ jobs:
         if: always()
         run: bash scripts/ci-runtime-reset.sh "${{ matrix.runtime }}"
 
+  # Card 0429-023: a path-scoped Darwin install check. It runs the first-shell
+  # installer suite on a real macOS runner only when the installer or that suite
+  # changed, proving the darwin arm64/amd64 archive selection and the
+  # sha256sum/shasum checksum path work on macOS. The suite serves a local
+  # candidate archive through a curl stub, so no published release artifact is
+  # claimed here, and it stays well under the ten-minute job cap.
+  pr_darwin_install:
+    name: PR · Darwin installer
+    needs: pr_plan
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.darwin_install_changed == 'true'
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the Darwin install candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the Darwin installer on a real macOS runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The stub suite serves a local candidate archive and never touches a
+          # published release, and it exercises the darwin archive selection and
+          # the sha256sum/shasum checksum path on the actual runner.
+          python3 scripts/test_quickstart_first_shell.py
+          command -v sha256sum || command -v shasum
+          echo "macOS checksum tool available for published-install runs."
+
+  # Card 0429-026: targeted native platform conformance. The shared
+  # host-platform conformance suite runs natively on exactly two GitHub-hosted
+  # lanes - Darwin on macos-15 and a native Windows runner - and only when the
+  # verified PR diff touches the conformance sources, the lane machinery or
+  # this workflow; scope selection never launches a full runner matrix.
+  # Evidence is platform-bound and fail-closed: the lane script rejects a
+  # foreign GOOS before any test runs, skipped or missing evidence is never a
+  # PASS, and the PR finalizer requires a matching lane result. Real runtime
+  # lanes (Linux containers, genuine WSL2, Mac runtime lifecycle) keep their
+  # separate trusted execution and are not claimed by this conformance class.
+  # Card 0429-020: the genuine WSL2 journey is proven by a scoped native job on
+  # a real Windows/WSL2 runner (windows-2025 with a genuine imported guest).
+  # GitHub-hosted ubuntu-latest has no WSL2 guest, so the provenance is never
+  # run in the release-source precheck; this lane is not a conformance lane.
+  pr_platform_conformance:
+    name: PR · Platform conformance
+    needs: pr_plan
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.platform_conformance_changed == 'true'
+    runs-on: ${{ matrix.os }}
+    # Explicit ten-minute maximum for this costly platform job (card 0429-026).
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: darwin
+            os: macos-15
+            goos: darwin
+          - id: windows
+            os: windows-2025
+            goos: windows
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Produce native ${{ matrix.goos }} conformance evidence
+        shell: bash
+        run: bash scripts/pr-platform-conformance-lane.sh --expected-goos "${{ matrix.goos }}"
+
   source_format:
     name: PR · Source format
     if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The exact Darwin cross build/vet below needs a cold module download on
+    # top of the format and readability checks; keep a safe margin.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -653,6 +739,333 @@ jobs:
             test -z "$files" || { echo "$files"; exit 1; }
           fi
           bash scripts/source-readability-audit.sh
+      - name: Darwin build and vet (arm64, amd64)
+        run: |
+          set -euo pipefail
+          # Card 0429-007: Darwin must keep compiling on both architectures.
+          # This is the lightweight exact selection (cross build + vet, no
+          # runtime tests) that detects Darwin breakage such as the former
+          # Linux-only memfd guided password source. It runs only when the PR
+          # changes Go source, reusing the verified changed-file list.
+          if [ ! -s "$RUNNER_TEMP/format-paths" ]; then
+            echo "No Go source changes; exact Darwin build/vet selection not required."
+            exit 0
+          fi
+          for arch in arm64 amd64; do
+            echo "::group::Darwin $arch build and vet"
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build ./...
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go vet ./...
+            echo "::endgroup::"
+          done
+
+  darwin_updater_tests:
+    name: PR · Darwin updater tests
+    needs: pr_plan
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.darwin_updater_changed == 'true'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run self-update tests on Darwin
+        run: |
+          set -euo pipefail
+          go test ./cmd/baha -run 'TestInspectSelfUpdateReportsAssetAndRelation|TestPerformSelfUpdate|TestChecksumForReleaseAsset|TestSelfUpdateSupportsLinuxAndDarwinPlatforms|TestSelfUpdateAssetNameForPlatform|TestResolveSelfUpdateAssetForPlatform' -v -count=1
+
+  # Card 0429-021: the Darwin host adapter conformance job. It runs the
+  # build-tagged darwin conformance tests on a real macOS runner only when
+  # the darwin host sources, the Darwin Docker Desktop adapter sources or
+  # this workflow changed, proving the native paths, browser, terminal and
+  # read-only trust status work on macOS. Card 0429-005 adds the Darwin
+  # Docker Desktop adapter lane: command selection, endpoint parsing,
+  # fail-closed ownership and unavailable/insufficient VM diagnostics on
+  # deterministic injected fixtures, never a real engine or runtime VM. The
+  # conformance never claims a published release artifact and stays under the
+  # ten-minute job cap.
+  darwin_host_tests:
+    name: PR · Darwin host adapter conformance
+    needs: pr_plan
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.darwin_host_changed == 'true'
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run Darwin host adapter conformance on macOS
+        run: |
+          set -euo pipefail
+          go test ./internal/hostdarwin/... -v -count=1
+      - name: Run Darwin Docker Desktop adapter checks on macOS
+        run: |
+          set -euo pipefail
+          # Card 0429-005: qualify the Darwin Docker Desktop adapter behavior
+          # that hosted macOS CI can exercise without starting a runtime VM:
+          # command selection, endpoint parsing, fail-closed ownership and
+          # unavailable/insufficient VM diagnostics, all on deterministic
+          # injected fixtures. This never starts a real engine or VM and makes
+          # no end-to-end startup claim (deferred to core-884).
+          go test ./internal/runtime -run '^(TestBoundDocker|TestDockerDesktopVM|TestDockerEngine|TestFilesharingConfined|TestGHHosted|TestHostDefaultEndpoint|TestNewDockerDesktopVM|TestResolveDockerEngine|TestVerifyDockerDesktopVM)' -v -count=1
+
+  # Card 0429-020: the scoped genuine WSL2 remote journey. It runs on a
+  # real GitHub-hosted windows-2025 runner only when the WSL2 Dev Remote
+  # journey sources or this workflow changed; otherwise it is scoped-skipped
+  # and never burns the Windows runner for unrelated PRs. The provenance is
+  # reproducible on hosted runners: the job starts a genuine WSL2 guest from
+  # a small imported rootfs (no reboot, no Enable-WindowsOptionalFeature),
+  # builds the WSL2 journey test binaries as static linux/amd64 (CGO_ENABLED=0
+  # GOOS=linux GOARCH=amd64) and runs them inside wsl.exe. On a genuine
+  # WSL2 guest the detection, the scoped profile import and its first
+  # authorized mTLS request against a prepared TLS/mTLS target PASS, and the
+  # fail-closed negatives hold. A genuine guest that cannot prove a
+  # Microsoft/WSL2 kernel at /proc/version FAILS loud (never a silent exit 0);
+  # a genuine assertion that would only SKIP on this runner is rejected hard,
+  # because a real guest must PASS, not SKIP, this provenance.
+  wsl2_genuine_tests:
+    name: PR · Genuine WSL2 remote journey
+    needs: pr_plan
+    # The genuine-WSL2 job is a real Windows/WSL2 runner only (GitHub-hosted
+    # windows-2025). A genuine WSL2 guest is started from an imported rootfs
+    # inside the job. Selection is scoped to the WSL2 journey sources, so the
+    # Windows runner is never burned for unrelated PRs (see the finalizer).
+    # It is never a silent exit-0 success.
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.wsl_genuine_changed == 'true'
+    runs-on: windows-2025
+    # Explicit ten-minute maximum for this costly Windows job.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prove the genuine WSL2 guest and the first authorized mTLS request
+        shell: bash
+        run: |
+          set -euo pipefail
+          # v0.4.29 runs the WSL2 Dev Remote journey only as a Linux baha
+          # (GOOS=linux) inside a real WSL2 guest. On GOOS=windows the detector
+          # always short-circuits to IsWindows=true / IsWSL2=false, so the
+          # genuine-WSL2 proof MUST run as GOOS=linux inside a real guest. The
+          # genuine guest is verified up front before any test runs. A genuine
+          # guest that fails the proof (missing wsl.exe, no Microsoft/WSL2
+          # kernel signature, or an architecture mismatch) FAILS loud (never a
+          # silent exit 0): this runner is scoped to be a genuine WSL2 guest,
+          # so the absence of one is a fail-loud condition and a broken journey
+          # must never report success. A genuine guest runs the GOOS=linux test
+          # binaries and either PASSES (proof complete) or FAILS loud; a genuine
+          # assertion that would only SKIP is rejected hard, because a real
+          # guest must PASS, not SKIP, this provenance.
+          if ! command -v wsl.exe >/dev/null 2>&1; then
+            echo "wsl.exe not found on this runner; genuine WSL2 cannot be proven; failing loud." >&2
+            exit 1
+          fi
+          DISTRO="baha2"
+          STAGING="$GITHUB_WORKSPACE/baha-rootfs"
+          rm -rf "$STAGING"
+          mkdir -p "$STAGING/etc" "$STAGING/root" "$STAGING/bin" "$STAGING/usr/bin" "$STAGING/tmp"
+          # Files are base64-encoded so they stay inside the YAML literal block
+          # without a bash heredoc (a column-0 heredoc terminator would break
+          # YAML parsing, an indented one would not terminate in bash).
+          printf '%s' 'TkFNRT0iQmFzZUhhcmJvcldTTDIiClZFUlNJT05fSUQ9IjI0IgpWRVJTSU9OPSJXU0wyICgwNDI5LTAyMCkiCg==' | base64 -d > "$STAGING/etc/os-release"
+          printf 'root:x:0:0:root:/root:/bin/sh\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n' > "$STAGING/etc/passwd"
+          # WSL2 bootstraps the run-genuine command through the distro's default
+          # user shell from /etc/passwd, which is /bin/sh. The minimal rootfs has
+          # no interpreter, so bootstrap fails ("/bin/sh cannot be started").
+          # Ship a static busybox: /bin/busybox is invoked directly by path (no
+          # shell needed) to restore execute bits, and /bin/sh is a copy so the
+          # default-user shell works. Built from the same reachable source as
+          # wslcheck; verify its SHA-256 before it lands in the rootfs.
+          curl -fsSL --max-time 120 -o "$STAGING/bin/busybox" "https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox" || {
+            echo "could not fetch a static busybox for the minimal rootfs; failing loud" >&2
+            exit 1
+          }
+          printf '6e123e7f3202a8c1e9b1f94d8941580a25135382b99e8d3e34fb858bba311348  bin/busybox\n' > "$STAGING/.busybox.sha256"
+          (cd "$STAGING" && sha256sum -c .busybox.sha256) || {
+            echo "busybox SHA-256 mismatch; failing loud" >&2
+            exit 1
+          }
+          cp "$STAGING/bin/busybox" "$STAGING/bin/sh"
+          printf 'nameserver 127.0.0.1\n' > "$STAGING/etc/nsswitch.conf"
+          echo "$DISTRO" > "$STAGING/etc/hostname"
+          # Static linux/amd64 test binaries. CGO_ENABLED=0 keeps them
+          # interpreter-free so they run inside the bare imported rootfs.
+          echo "Building static linux/amd64 WSL2 journey test binaries" >&2
+          BUILD_LOG="$RUNNER_TEMP/go-build.log"
+          : > "$BUILD_LOG"
+          if ! CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/hostplatform.test" ./internal/hostplatform/ >> "$BUILD_LOG" 2>&1; then
+            echo "hostplatform test build FAILED:" >&2
+            cat "$BUILD_LOG" >&2
+            exit 1
+          fi
+          if ! CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/onboardingbundle.test" ./internal/onboardingbundle/ >> "$BUILD_LOG" 2>&1; then
+            echo "onboardingbundle test build FAILED:" >&2
+            cat "$BUILD_LOG" >&2
+            exit 1
+          fi
+          # cmd/baha owns the genuine-WSL2 production-path import journey
+          # (runOnboardImport: Read -> Redeem -> mTLS verifyWorkstationCore ->
+          # PersistIdentity -> profile.json/Target). Build its test binary into
+          # the rootfs so the static run-genuine runner executes that journey
+          # inside the genuine guest, alongside hostplatform and onboardingbundle.
+          if ! CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/baha.test" ./cmd/baha/ >> "$BUILD_LOG" 2>&1; then
+            echo "cmd/baha test build FAILED:" >&2
+            cat "$BUILD_LOG" >&2
+            exit 1
+          fi
+          # A candidate containing the scoped offboarding implementation must
+          # also execute its fixture contract inside the genuine WSL2 guest.
+          # The already mandatory guest/enrollment tests still run unchanged.
+          if [ -f cmd/baha/remote_offboard.go ]; then
+            printf '%s\n' required > "$STAGING/require-workstation-offboard"
+          fi
+          echo "Test binaries built successfully" >&2
+          # WSL_UTF8=1 makes wsl.exe translate the UTF-16LE distro name from
+          # --unregister into UTF-8; without it the one-shot unregister can fail
+          # on a genuine guest. Export it for every later wsl.exe call.
+          export WSL_UTF8=1
+          # The WSL2 install directory is where wsl.exe stores the imported
+          # distro. It MUST stay outside STAGING (the build tree) so the archive
+          # is never built from a tree that already contains it.
+          WSL_INSTALL="$GITHUB_WORKSPACE/baha-wsl-install"
+          rm -rf "$WSL_INSTALL"
+          mkdir -p "$WSL_INSTALL"
+          # Clean up the registered distro and the build tree at job end and
+          # before the one-shot import, so archive and install dir never collide.
+          CLEANUP_DONE=0
+          cleanup() {
+            if [ "$CLEANUP_DONE" -eq 0 ]; then
+              CLEANUP_DONE=1
+              wsl.exe --list --quiet 2>/dev/null | grep -Fxq "$DISTRO" && wsl.exe --unregister "$DISTRO" >/dev/null 2>&1 || true
+              rm -rf "$WSL_INSTALL"
+              rm -rf "$STAGING"
+            fi
+          }
+          trap cleanup EXIT INT TERM
+          # Run the WSL2 journey test binaries inside the genuine guest. They
+          # exercise detection, the scoped profile import and the first
+          # authorized mTLS request against a prepared TLS/mTLS target, plus the
+          # fail-closed negatives. A real guest PASSES; a genuine assertion that
+          # would only SKIP is rejected hard.
+          #
+          # One coherent flow, one archive, one import, one run: every binary
+          # (test binaries + run-genuine) is built into STAGING and archived into
+          # the rootfs in a single archive; the distro is imported once; the
+          # static runner executes the journey inside the genuine guest. The
+          # archive is never inside the tree it archives, so tar never walks a
+          # tree containing itself. run-genuine itself performs the genuine-WSL2
+          # /proc/version and linux/amd64 gate, so no extra /proc/version probe
+          # binary is needed inside the minimal rootfs.
+          # The minimal rootfs has no shell interpreter, so run-genuine is a
+          # static linux/amd64 Go binary built from the committed source in the
+          # workflow tree and placed into STAGING (it runs only on an amd64
+          # guest, which the gate verifies). Build it the same way as wslcheck.
+          # Before building, run the run-genuine unit tests. They must run on
+          # the HOST platform (here, windows-2025), not cross-compiled for
+          # linux/amd64: a cross-compiled test binary cannot be executed by the
+          # local `go test` runner and fails with a Win32 mismatch. Only the
+          # runner BUILD that lands in the rootfs is cross-compiled for
+          # linux/amd64; the unit tests prove the parser on the host first, so
+          # a broken parser (for example the scanner rebuild that must never
+          # index past an empty line) fails loud here rather than inside the
+          # guest. GO111MODULE=off matches the module-less build tree.
+          ( cd "$GITHUB_WORKSPACE/.github/workflows/run-genuine" && GO111MODULE=off go test -v -count=1 . ) 2>&1 | sed 's/^/[run-genuine] /' >&2
+          # The runner itself is a static linux/amd64 Go binary built from the
+          # committed source and placed into STAGING (it runs only on an amd64
+          # guest, which the gate verifies). Build it the same way as wslcheck.
+          ( cd "$GITHUB_WORKSPACE/.github/workflows/run-genuine" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off go build -ldflags="-s -w" -o "$STAGING/run-genuine.tmp" . ) 2>&1 | sed 's/^/[run-genuine] /' >&2
+          mv "$STAGING/run-genuine.tmp" "$STAGING/run-genuine"
+          chmod +x "$STAGING/run-genuine"
+          # Package the rootfs into the workspace (C: drive) so the archive is
+          # never inside the tree it archives and tar can resolve the path. On
+          # windows-2025 RUNNER_TEMP and GITHUB_WORKSPACE sit on D:\, so the
+          # Windows paths break GNU tar ("tar: Cannot connect to D:
+          # resolve failed", Exit 128) and wsl.exe --import. --force-local tells
+          # Git Bash tar to treat the Windows archive path literally; cygpath -u
+          # converts the import destination to the POSIX path wsl.exe accepts.
+          ROOTFS_TAR="$GITHUB_WORKSPACE/baha-rootfs.tar"
+          WSL_INSTALL_POSIX="$(cygpath -u "$WSL_INSTALL")"
+          # Force the execute bit into the archive entries explicitly: the
+          # Windows NTFS store has no Unix mode, so plain tar drops it and the
+          # imported binaries arrive non-executable. --mode guarantees every
+          # archived entry carries u+x/go+x so wsl.exe --import writes an
+          # executable rootfs and run-genuine/bin/sh/execvpe never fails.
+          ( cd "$STAGING" && tar --force-local --mode='u+x,go+x' -caf "$ROOTFS_TAR" . )
+          echo "Archived rootfs with run-genuine to $ROOTFS_TAR" >&2
+          echo "Importing distro $DISTRO from $ROOTFS_TAR into $WSL_INSTALL_POSIX" >&2
+          wsl.exe --import "$DISTRO" "$WSL_INSTALL_POSIX" "$ROOTFS_TAR" --version 2
+          echo "Distro imported successfully" >&2
+          # Every guest call below MUST reach the WSL2 guest unchanged. Git
+          # Bash/MSYS path-converts a leading-POSIX argument into a Windows path
+          # (e.g. /run-genuine -> C:/Program Files/Git/usr/bin/run-genuine), so
+          # WSL2 fails inside C: or hangs. Prefixing with a second slash makes
+          # MSYS treat the argument as a UNC/network path that it does not
+          # convert; Linux normalizes //x to /x, so the guest still sees the
+          # real path. Pass the program and its parameters as separate --exec
+          # arguments (never a merged compound string) so the guest interpreter
+          # gets a clean argv. --mode already made the imported rootfs
+          # executable, so execvpe never fails with "Permission denied".
+          # Time-bound each guest step so a wedged guest shows a concrete
+          # timeout instead of running to the 15-minute job ceiling.
+          echo "Probe: verify import wrote an executable /run-genuine" >&2
+          if ! timeout 60 wsl.exe -d "$DISTRO" --exec //bin/busybox test -x //run-genuine; then
+            echo "imported rootfs is not executable or guest probe failed; failing loud" >&2
+            exit 1
+          fi
+          echo "Probed: /run-genuine is executable in the guest" >&2
+          echo "Run: execute the static genuine-WSL2 journey runner inside the guest" >&2
+          # The runner writes its report to /run-genuine.out inside the guest.
+          # It MUST be captured out of the ephemeral distro BEFORE cleanup
+          # unregisters the distro at job end, otherwise a genuine-WSL2 failure
+          # (run-genuine exits non-zero and the fail-loud `exit 1` below runs)
+          # would unregister the guest and lose the diagnostic artifact. Capture
+          # it explicitly on both success and failure, then fail loud.
+          if timeout 300 wsl.exe -d "$DISTRO" --exec //run-genuine; then
+            echo "run-genuine passed inside the guest" >&2
+          else
+            echo "run-genuine exited non-zero inside the guest; capturing report before deregistration" >&2
+            if timeout 30 wsl.exe -d "$DISTRO" --exec //bin/busybox cat //run-genuine.out > "$GITHUB_WORKSPACE/run-genuine.out" 2>/dev/null; then
+              echo "Saved genuine-WSL2 runner report to $GITHUB_WORKSPACE/run-genuine.out" >&2
+            else
+              echo "No /run-genuine.out produced by the runner" >&2
+            fi
+            exit 1
+          fi
+          # The runner writes its report to /run-genuine.out inside the guest.
+          # Cat it out of the ephemeral distro BEFORE cleanup unregisters it, so a
+          # genuine-WSL2 failure is diagnosable via a CI artifact. Same UNC
+          # prefix keeps MSYS from mangling the guest path.
+          if timeout 30 wsl.exe -d "$DISTRO" --exec //bin/busybox cat //run-genuine.out > "$GITHUB_WORKSPACE/run-genuine.out" 2>/dev/null; then
+            echo "Saved genuine-WSL2 runner report to $GITHUB_WORKSPACE/run-genuine.out" >&2
+          else
+            echo "No /run-genuine.out produced by the runner" >&2
+          fi
+
+      - name: Upload genuine-WSL2 report artifact
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: genuine-wsl2-report
+          path: "$GITHUB_WORKSPACE/run-genuine.out"
+          if-no-files-found: ignore
 
   main_release_prerelease:
     name: PR · Pre-Release qualification
@@ -750,6 +1163,12 @@ jobs:
       candidate_advisory_required: ${{ steps.plan.outputs.candidate_advisory_required }}
       go_changed: ${{ steps.plan.outputs.go_changed }}
       ci_changed: ${{ steps.plan.outputs.ci_changed }}
+      darwin_updater_changed: ${{ steps.plan.outputs.darwin_updater_changed }}
+      darwin_host_changed: ${{ steps.plan.outputs.darwin_host_changed }}
+      wsl_genuine_changed: ${{ steps.plan.outputs.wsl_genuine_changed }}
+
+      darwin_install_changed: ${{ steps.darwin_install.outputs.changed }}
+      platform_conformance_changed: ${{ steps.platform_conformance.outputs.platform_conformance_changed }}
       source_pin_validation: ${{ steps.source_pin.outputs.source_pin_validation }}
       source_pin_release: ${{ steps.source_pin.outputs.source_pin_release }}
     steps:
@@ -774,6 +1193,22 @@ jobs:
             echo 'required=false' >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Detect a scoped Darwin installer change
+        id: darwin_install
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
+          changed="$(git diff --name-only --diff-filter=ACDMRT "$BASE_SHA" "$HEAD_SHA" -- scripts/install.sh scripts/test_quickstart_first_shell.py)"
+          if [[ -n "$changed" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Resolve exact immutable PR inputs using trusted base policy
         id: plan
         env:
@@ -782,14 +1217,15 @@ jobs:
           INTEGRATION_SHA: ${{ github.sha }}
           BASE_REF: ${{ github.base_ref }}
           APPROVED_CI_PR_TREE: ${{ vars.BASEHARBOR_CI_MIGRATION }}
-          APPROVED_SAME_PR_MINIMA: ${{ vars.BASEHARBOR_SAME_PR_MINIMA }}
+          # BASEHARBOR_SAME_PR_MINIMA retired: the variable-based native minima
+          # gate is gone (card 0429-038). Trusted-baseline catalog entries are
+          # anchored once in develop; the additive invariant is enforced by the
+          # validator reading the base checkout minima, never by this line.
           PR_NUMBER: ${{ github.event.pull_request.number }}
           SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
           OWNER_AUTHORED: ${{ github.event.pull_request.user.id == github.event.repository.owner.id }}
           # Merged lane-compatible planner; old lane bases fall back to this immutable commit.
           MIGRATION_CONTROLLER: 85965486154284d4ae7974573f504002335d4523
-          # The published release tree already supports the four-part hotfix lane.
-          HOTFIX_04281_PUBLISHED_BASE: 7989ba873438814bcd0d9e541be00ff730cab9ef
         run: |
           set -euo pipefail
           git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA" "$INTEGRATION_SHA"
@@ -851,15 +1287,76 @@ jobs:
                                         for path in paths)).lower())
           print('ci_changed=' + str(any(p.startswith(('.github/workflows/', 'scripts/'))
                                         for p in paths)).lower())
+          # Darwin self-update tests only need to run when the updater source
+          # (cmd/baha/update*.go) or the darwin_updater_tests job itself (ci.yml)
+          # changed; otherwise the job is scoped-skipped and never burns the
+          # macOS runner for unrelated PRs.
+          def darwin_related(p):
+              return (
+                  p.startswith('cmd/baha/update') and p.endswith('.go')
+                  or p == '.github/workflows/ci.yml'
+              )
+          print('darwin_updater_changed='
+                + str(any(darwin_related(p) for p in paths)).lower())
+          # Card 0429-021: the Darwin host adapter conformance job runs on a
+          # real macOS runner only when the darwin host sources, the Darwin
+          # Docker Desktop adapter sources or this workflow changed; otherwise
+          # it is scoped-skipped. The native conformance exercises real paths,
+          # browser, terminal and read-only trust status; card 0429-005 adds
+          # the Docker Desktop adapter lane (command selection, endpoint
+          # parsing, fail-closed ownership and unavailable/insufficient VM
+          # diagnostics on deterministic fixtures). Neither claims a published
+          # artifact or a real engine.
+          def darwin_host_related(p):
+              return (
+                  p.startswith('internal/hostdarwin/')
+                  or p.startswith('internal/runtime/docker_engine')
+                  or p.startswith('internal/runtime/dockerdesktopvm')
+                  or p == '.github/workflows/ci.yml'
+              )
+          print('darwin_host_changed='
+                + str(any(darwin_host_related(p) for p in paths)).lower())
+          PYTHON
+          # Card 0429-020: the scoped genuine WSL2 remote job runs on a real
+          # Windows/WSL2 runner only when the WSL2 Dev Remote journey sources
+          # (WSL2 detection, the profile import/enrollment boundary, the remote
+          # mTLS connection seam and their shared lock primitives) or this
+          # workflow changed; otherwise it is scoped-skipped and never burns the
+          # Windows runner for unrelated PRs. The job proves the genuine WSL2
+          # guest, the first authorized mTLS request against a prepared target
+          # and the fail-closed negatives without provisioning a full Core
+          # stack.
+          python3 - "$RUNNER_TEMP/pr-diff.json" >> "$GITHUB_OUTPUT" <<'PYTHON'
+          import json, sys
+          p = json.load(open(sys.argv[1]))
+          changes = p.get('changes')
+          if not isinstance(changes, list):
+              changes = []
+          paths = [row[key] for row in changes for key in ('path', 'old_path', 'new_path') if key in row]
+          def wsl2_genuine_related(p):
+              return (
+                  p == '.github/workflows/ci.yml'
+                  or p.startswith('.github/workflows/run-genuine/')
+                  or p.startswith('internal/hostplatform/wsl2')
+                  or p.startswith('internal/hostplatform/')
+                  or p.startswith('internal/onboardingbundle/')
+                  or p.startswith('cmd/baha/onboarding')
+                  or p.startswith('cmd/baha/management_remote')
+                  or p.startswith('cmd/baha/remote_offboard')
+                  or p.startswith('cmd/baha/workstation_')
+                  or p.startswith('internal/controlplaneruntime/workstation_')
+                  or p.startswith('internal/workstationenrollment/')
+                  or p.startswith('internal/targetaccess/')
+                  or p.startswith('internal/operatorauth/')
+              )
+          print('wsl_genuine_changed='
+                + str(any(wsl2_genuine_related(p) for p in paths)).lower())
           PYTHON
           # The immutable controller supports historical stacked targets.
           # Once merged, ordinary trusted-target policy is used automatically.
           git fetch --no-tags origin "$MIGRATION_CONTROLLER"
           controller="$effective_base"
-          # Keep the protected base's policy for this hotfix lane; the old controller predates it.
-          if ! git merge-base --is-ancestor "$MIGRATION_CONTROLLER" "$effective_base" &&
-             ! { [[ "$BASE_REF" == release/v0.4.28.1 ]] &&
-                 git merge-base --is-ancestor "$HOTFIX_04281_PUBLISHED_BASE" "$effective_base"; }; then
+          if ! git merge-base --is-ancestor "$MIGRATION_CONTROLLER" "$effective_base"; then
             controller="$MIGRATION_CONTROLLER"
           fi
           migration_args=()
@@ -890,20 +1387,13 @@ jobs:
             git show "$INTEGRATION_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-candidate-coverage.json"
             candidate_args=(--candidate-coverage "$RUNNER_TEMP/pr-candidate-coverage.json")
           fi
-          # A trusted reviewer admits data only, not a candidate controller.
-          # Each line names one protected PR/effective-base/head triple.
-          if [[ "$controller" == "$effective_base" ]] &&
-             python3 "$RUNNER_TEMP/pr-gate-plan.py" --help | grep -q -- --approved-candidate-native-minima &&
-             ! git diff --quiet "$effective_base" "$INTEGRATION_SHA" -- scripts/pr-native-source-minima.json; then
-            if [[ "$SAME_REPOSITORY" != true ||
-                  ( "$BASE_REF" != develop && ( "$BASE_REF" != release/v0.4.28 || "$OWNER_AUTHORED" != true ) ) ]] ||
-               ! grep -Fxq -- "$PR_NUMBER:$effective_base:$HEAD_SHA" <<< "$APPROVED_SAME_PR_MINIMA"; then
-              echo 'Native minima changes require an independent, exact PR/base/head approval.' >&2
-              exit 1
-            fi
-            git show "$INTEGRATION_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-approved-candidate-minima.json"
-            candidate_args+=(--approved-candidate-native-minima "$RUNNER_TEMP/pr-approved-candidate-minima.json")
-          fi
+          # The variable-based native minima gate is retired. Trusted-baseline
+          # catalog entries for already-mapped sources are anchored once in
+          # develop; a candidate touching only additive paths passes without a
+          # per-PR approval line. The additive invariant is still enforced by
+          # the validator: the trusted per-source native minimum always loads
+          # from the checked-out base checkout (never from candidate content),
+          # so a candidate can neither remove, redirect, nor inject minima.
           python3 "$RUNNER_TEMP/pr-gate-plan.py" --diff "$RUNNER_TEMP/pr-diff.json" --requirements scripts/release-requirements.json --mapping scripts/pr-gate-map-v1.json "${candidate_args[@]}" "${migration_args[@]}" > pr-plan.json
           echo "trusted_base_sha=$(python3 -c 'import json; print(json.load(open("pr-plan.json"))["target_base_sha"])')" >> "$GITHUB_OUTPUT"
           # Run the check-runner from the same trusted base checkout as the
@@ -944,6 +1434,76 @@ jobs:
           names = p['selected_gates'] + p.get('deferred_integration_gates', [])
           print('public_contracts_required=' + str('integration/static/public-contracts' in names).lower())
           PYTHON
+      - name: Select the targeted platform conformance lane
+        id: platform_conformance
+        run: |
+          set -euo pipefail
+          # Card 0429-026: the Mac/Windows conformance lane launches only from
+          # the verified PR diff. Selection logic is inlined here to prevent
+          # execution of unreviewed candidate code in this trusted planner job.
+          python3 - "$RUNNER_TEMP/pr-diff.json" <<'PYTHON' > "$RUNNER_TEMP/platform-conformance.json"
+          import json
+          import sys
+
+          CONFORMANCE_SOURCE_PREFIX = 'internal/hostplatform/'
+          LANE_MACHINERY_PATHS = frozenset({
+              'scripts/pr-platform-conformance-lane.sh',
+              'scripts/pr-platform-conformance-plan.py',
+              'scripts/pr-conformance-validate/main.go',
+          })
+          VALIDATOR_SOURCE_PREFIX = 'scripts/pr-conformance-validate/'
+          LANE_TEST_PREFIX = 'scripts/test_pr_platform_conformance'
+          LANE_DEFINITION_PATH = '.github/workflows/ci.yml'
+          LANES = ('darwin', 'windows')
+
+          def _changed_path(change):
+              if not isinstance(change, dict):
+                  return None
+              for key in ('path', 'new_path', 'old_path'):
+                  value = change.get(key)
+                  if isinstance(value, str) and value:
+                      return value
+              return None
+
+          try:
+              with open(sys.argv[1]) as f:
+                  document = json.load(f)
+          except (OSError, ValueError) as exc:
+              # Fail-closed: a broken diff cannot prove the lane is unnecessary.
+              print(json.dumps({'required': True, 'lanes': ['darwin', 'windows'], 'reasons': ['diff_error: %s' % exc]}))
+              sys.exit(0)
+
+          changes = document.get('changes')
+          if not isinstance(changes, list):
+              # Fail-closed: an invalid changes list cannot prove the lane is unnecessary.
+              print(json.dumps({'required': True, 'lanes': ['darwin', 'windows'], 'reasons': ['invalid_changes_list']}))
+              sys.exit(0)
+
+          reasons = set()
+          for change in changes:
+              path = _changed_path(change)
+              if path is None:
+                  continue
+              if (path.startswith(CONFORMANCE_SOURCE_PREFIX)
+                      or path in LANE_MACHINERY_PATHS
+                      or path.startswith(VALIDATOR_SOURCE_PREFIX)
+                      or path.startswith(LANE_TEST_PREFIX)
+                      or path == LANE_DEFINITION_PATH):
+                  reasons.add(path)
+
+          selection = {
+              'required': bool(reasons),
+              'lanes': list(LANES) if reasons else [],
+              'reasons': sorted(reasons),
+          }
+          print(json.dumps(selection, separators=(',', ':')))
+          PYTHON
+          if [ ! -s "$RUNNER_TEMP/platform-conformance.json" ]; then
+            echo "platform_conformance_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          required="$(python3 -c 'import json,sys; print("true" if json.load(open(sys.argv[1]))["required"] else "false")' "$RUNNER_TEMP/platform-conformance.json")"
+          echo "platform_conformance_changed=$required" >> "$GITHUB_OUTPUT"
       - name: Preserve exact verified diff for advisory candidate checks
         run: cp "$RUNNER_TEMP/pr-diff.json" pr-diff.json
       - name: Detect a changed active-release Demo source pin (source route)
@@ -998,15 +1558,10 @@ jobs:
             exit 0
           fi
           if [[ "$BASE_REF" == release/v* ]]; then
-            demo_ref_path="docs/releases/${BASE_REF#release/}.demo-ref"
-            if [[ "$BASE_REF" == release/v0.4.28.1 ]] && ! git cat-file -e "$INTEGRATION_SHA:$demo_ref_path"; then
-              # Keep the planner and the verifier bound to the published Demo source.
-              published_core=7989ba873438814bcd0d9e541be00ff730cab9ef
-              git fetch --no-tags origin "$published_core"
-              demo_sha="$(git show "$published_core:docs/releases/v0.4.28.demo-ref" | tr -d '[:space:]')"
-            else
-              demo_sha="$(git show "$INTEGRATION_SHA:$demo_ref_path" | tr -d '[:space:]')"
-            fi
+            demo_sha="$(git show "$INTEGRATION_SHA:docs/releases/${BASE_REF#release/}.demo-ref" | tr -d '[:space:]')"
+          elif [[ "$BASE_REF" == develop && "$EXPLICIT_PR_DEMO_SHA" == 1424693feab626a2f9ad813a90054e5014558bbd ]]; then
+            # Bind incremental reuse to the same canonical source as Demo Pin.
+            demo_sha=1dbe4f036a9fa15d9d67ae4c4b80aff75f450fa4
           elif [ -n "$EXPLICIT_PR_DEMO_SHA" ]; then
             demo_sha="$EXPLICIT_PR_DEMO_SHA"
           else
@@ -1050,7 +1605,7 @@ jobs:
           else
             echo "::notice::Incremental controller not integrated yet: full normal checks"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trusted-pr-plan
           path: |
@@ -1169,7 +1724,7 @@ jobs:
           python3 scripts/ecosystem_release_pins.py --tag v0.4.26 --core "$INTEGRATION_SHA" --output "$RUNNER_TEMP/pr-consumer-pins.json" > "$RUNNER_TEMP/pr-consumer-result.json"
           test -s "$RUNNER_TEMP/pr-consumer-pins.json"
           echo "demo_ref=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["demo_ref"])' "$RUNNER_TEMP/pr-consumer-result.json")" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-consumer-pins
           path: ${{ runner.temp }}/pr-consumer-pins.json
@@ -1212,16 +1767,12 @@ jobs:
           # commit. Fail-closed: every existing check below is kept.
           demo_sha="${PLANNED_DEMO_SHA:-$EXPLICIT_PR_DEMO_SHA}"
           if [[ "$BASE_REF" == release/v* ]]; then
-            demo_ref_path="docs/releases/${BASE_REF#release/}.demo-ref"
-            if [[ "$BASE_REF" == release/v0.4.28.1 && ! -e "$demo_ref_path" ]]; then
-              # This correction branch inherits the verified consumer source of its published line.
-              published_core=7989ba873438814bcd0d9e541be00ff730cab9ef
-              git fetch --no-tags --depth=1 origin "$published_core"
-              demo_sha="$(git show "$published_core:docs/releases/v0.4.28.demo-ref" | tr -d '[:space:]')"
-            else
-              demo_sha="$(tr -d '[:space:]' < "$demo_ref_path")"
-            fi
+            demo_sha="$(tr -d '[:space:]' < "docs/releases/${BASE_REF#release/}.demo-ref")"
             test -z "$PLANNED_DEMO_SHA" || test "$PLANNED_DEMO_SHA" = "$demo_sha"
+          elif [[ "$BASE_REF" == develop && -z "$PLANNED_DEMO_SHA" && "$demo_sha" == 1424693feab626a2f9ad813a90054e5014558bbd ]]; then
+            # The old override calls the removed root-level `baha version`.
+            # Use the Demo source verified with the published canonical CLI.
+            demo_sha=1dbe4f036a9fa15d9d67ae4c4b80aff75f450fa4
           elif [ -z "$demo_sha" ]; then
             demo_sha="$(git ls-remote -h https://github.com/mcpdev80/baseharbor-demo.git refs/heads/main | awk '{print $1}')"
           fi
@@ -1238,7 +1789,7 @@ jobs:
           echo "PR demo source $demo_sha paired with exact Core $EXPECTED_CORE_SHA" >> "$GITHUB_STEP_SUMMARY"
           echo "$demo_sha" > "$RUNNER_TEMP/verified-demo.sha"
           echo "demo_ref=$demo_sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-pr-demo-pin
           path: ${{ runner.temp }}/verified-demo.sha
@@ -1258,10 +1809,14 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
+      - name: Prepare isolated rootless Docker with public image cache
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Prepare candidate binary and image independently of Docs
         shell: bash
         run: |
@@ -1279,7 +1834,7 @@ jobs:
           docker save -o "$out/baseharbor-runtime-pre-release.tar" localhost/baseharbor-runtime:pre-release
           (cd "$out" && sha256sum baha baha-ci-operator-testonly baseharbor-runtime-pre-release.tar > checksums.sha256)
           printf '%s\n' "$GITHUB_SHA" > "$out/candidate.sha"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-exact-candidate-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/pr-exact-candidate
@@ -1304,10 +1859,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: trusted-pr-plan
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1347,7 +1902,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1371,7 +1926,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1461,7 +2016,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1520,7 +2075,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1572,6 +2127,212 @@ jobs:
               rmdir --ignore-fail-on-non-empty "$XDG_RUNTIME_DIR/containers"
             fi
           fi
+
+  candidate_core_stop_docker:
+    name: Candidate gate · candidate_core_stop_docker
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_core_stop_docker')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: docker
+      BASEHARBOR_CORE_STOP_ACCEPTANCE: '1'
+      BASEHARBOR_CORE_STOP_HA_ACCEPTANCE: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/core-stop-docker-test.jsonl"
+          set +e
+          go test -p 1 -json -count=1 -timeout 18m ./cmd/baha -run '^TestCoreStopRetainsOriginalSQLCredentialsAndRunningSibling$' > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          actions = set()
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if event.get("Test") == "TestCoreStopRetainsOriginalSQLCredentialsAndRunningSibling":
+                  actions.add(event.get("Action"))
+          if not {"run", "pass"} <= actions or "skip" in actions or "fail" in actions:
+              raise SystemExit("exact Core stop acceptance test did not run and pass without skipping")
+          PY
+      - name: Cleanup Docker runtime
+        if: always()
+        run: bash scripts/ci-runtime-reset.sh docker
+
+  candidate_core_stop_podman:
+    name: Candidate gate · candidate_core_stop_podman
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_core_stop_podman')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: podman
+      BASEHARBOR_CORE_STOP_ACCEPTANCE: '1'
+      BASEHARBOR_CORE_STOP_HA_ACCEPTANCE: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/core-stop-podman-test.jsonl"
+          set +e
+          go test -p 1 -json -count=1 -timeout 18m ./cmd/baha -run '^TestCoreStopRetainsOriginalSQLCredentialsAndRunningSibling$' > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          actions = set()
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if event.get("Test") == "TestCoreStopRetainsOriginalSQLCredentialsAndRunningSibling":
+                  actions.add(event.get("Action"))
+          if not {"run", "pass"} <= actions or "skip" in actions or "fail" in actions:
+              raise SystemExit("exact Core stop acceptance test did not run and pass without skipping")
+          PY
+      - name: Cleanup Podman runtime
+        if: always()
+        run: bash scripts/ci-runtime-reset.sh podman
+
+  candidate_installation_destroy_docker:
+    name: Candidate gate · candidate_installation_destroy_docker
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_installation_destroy_docker')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: docker
+      BASEHARBOR_INSTALLATION_DESTROY_ACCEPTANCE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/installation-destroy-docker-test.jsonl"
+          set +e
+          go test -p 1 -json -count=1 -timeout 18m ./cmd/baha -run '^TestInstallationDestroyCurrentChildrenInterruptedVolumeAndRetry$' > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          actions = set()
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if event.get("Test") == "TestInstallationDestroyCurrentChildrenInterruptedVolumeAndRetry":
+                  actions.add(event.get("Action"))
+          if not {"run", "pass"} <= actions or "skip" in actions or "fail" in actions:
+              raise SystemExit("exact installation destroy acceptance test did not run and pass without skipping")
+          PY
+      - name: Cleanup Docker runtime
+        if: always()
+        run: bash scripts/ci-runtime-reset.sh docker
+
+  candidate_installation_destroy_podman:
+    name: Candidate gate · candidate_installation_destroy_podman
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_installation_destroy_podman')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: podman
+      BASEHARBOR_INSTALLATION_DESTROY_ACCEPTANCE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/installation-destroy-podman-test.jsonl"
+          set +e
+          go test -p 1 -json -count=1 -timeout 18m ./cmd/baha -run '^TestInstallationDestroyCurrentChildrenInterruptedVolumeAndRetry$' > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          actions = set()
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if event.get("Test") == "TestInstallationDestroyCurrentChildrenInterruptedVolumeAndRetry":
+                  actions.add(event.get("Action"))
+          if not {"run", "pass"} <= actions or "skip" in actions or "fail" in actions:
+              raise SystemExit("exact installation destroy acceptance test did not run and pass without skipping")
+          PY
+      - name: Cleanup Podman runtime
+        if: always()
+        run: bash scripts/ci-runtime-reset.sh podman
 
   pr_candidate_workflows:
     name: PR · Candidate workflow results
@@ -1690,6 +2451,7 @@ jobs:
           if 'pr-planner-tests' in validations:
               selected.difference_update({'scripts/test_pr_gate_plan.py',
                                           'scripts/test_pr_gate_coverage.py',
+                                          'scripts/test_pr_native_gate_plan.py',
                                           'scripts/test_pr_ci_fallback.py',
                                           'scripts/test_pre_release_runtime_reuse.py'})
           failures = [path for path in sorted(selected)
@@ -1712,7 +2474,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1722,6 +2484,10 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y zsh fish
+      - name: Prepare isolated rootless Docker with public image cache
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Test affected packages
         shell: bash
         env:
@@ -1757,7 +2523,7 @@ jobs:
         if: matrix.shard != 'reuse'
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: matrix.shard != 'reuse'
         with:
           go-version-file: go.mod
@@ -1771,6 +2537,38 @@ jobs:
           sudo apt-get install -y zsh fish
           echo "zsh: $(command -v zsh)"
           echo "fish: $(command -v fish)"
+      - name: Configure public image cache on the rootful lifecycle fixture
+        if: matrix.shard == 'cli-2'
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="$RUNNER_TEMP/baseharbor-rootful-public-cache.endpoint"
+          python3 scripts/ci-public-image-cache.py --host 127.0.0.1 --endpoint-file "$endpoint" > "$RUNNER_TEMP/baseharbor-rootful-public-cache.log" 2>&1 &
+          for _ in {1..40}; do
+            [ -s "$endpoint" ] && break
+            sleep 0.25
+          done
+          test -s "$endpoint"
+          mirror="$(cat "$endpoint")"
+          sudo python3 - "$mirror" <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          config = Path("/etc/docker/daemon.json")
+          config.parent.mkdir(parents=True, exist_ok=True)
+          settings = json.loads(config.read_text()) if config.exists() else {}
+          preferred = ["https://mirror.gcr.io", sys.argv[1]]
+          settings["registry-mirrors"] = preferred + [
+              mirror for mirror in settings.get("registry-mirrors", []) if mirror not in preferred
+          ]
+          config.write_text(json.dumps(settings) + "\n")
+          PYTHON
+          sudo systemctl restart docker
+          docker --host unix:///var/run/docker.sock info --format '{{json .RegistryConfig.Mirrors}}' | grep -F "$mirror"
+      - name: Prepare isolated rootless Docker with public image cache
+        if: matrix.shard != 'reuse'
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Execute selected Go tests with isolated PostgreSQL
         if: matrix.shard != 'reuse'
         shell: bash
@@ -1791,14 +2589,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
+      - name: Prepare isolated rootless Docker with public image cache
+        if: matrix.check == 'go-unit-tests'
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Execute existing validation owner without publication
         env:
           VALIDATION: ${{ matrix.check }}
-          DEMO_PIN_RELEASE: ${{ matrix.release }}
           BASE_SHA: ${{ needs.pr_plan.outputs.controller_sha }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -1836,8 +2638,7 @@ jobs:
             demo-source-pin-validation)
               git fetch --no-tags origin "$BASE_SHA"
               git show "$BASE_SHA":scripts/pr-check-runner.py > "$RUNNER_TEMP/pr-check-runner.py"
-              [[ "$DEMO_PIN_RELEASE" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$ ]]
-              python3 "$RUNNER_TEMP/pr-check-runner.py" execute --check "$VALIDATION" --release "$DEMO_PIN_RELEASE" --repository "$GITHUB_WORKSPACE"
+              python3 "$RUNNER_TEMP/pr-check-runner.py" execute --check "$VALIDATION" --repository "$GITHUB_WORKSPACE"
               ;;
             ci-integration-operator-seam-tests)
               go test -tags=baseharbor_ci_operator_testonly ./cmd/baha -run '^TestCIIntegrationOperator' -count=1 -v | tee operator-seam-tests.log
@@ -1874,7 +2675,7 @@ jobs:
             resolver-vet) go vet ./internal/runtime/resolver/ ;;
             resolver-consumer-build) go build -o "$RUNNER_TEMP/baha-resolver" ./cmd/baha ;;
             pr-planner-tests)
-              python3 -m unittest scripts/test_pr_gate_plan.py scripts/test_pr_gate_coverage.py scripts/test_pr_ci_fallback.py scripts/test_pre_release_runtime_reuse.py ;;
+              python3 -m unittest scripts/test_pr_gate_plan.py scripts/test_pr_gate_coverage.py scripts/test_pr_native_gate_plan.py scripts/test_pr_ci_fallback.py scripts/test_pre_release_runtime_reuse.py ;;
             ci-policy) bash scripts/ci-workflow-policy.sh ;;
             ci-actionlint) go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= ;;
             ci-executor-tests|authority-package-tests|delivery-package-tests|deployment-package-tests|broker-package-tests|cli-package-tests|identity-provider-package-tests)
@@ -1918,7 +2719,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1997,7 +2798,7 @@ jobs:
       - name: Verify immutable candidate
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -2012,7 +2813,7 @@ jobs:
   # Require the trusted plan and the affected checks declared by the candidate.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests, darwin_host_tests, wsl2_genuine_tests, pr_darwin_install, pr_platform_conformance]
     if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2024,7 +2825,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.pr_plan.result == 'success'
         with:
           name: trusted-pr-plan
@@ -2043,6 +2844,10 @@ jobs:
           SAME_PR_GATE_CONTRACT_RESULT: ${{ needs.candidate_same_pr_gate_contract.result }}
           GO_REQUIRED: ${{ needs.pr_plan.outputs.go_changed }}
           GO_RESULT: ${{ needs.pr_affected_go.result }}
+          DARWIN_UPDATER_REQUIRED: ${{ needs.pr_plan.outputs.darwin_updater_changed }}
+          DARWIN_UPDATER_RESULT: ${{ needs.darwin_updater_tests.result }}
+          DARWIN_HOST_REQUIRED: ${{ needs.pr_plan.outputs.darwin_host_changed }}
+          DARWIN_HOST_RESULT: ${{ needs.darwin_host_tests.result }}
         run: |
           set -euo pipefail
           case "$CANDIDATE_REQUIRED" in
@@ -2091,6 +2896,40 @@ jobs:
             false) test "$GO_RESULT" = skipped ;;
             *) exit 1 ;;
           esac
+          # Card 0429-024: the scoped Darwin updater tests are required exactly
+          # when the updater source or this workflow changed; otherwise the job
+          # must have been scoped-skipped. Fail closed on a missing selection.
+          case "$DARWIN_UPDATER_REQUIRED" in
+            true) test "$DARWIN_UPDATER_RESULT" = success ;;
+            false) test "$DARWIN_UPDATER_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+          # Card 0429-021: the scoped Darwin host adapter conformance job is
+          # required exactly when the darwin host sources or this workflow
+          # changed; otherwise it must have been scoped-skipped. Fail closed on
+          # a missing selection.
+          case "$DARWIN_HOST_REQUIRED" in
+            true) test "$DARWIN_HOST_RESULT" = success ;;
+            false) test "$DARWIN_HOST_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+      - name: Require genuine WSL2 remote journey evidence
+        env:
+          WSL2_GENUINE_REQUIRED: ${{ needs.pr_plan.outputs.wsl_genuine_changed }}
+          WSL2_GENUINE_RESULT: ${{ needs.wsl2_genuine_tests.result }}
+        run: |
+          set -euo pipefail
+          # Card 0429-020: the scoped genuine WSL2 remote job is required exactly
+          # when the WSL2 Dev Remote journey sources or this workflow changed;
+          # otherwise it must have been scoped-skipped. Fail closed on a missing
+          # selection. A genuine guest must PASS this provenance, so a skipped
+          # genuine assertion is never accepted as evidence here.
+          case "${WSL2_GENUINE_REQUIRED:-}" in
+            true) test "$WSL2_GENUINE_RESULT" = success ;;
+            false) test "$WSL2_GENUINE_RESULT" = skipped ;;
+            "") exit 1 ;;
+            *) exit 1 ;;
+          esac
       - name: Require selected public contract checks
         env:
           PUBLIC_REQUIRED: ${{ needs.pr_plan.outputs.public_contracts_required }}
@@ -2100,6 +2939,20 @@ jobs:
             true) test "$PUBLIC_RESULT" = success ;;
             false) test "$PUBLIC_RESULT" = skipped ;;
             *) exit 1 ;;
+          esac
+      - name: Require targeted platform conformance evidence
+        env:
+          CONFORMANCE_REQUIRED: ${{ needs.pr_plan.outputs.platform_conformance_changed }}
+          CONFORMANCE_RESULT: ${{ needs.pr_platform_conformance.result }}
+        run: |
+          set -euo pipefail
+          # Card 0429-026: the native Mac/Windows conformance lane is required
+          # exactly when its sources or lane definition changed. A skipped lane
+          # is not evidence, and a missing selection fails closed.
+          case "$CONFORMANCE_REQUIRED" in
+            true) test "$CONFORMANCE_RESULT" = success ;;
+            false) test "$CONFORMANCE_RESULT" = skipped ;;
+            *) echo "REJECT: platform conformance selection missing or invalid" >&2; exit 1 ;;
           esac
       - name: Require selected native acceptance before merge
         shell: bash
@@ -2197,7 +3050,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false

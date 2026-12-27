@@ -2,7 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, main
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
@@ -271,29 +271,51 @@ class NativeMCPWorkflowRoute(TestCase):
 
         return yaml.safe_load((ROOT.parent / ".github/workflows/docker-runtime-acceptance.yml").read_text())["jobs"]
 
+    def workflow_go_bin(self, job):
+        import os
+        import subprocess
+
+        # Match setup-go, which puts the pinned toolchain on PATH before a
+        # GOTOOLCHAIN=local step. The system Go may be a different version.
+        go_root, version = subprocess.check_output(
+            ["go", "env", "GOROOT", "GOVERSION"], cwd=ROOT.parent,
+            env=dict(os.environ, GOTOOLCHAIN="auto"), text=True,
+        ).splitlines()
+        setup = next(step for step in job["steps"] if step.get("id") == "setup_go")
+        self.assertEqual("go" + setup["with"]["go-version"], version)
+        return Path(go_root) / "bin"
+
     def test_narrow_native_push_selects_only_mcp_and_preserves_existing_routes(self):
         jobs = self.workflow_jobs()
 
-        def selected(job, event, ref):
-            expression = jobs[job]["if"].replace("github.event_name", "event_name").replace("github.ref_name", "ref_name")
+        def selected(job, event, ref, required, identity_required):
+            expression = jobs[job]["if"].removeprefix("${{").removesuffix("}}").strip()
+            expression = expression.replace("github.event_name", "event_name").replace("github.ref_name", "ref_name")
+            expression = expression.replace("needs.select_develop.outputs.", "")
             expression = expression.replace("&&", " and ").replace("||", " or ").replace("!startsWith", "not startsWith")
             return eval(expression, {"__builtins__": {}}, {
                 "event_name": event, "ref_name": ref,
+                "required": required, "identity_required": identity_required,
                 "startsWith": lambda value, prefix: value.startswith(prefix),
             })
 
         routes = (
-            ("push", "runtime-validation/docker/mcp-edit-native/exact", {"mcp-edit-native"}),
-            ("push", "runtime-validation/docker/appid-exact", {"docker-runtime"}),
-            ("push", "runtime-validation/docker/provider-ha/valkey/exact", {"provider-ha"}),
-            ("workflow_dispatch", "runtime-validation/docker/mcp-edit-native/exact", {"docker-runtime"}),
-            ("workflow_call", "develop", {"docker-runtime"}),
+            ("push", "runtime-validation/docker/mcp-edit-native/exact", "", "", {"mcp-edit-native"}),
+            ("push", "runtime-validation/docker/appid-exact", "", "", {"docker-runtime"}),
+            ("push", "runtime-validation/docker/provider-ha/valkey/exact", "", "", {"provider-ha"}),
+            ("workflow_dispatch", "runtime-validation/docker/mcp-edit-native/exact", "", "", {"docker-runtime"}),
+            ("workflow_call", "develop", "", "", {"docker-runtime"}),
+            ("push", "develop", "false", "false", {"select_develop"}),
+            ("push", "develop", "true", "false", {"select_develop", "single_default_native"}),
+            ("push", "develop", "false", "true", {"select_develop", "keycloak_single_native"}),
+            ("push", "develop", "true", "true", {"select_develop", "keycloak_single_native", "single_default_native"}),
         )
-        for event, ref, expected in routes:
-            with self.subTest(event=event, ref=ref):
-                self.assertEqual(expected, {name for name in jobs if selected(name, event, ref)})
+        for event, ref, required, identity_required, expected in routes:
+            with self.subTest(event=event, ref=ref, required=required, identity_required=identity_required):
+                actual = {name for name in jobs if selected(name, event, ref, required, identity_required)}
+                self.assertEqual(expected, actual)
 
-    def test_exact_source_runtime_receipts_and_failure_artifacts_are_required(self):
+    def test_exact_source_runtime_receipts_and_cleanup_are_required(self):
         job = self.workflow_jobs()["mcp-edit-native"]
         self.assertEqual("ubuntu-24.04", job["runs-on"])
         self.assertGreaterEqual(job["timeout-minutes"], 45)
@@ -306,7 +328,7 @@ class NativeMCPWorkflowRoute(TestCase):
         steps = {step["id"]: step for step in job["steps"] if "id" in step}
         self.assertEqual("${{ github.sha }}", steps["checkout"]["with"]["ref"])
         self.assertFalse(steps["checkout"]["with"]["persist-credentials"])
-        self.assertEqual("1.26.9", steps["setup_go"]["with"]["go-version"])
+        self.assertEqual("1.27.5", steps["setup_go"]["with"]["go-version"])
         inventory = steps["inventory"]["run"]
         for receipt in ("source.txt", "tree.txt", "go-version.txt", "runtime-version.txt", "runtime-endpoint.txt", "daemon-id.txt"):
             self.assertIn(receipt, inventory)
@@ -323,15 +345,13 @@ class NativeMCPWorkflowRoute(TestCase):
         self.assertIn("--entrypoint sha256sum", build)
         self.assertNotIn("--entrypoint /bin/sha256sum", build)
         self.assertNotIn("push", build)
-        self.assertIn("-timeout 40m", steps["app_edit_native"]["run"])
+        native = steps["app_edit_native"]["run"]
+        self.assertIn("-timeout 40m", native)
+        for script in (inventory, build, native):
+            self.assertIn('out="$RUNNER_TEMP/mcp-edit-native-checks"', script)
         self.assertEqual("always()", steps["cleanup"]["if"])
         self.assertLessEqual(steps["cleanup"]["timeout-minutes"], 3)
-        artifacts = [step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@")]
-        self.assertEqual(1, len(artifacts))
-        self.assertEqual("always()", artifacts[0]["if"])
-        self.assertEqual(7, artifacts[0]["with"]["retention-days"])
-        self.assertEqual("error", artifacts[0]["with"]["if-no-files-found"])
-        self.assertIn("mcp-edit-native-evidence", artifacts[0]["with"]["path"])
+        self.assertEqual("bash scripts/ci-runtime-reset.sh docker", steps["cleanup"]["run"])
 
     def test_actual_native_gojson_shell_requires_exact_test_package_and_no_skip(self):
         import os
@@ -340,8 +360,10 @@ class NativeMCPWorkflowRoute(TestCase):
         import tempfile
 
         job = self.workflow_jobs()["mcp-edit-native"]
+        go_bin = self.workflow_go_bin(job)
         script = next(step["run"] for step in job["steps"] if step.get("id") == "app_edit_native")
         parser = script.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+        success = "Required native app.edit test and package passed."
         name = "TestAppEditMCPAppEditRunsRealProviderEditLifecycle"
         module = "github.com/mcpdev80/baseharbor"
         cases = (
@@ -370,25 +392,26 @@ class NativeMCPWorkflowRoute(TestCase):
                         f"package main\n{imports}func {test_name}(t *testing.T) {{ {verify_environment}{body} }}\n{main}\n")
                     source_sha = "1" * 40
                     job_environment = {key: value.replace("${{ github.sha }}", source_sha) for key, value in job["env"].items()}
-                    environment = dict(os.environ, **job_environment, GITHUB_SHA=source_sha, RUNNER_TEMP=str(candidate / "runner"))
+                    environment = dict(os.environ, **job_environment, GITHUB_SHA=source_sha,
+                                       RUNNER_TEMP=str(candidate / "runner"),
+                                       PATH=os.pathsep.join((str(go_bin), os.environ["PATH"])))
                     executed = subprocess.run(["bash", "-euo", "pipefail", "-c", script],
                                               cwd=candidate, env=environment, text=True,
                                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
-                    evidence = candidate / "runner/mcp-edit-native-evidence"
-                    receipt = evidence / "verification.json"
+                    evidence = candidate / "runner/mcp-edit-native-checks"
+                    self.assertTrue((evidence / "test-results.jsonl").is_file(), executed.stdout)
+                    self.assertTrue((evidence / "test-stderr.log").is_file(), executed.stdout)
                     if label == "pass":
                         self.assertEqual(0, executed.returncode, executed.stdout)
-                        self.assertEqual({"package": module + "/cmd/baha", "test": name,
-                                          "test_pass": True, "package_pass": True}, json.loads(receipt.read_text()))
+                        self.assertIn(success, executed.stdout)
                         positive_events = [json.loads(line) for line in (evidence / "test-results.jsonl").read_text().splitlines()]
                     else:
                         self.assertNotEqual(0, executed.returncode, executed.stdout)
-                        self.assertFalse(receipt.exists(), executed.stdout)
-                    self.assertTrue((evidence / "test-results.jsonl").exists())
-                    self.assertTrue((evidence / "test-stderr.log").exists())
+                        self.assertNotIn(success, executed.stdout)
 
             # Run the workflow's actual parser over incomplete/corrupt evidence,
             # including a passing exact test with its package PASS removed.
+            self.assertIsNotNone(positive_events, "positive fixture did not produce GoJSON")
             for label, content in (
                 ("empty", ""), ("malformed", "{not-json"),
                 ("missing-package-pass", "\n".join(json.dumps(event) for event in positive_events
@@ -398,12 +421,11 @@ class NativeMCPWorkflowRoute(TestCase):
             ):
                 with self.subTest(parser=label):
                     log = root / (label + ".jsonl")
-                    receipt = root / (label + ".receipt.json")
                     log.write_text(content)
-                    checked = subprocess.run([sys.executable, "-", str(log), str(receipt)], input=parser,
+                    checked = subprocess.run([sys.executable, "-", str(log)], input=parser,
                                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
                     self.assertNotEqual(0, checked.returncode, checked.stdout)
-                    self.assertFalse(receipt.exists())
+                    self.assertNotIn(success, checked.stdout)
 
     def test_actual_source_image_builder_rejects_stale_or_mismatched_runtime(self):
         import os
@@ -412,6 +434,7 @@ class NativeMCPWorkflowRoute(TestCase):
         import textwrap
 
         job = self.workflow_jobs()["mcp-edit-native"]
+        go_bin = self.workflow_go_bin(job)
         script = next(step["run"] for step in job["steps"] if step.get("id") == "build_runtime_image")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -419,7 +442,7 @@ class NativeMCPWorkflowRoute(TestCase):
             (candidate / "cmd/baha").mkdir(parents=True)
             (candidate / "deploy/control-plane").mkdir(parents=True)
             tools.mkdir()
-            goversion = subprocess.check_output(["go", "env", "GOVERSION"], text=True).strip()
+            goversion = subprocess.check_output([go_bin / "go", "env", "GOVERSION"], text=True).strip()
             (candidate / "go.mod").write_text(f"module example.invalid/source-runtime\n\ngo 1.25.0\n\ntoolchain {goversion}\n")
             (candidate / "cmd/baha/main.go").write_text('''package main
 import ("encoding/json"; "os")
@@ -501,12 +524,13 @@ func main() { json.NewEncoder(os.Stdout).Encode(map[string]string{"version":vers
                     environment = dict(os.environ, **job_environment,
                                        GITHUB_SHA="old-source" if mode == "source" else source,
                                        RUNNER_TEMP=str(temp), DOCKER_FIXTURE_STATE=str(temp / "image-state.json"),
-                                       DOCKER_FIXTURE_MODE=mode, PATH=str(tools) + os.pathsep + os.environ["PATH"])
+                                       DOCKER_FIXTURE_MODE=mode,
+                                       PATH=os.pathsep.join((str(tools), str(go_bin), os.environ["PATH"])))
                     checked_script = script.replace("--entrypoint sha256sum", "--entrypoint /bin/sha256sum") if mode == "assumed-utility-path" else script
                     executed = subprocess.run(["bash", "-euo", "pipefail", "-c", checked_script],
                                               cwd=candidate, env=environment, text=True,
                                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
-                    receipt = temp / "mcp-edit-native-evidence/runtime-image-verification.json"
+                    receipt = temp / "mcp-edit-native-checks/runtime-image-verification.json"
                     if mode == "pass":
                         self.assertEqual(0, executed.returncode, executed.stdout)
                         proof = json.loads(receipt.read_text())
@@ -516,3 +540,7 @@ func main() { json.NewEncoder(os.Stdout).Encode(map[string]string{"version":vers
                     else:
                         self.assertNotEqual(0, executed.returncode, executed.stdout)
                         self.assertFalse(receipt.exists())
+
+
+if __name__ == "__main__":
+    main()

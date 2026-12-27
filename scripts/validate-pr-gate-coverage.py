@@ -24,29 +24,6 @@ QUALIFICATION_GROUP_RE = SURFACE_RE
 TEST_NAME_RE = re.compile(r"^Test[A-Za-z0-9_]+$")
 
 
-def hotfix_release_metadata_paths(release: str, branch: str, requirements: dict) -> set[str]:
-    """Return the files allowed in the initial registered four-part hotfix metadata."""
-    if not isinstance(release, str) or not re.fullmatch(r'v0\.4\.[0-9]+\.[1-9][0-9]*', release):
-        return set()
-    parent = release.rsplit('.', 1)[0]
-    inheritance = requirements.get('inherit_affected_gate_coverage', {})
-    releases = requirements.get('releases', [])
-    if (branch != f'release/{release}' or release not in releases or parent not in releases
-            or not isinstance(inheritance, dict) or inheritance.get(release) != parent):
-        return set()
-    return {
-        'CHANGELOG.md',
-        'docs/releases/index.md',
-        'docs/de/releases/index.md',
-        f'docs/releases/{release}.md',
-        f'docs/de/releases/{release}.md',
-        f'docs/releases/{release}.demo-ref',
-        'scripts/pr-gate-map-v1.json',
-        'scripts/pr-gate-coverage.json',
-        'scripts/test_ci_v0427_gate_catalog.py',
-    }
-
-
 def resolve_covered_gates(changed_paths: list[str], coverage: dict,
                           statuses: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
     """Resolve changed repository paths to owning runtime gates.
@@ -108,6 +85,250 @@ def resolve_covered_gates(changed_paths: list[str], coverage: dict,
         selected_gates.update(matching)
     selected_gates = sorted(selected_gates)
     return selected_gates, unresolved
+
+
+# Trusted policy, evaluated independently of PR catalog content. Keep sources
+# that already have exact or package ownership on their existing routes.
+# Every family is an exact reviewed tuple of (pattern, bound IDs, expected
+# gate IDs, expected native check IDs). The expected resolutions are policy
+# constants: the inheritance verification compares the merged catalog against
+# them, never against the catalog being inherited (card 0429-069).
+_TRUSTED_NATIVE_FAMILIES = (
+    (re.compile(r'internal/application/(?:postgres_backup|shared_postgres|shared_core_sql)'
+                r'(?:_[a-z0-9_]+)?\.go'),
+     ('native/docker/data-capabilities', 'native/podman/data-capabilities'),
+     ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities'),
+     ('native/docker/data-capabilities', 'native/podman/data-capabilities')),
+    # The reviewed remote-workstation lifecycle is shared across Docker and
+    # Podman. New platform splits of these specific production seams inherit
+    # both existing onboarding gates; unrelated CLI and authority filenames
+    # remain subject to exact trusted ownership and minima.
+    (re.compile(r'(?:cmd/baha/remote_offboard|'
+                r'internal/controlplaneruntime/workstation_(?:auth|only))'
+                r'(?:_(?:linux|darwin|windows|unix))?\.go'),
+     ('native/docker/onboarding', 'native/podman/workstation-onboarding'),
+     (),
+     ('native/docker/onboarding', 'native/podman/workstation-onboarding')),
+    # The reviewed atomic credential-rotation seam is shared across Docker and
+    # Podman. Only the exact credential_rotation.go file and its specifically
+    # reviewed platform/semantic splits inherit both existing atomic
+    # control-plane-recovery gates. No broad credential substring, no pki or
+    # replication rotation, no arbitrary suffixes or test files.
+    (re.compile(r'cmd/baha/runtime_credential_rotation'
+                r'(?:_(?:linux|darwin|windows))?\.go'),
+     ('atomic/docker/control-plane-recovery', 'atomic/podman/control-plane-recovery'),
+     ('atomic/docker/control-plane-recovery', 'atomic/podman/control-plane-recovery'),
+     ()),
+    # The reviewed HTTP gateway service-access seam is shared across Docker and
+    # Podman. Only the exact http_gateway.go file and its specifically reviewed
+    # platform/semantic splits inherit all four reviewed pairs: the atomic
+    # data-capabilities, observability and loki-runtime gates for both engines
+    # plus both native data-capabilities checks. No arbitrary suffixes or
+    # unrelated gateway files.
+    (re.compile(r'internal/serviceaccess/http_gateway'
+                r'(?:_(?:linux|darwin|windows))?\.go'),
+     ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+      'atomic/docker/observability', 'atomic/podman/observability',
+      'atomic/docker/loki-runtime', 'atomic/podman/loki-runtime',
+      'native/docker/data-capabilities', 'native/podman/data-capabilities'),
+     ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+      'atomic/docker/observability', 'atomic/podman/observability',
+      'atomic/docker/loki-runtime', 'atomic/podman/loki-runtime'),
+     ('native/docker/data-capabilities', 'native/podman/data-capabilities')),
+    # Exact shared Compose project resource inventory controls lifecycle and
+    # cleanup ownership on both engines. Inherit the existing lifecycle,
+    # connectivity and data-capability routes for this production seam and
+    # its specific resource-type/platform splits, not arbitrary runtime code.
+    (re.compile(r"internal/runtime/compose_resources"
+                r"(?:_(?:inventory|containers|networks|volumes))?"
+                r"(?:_(?:linux|darwin|windows))?\.go"),
+     ("atomic/docker/lifecycle", "atomic/podman/lifecycle",
+      "atomic/docker/connectivity", "atomic/podman/connectivity",
+      "atomic/docker/data-capabilities", "atomic/podman/data-capabilities",
+      "native/docker/data-capabilities", "native/podman/data-capabilities"),
+     ("atomic/docker/lifecycle", "atomic/podman/lifecycle",
+      "atomic/docker/connectivity", "atomic/podman/connectivity",
+      "atomic/docker/data-capabilities", "atomic/podman/data-capabilities"),
+     ("native/docker/data-capabilities", "native/podman/data-capabilities")),
+    # Application update and guarded doctor repair both cross repository
+    # candidate consent, runtime reconciliation and durable recovery. Keep
+    # their production lifecycle seams on both engines, including the native
+    # coreless/data-capability checks. No generic app_* or arbitrary suffix.
+    (re.compile(r'cmd/baha/(?:app_update|app_doctor_repair)'
+                r'(?:_(?:linux|darwin|windows))?\.go'),
+     ('atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+      'atomic/docker/backup-restore', 'atomic/podman/backup-restore',
+      'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+      'integration/docker/coreless-lifecycle', 'integration/podman/coreless-lifecycle',
+      'native/docker/coreless-lifecycle', 'native/podman/coreless-lifecycle',
+      'native/docker/data-capabilities', 'native/podman/data-capabilities'),
+     ('atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+      'atomic/docker/backup-restore', 'atomic/podman/backup-restore',
+      'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+      'integration/docker/coreless-lifecycle', 'integration/podman/coreless-lifecycle'),
+     ('native/docker/coreless-lifecycle', 'native/podman/coreless-lifecycle',
+      'native/docker/data-capabilities', 'native/podman/data-capabilities')),
+)
+
+# Explicit, narrow Gate->Surface map (card 0429-069). Every family-bound gate
+# or native check contributes exactly the protected source surface(s) it owns
+# and no others. A blind source.gate.* prefix filter is deliberately NOT used:
+# the atomic/*/loki-runtime gates carry only the shared gate.loki-runtime
+# surface plus capability.* surfaces, so a prefix filter would silently inherit
+# zero surfaces for them and drop the loki-runtime route.
+_FAMILY_PROTECTED_SURFACES = {
+    "atomic/docker/connectivity": ("source.gate.atomic.docker.connectivity",),
+    "atomic/podman/connectivity": ("source.gate.atomic.podman.connectivity",),
+    'atomic/docker/lifecycle': ('source.gate.atomic.docker.lifecycle',),
+    'atomic/podman/lifecycle': ('source.gate.atomic.podman.lifecycle',),
+    'atomic/docker/backup-restore': ('source.gate.atomic.docker.backup.restore',),
+    'atomic/podman/backup-restore': ('source.gate.atomic.podman.backup.restore',),
+    'integration/docker/coreless-lifecycle': ('source.gate.integration.docker.coreless.lifecycle',),
+    'integration/podman/coreless-lifecycle': ('source.gate.integration.podman.coreless.lifecycle',),
+    'native/docker/coreless-lifecycle': ('source.gate.integration.docker.coreless.lifecycle',),
+    'native/podman/coreless-lifecycle': ('source.gate.integration.podman.coreless.lifecycle',),
+    'atomic/docker/data-capabilities': ('source.gate.atomic.docker.data.capabilities',),
+    'atomic/podman/data-capabilities': ('source.gate.atomic.podman.data.capabilities',),
+    'atomic/docker/observability': ('source.gate.atomic.docker.observability',),
+    'atomic/podman/observability': ('source.gate.atomic.podman.observability',),
+    'atomic/docker/loki-runtime': ('gate.loki-runtime',),
+    'atomic/podman/loki-runtime': ('gate.loki-runtime',),
+    'atomic/docker/control-plane-recovery': ('source.gate.atomic.docker.control.plane.recovery',),
+    'atomic/podman/control-plane-recovery': ('source.gate.atomic.podman.control.plane.recovery',),
+    'native/docker/data-capabilities': ('source.gate.atomic.docker.data.capabilities',),
+    'native/podman/data-capabilities': ('source.gate.atomic.podman.data.capabilities',),
+    'native/docker/onboarding': ('workstation.onboarding',),
+    'native/podman/workstation-onboarding': ('workstation.onboarding',),
+}
+
+
+def trusted_native_family(path: str) -> tuple[str, ...]:
+    return next((ids for pattern, ids, _gates, _native in _TRUSTED_NATIVE_FAMILIES
+                 if isinstance(path, str) and pattern.fullmatch(path)), ())
+
+
+def _family_expected_resolution(ids: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    for _pattern, family_ids, expected_gates, expected_native in _TRUSTED_NATIVE_FAMILIES:
+        if family_ids == tuple(ids):
+            return expected_gates, expected_native
+    raise ValueError('trusted native source family has no expected resolution: '
+                     + ', '.join(ids))
+
+
+def _require_family_definition(check: str, gate_rows: list, native_rows: list,
+                               gate_counts: dict, native_counts: dict, path: str) -> None:
+    """Fail closed on any missing, duplicated, mis-scoped or drifted family gate.
+
+    Card 0429-069: every bound family ID must resolve to exactly one focused
+    trusted definition whose runtime matches its ID and whose covers include
+    the exact protected surface(s) of the family map. A missing, duplicated,
+    release-only, wrong-runtime or covers-drifted definition fails closed
+    instead of inheriting a partial or empty route.
+    """
+    if check not in _FAMILY_PROTECTED_SURFACES:
+        raise ValueError('trusted native source family lacks its protected surface '
+                         'map for ' + check + ' (family of ' + path + ')')
+    in_gates = gate_counts.get(check, 0)
+    in_native = native_counts.get(check, 0)
+    if in_gates == 0 and in_native == 0:
+        raise ValueError('trusted native source family is missing a required check: ' + path)
+    if in_gates + in_native > 1:
+        raise ValueError('trusted native source family found duplicate trusted '
+                         'definitions for ' + check + ' (family of ' + path + ')')
+    row = next((row for row in (gate_rows if in_gates else native_rows)
+                if isinstance(row, dict) and row.get('id') == check), None)
+    if row is None:
+        raise ValueError('trusted native source family is missing a required check: ' + path)
+    if row.get('selection_scope', 'focused') != 'focused':
+        raise ValueError('trusted native source family requires focused scope for '
+                         + check + ' (family of ' + path + ')')
+    parts = check.split('/')
+    expected_runtime = parts[1] if len(parts) >= 2 else None
+    if expected_runtime not in {'docker', 'podman'} or row.get('runtime') != expected_runtime:
+        raise ValueError('trusted native source family found a wrong runtime for '
+                         + check + ' (family of ' + path + ')')
+    covers = row.get('covers')
+    if not isinstance(covers, list) or not covers:
+        raise ValueError('trusted native source family found empty covers for '
+                         + check + ' (family of ' + path + ')')
+    for surface in _FAMILY_PROTECTED_SURFACES[check]:
+        if surface not in covers:
+            raise ValueError('trusted native source family found drifted covers for '
+                             + check + ': missing ' + surface + ' (family of ' + path + ')')
+
+
+def _verify_family_resolution(bindings: dict, merged: dict) -> None:
+    """Verify every inherited source resolves to exactly its expected IDs.
+
+    Card 0429-069: after the merge, resolve_covered_gates and
+    resolve_native_checks must return precisely the family's expected gate and
+    native check IDs for every inherited path. A divergent route (an extra
+    catalog owner, a dropped engine sibling or a lost native link) fails closed
+    instead of emitting a silently different matrix.
+    """
+    for path, ids in sorted(bindings.items()):
+        expected_gates, expected_native = _family_expected_resolution(ids)
+        gates, unresolved = resolve_covered_gates([path], merged)
+        if unresolved or gates != sorted(expected_gates):
+            raise ValueError('trusted native source family resolution mismatch for '
+                             + path + ': expected gates '
+                             + (', '.join(sorted(expected_gates)) or 'none')
+                             + ' but resolved ' + (', '.join(gates) or 'none'))
+        native = resolve_native_checks([path], merged)
+        if native != sorted(expected_native):
+            raise ValueError('trusted native source family native resolution mismatch '
+                             'for ' + path + ': expected '
+                             + (', '.join(sorted(expected_native)) or 'none')
+                             + ' but resolved ' + (', '.join(native) or 'none'))
+
+
+def inherit_native_source_families(paths: list[str], coverage: dict) -> tuple[dict, set[str]]:
+    """Bind previously uncatalogued sources to both trusted engines by family."""
+    _, unowned = resolve_covered_gates(paths, coverage)
+    bindings = {}
+    for path in sorted(set(unowned)):
+        ids = trusted_native_family(path)
+        if ids:
+            bindings[path] = ids
+    if not bindings:
+        return coverage, set()
+    gate_rows = coverage.get('gates', [])
+    native_rows = coverage.get('native_checks', [])
+    gate_counts: dict = {}
+    for row in gate_rows:
+        if isinstance(row, dict) and isinstance(row.get('id'), str):
+            gate_counts[row['id']] = gate_counts.get(row['id'], 0) + 1
+    native_counts: dict = {}
+    for row in native_rows:
+        if isinstance(row, dict) and isinstance(row.get('id'), str):
+            native_counts[row['id']] = native_counts.get(row['id'], 0) + 1
+    rows = list(coverage['components'])
+    used_ids = {row['id'] for row in rows}
+    links = {}
+    for path, ids in bindings.items():
+        for check in ids:
+            _require_family_definition(check, gate_rows, native_rows,
+                                       gate_counts, native_counts, path)
+        component_id = 'source.inherited.' + path.removesuffix('.go').replace('/', '.')
+        if component_id in used_ids:
+            raise ValueError('trusted native source family component ID collides: ' + path)
+        used_ids.add(component_id)
+        # Explicit narrow Gate->Surface map: each family gate contributes
+        # exactly its protected source surface(s), never a blind prefix of
+        # unrelated catalog content (card 0429-069).
+        surfaces = set()
+        for check in ids:
+            surfaces.update(_FAMILY_PROTECTED_SURFACES[check])
+        rows.append({'id': component_id, 'path': path, 'runtime_specific': True,
+                     'surfaces': sorted(surfaces)})
+        for check in ids:
+            links.setdefault(check, []).append(component_id)
+    # Update native_checks matrix
+    matrix = [{**row, 'source_components': row.get('source_components', []) + links[row['id']]}
+              if row['id'] in links else row for row in coverage['native_checks']]
+    merged = {**coverage, 'components': rows, 'native_checks': matrix}
+    _verify_family_resolution(bindings, merged)
+    return merged, set(bindings)
 
 
 def candidate_source_missing(
@@ -556,25 +777,6 @@ def resolve_native_qualification_groups(coverage: dict) -> list[dict]:
     return members
 
 
-def affected_release_scope(requirements: dict, release: str) -> set[str]:
-    """Include the earlier catalogs from which affected gates can still be selected."""
-    known = requirements.get("releases", [])
-    parents = requirements.get("inherit_affected_gate_coverage", {})
-    if release not in known or not isinstance(parents, dict):
-        raise ValueError("invalid active release or inherited coverage map")
-    active = {release}
-    previous = release
-    while previous in parents:
-        parent = parents[previous]
-        if not isinstance(parent, str) or parent not in known or parent in active:
-            raise ValueError("invalid inherited release gate coverage for " + release)
-        if known.index(parent) >= known.index(previous):
-            raise ValueError("inherited release gate coverage must point to an earlier release")
-        active.add(parent)
-        previous = parent
-    return active
-
-
 def validate(coverage: dict, requirements: dict) -> list[str]:
     errors: list[str] = []
     if coverage.get("schema") != SCHEMA:
@@ -713,12 +915,8 @@ def validate(coverage: dict, requirements: dict) -> list[str]:
                        for surface in check.get("covers", []) if isinstance(surface, str)}
     for surface in sorted(component_surfaces - gate_surfaces - native_surfaces):
         errors.append(f"source component surface {surface!r} has no release gate owner")
-    try:
-        active_releases = affected_release_scope(requirements, release)
-    except ValueError as exc:
-        return errors + [str(exc)]
     required_ids = {row.get("id") for row in requirements.get("gates", [])
-                    if isinstance(row, dict) and active_releases.intersection(row.get("required_for", []))}
+                    if isinstance(row, dict) and release in row.get("required_for", [])}
     missing = sorted(required_ids - seen_gates)
     # Future coverage (Owner authorization 2026-11-23, card 0428-208/#1746): a catalog
     # gate whose required_for lists only releases NEWER than this PR's release field

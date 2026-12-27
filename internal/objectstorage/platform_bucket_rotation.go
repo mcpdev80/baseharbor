@@ -215,18 +215,20 @@ func verifyPlatformBucketCredential(ctx context.Context, files ProviderFiles, st
 		AccessKeyID:     state.AccessKeyID,
 		SecretAccessKey: state.SecretAccessKey,
 	}
-	status, _, err := signedS3Request(ctx, client, endpoint, http.MethodGet, state.Name, "", credentials, nil)
+	probe := func(ctx context.Context) (int, error) {
+		defer client.CloseIdleConnections()
+		status, _, err := signedS3Request(ctx, client, endpoint, http.MethodGet, state.Name, "", credentials, nil)
+		return status, err
+	}
+	if !expectValid {
+		return waitS3CredentialRetired(ctx, probe)
+	}
+	status, err := probe(ctx)
 	if err != nil {
 		return err
 	}
-	if expectValid {
-		if status < 200 || status >= 300 {
-			return fmt.Errorf("replacement platform S3 credentials returned HTTP %d", status)
-		}
-		return nil
-	}
-	if status != http.StatusForbidden && status != http.StatusUnauthorized {
-		return fmt.Errorf("retired platform S3 credentials remain valid: HTTP %d", status)
+	if status < 200 || status >= 300 {
+		return fmt.Errorf("replacement platform S3 credentials returned HTTP %d", status)
 	}
 	return nil
 }

@@ -77,7 +77,7 @@ class RuntimeMatrix(unittest.TestCase):
         )
         self.assertIn("fail-fast: false", shard_block)
         self.assertIn(
-            "uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e",
+            "uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
             shard_block,
         )
         self.assertIn('python scripts/pre-release-integration.py --gate "$GATE"', shard_block)

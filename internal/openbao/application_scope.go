@@ -15,6 +15,12 @@ import (
 
 var ErrApplicationScopeUnavailable = errors.New("OpenBao application secret scope is unavailable")
 
+var (
+	ErrApplicationScopeOperationCanceled  = errors.New("OpenBao application scope operation canceled")
+	ErrApplicationScopeOperationTimedOut  = errors.New("OpenBao application scope operation timed out")
+	ErrApplicationScopeDeleteUnknownError = errors.New("delete managed OpenBao application secret document failed")
+)
+
 type ApplicationIdentity struct {
 	Name        string
 	Environment string
@@ -142,25 +148,29 @@ func retryManagerProvisioning(ctx context.Context, operation func(context.Contex
 }
 
 func CheckApplicationScope(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath string) error {
+	_, err := checkApplicationScope(ctx, executor, files, identity, credentialsPath)
+	return err
+}
+
+func checkApplicationScope(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath string) (string, error) {
 	if err := validateApplicationIdentity(identity); err != nil {
-		return err
+		return "", err
 	}
 	state, err := Inspect(ctx, executor, files)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !state.Initialized {
-		return ErrNotInitialized
+		return "", ErrNotInitialized
 	}
 	if state.Sealed {
-		return ErrSealed
+		return "", ErrSealed
 	}
 	credentials, err := loadApplicationCredentials(credentialsPath)
 	if err != nil {
-		return err
+		return "", err
 	}
-	_, err = verifyApplicationScope(ctx, executor, files, identity, credentials)
-	return err
+	return verifyApplicationScope(ctx, executor, files, identity, credentials)
 }
 
 func DestroyApplicationScope(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity) error {
@@ -197,7 +207,7 @@ func destroyApplicationScope(ctx context.Context, executor Executor, files bhrun
 	for _, key := range secretDocuments {
 		secretPath := applicationSecretKeyPath(identity, key)
 		if _, err := execWithToken(ctx, executor, files, managerToken, fmt.Sprintf(`exec bao kv metadata delete -mount=baseharbor %s`, secretPath)); err != nil {
-			return errors.New("delete managed OpenBao application secret document failed")
+			return classifyApplicationScopeDeletionError(ctx)
 		}
 	}
 
@@ -217,6 +227,24 @@ func destroyApplicationScope(ctx context.Context, executor Executor, files bhrun
 		}
 	}
 	return nil
+}
+
+// classifyApplicationScopeDeletionError inspects a managed secret document deletion
+// failure and returns a safe, finite error category. Cancellation and deadline
+// conditions are classified from the authoritative context error only; the raw
+// provider error is deliberately never surfaced because it may contain tokens,
+// document paths or secret material. Unknown failures preserve the existing safe
+// generic error and fail closed.
+func classifyApplicationScopeDeletionError(ctx context.Context) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(ctxErr, context.DeadlineExceeded) {
+			return ErrApplicationScopeOperationTimedOut
+		}
+		if errors.Is(ctxErr, context.Canceled) {
+			return ErrApplicationScopeOperationCanceled
+		}
+	}
+	return ErrApplicationScopeDeleteUnknownError
 }
 
 func applicationPolicy(identity ApplicationIdentity) string {

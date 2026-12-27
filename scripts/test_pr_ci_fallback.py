@@ -368,7 +368,13 @@ class ConservativeFallbackTests(unittest.TestCase):
         ci = yaml.safe_load((ROOT.parent/'.github/workflows/ci.yml').read_text())
         steps = ci['jobs']['source_format']['steps']
         self.assertEqual(0, steps[0]['with']['fetch-depth'])
-        command = steps[-1]['run']
+        # The format check is not necessarily the job's last step: the exact
+        # Darwin build/vet selection is appended after it. Select the format
+        # step by name so this test never exercises the wrong command.
+        format_steps = [step for step in steps
+                        if step.get('name') == 'Check source format and readability']
+        self.assertEqual(1, len(format_steps))
+        command = format_steps[0]['run']
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             def git(*args):

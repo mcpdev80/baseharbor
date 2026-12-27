@@ -37,6 +37,10 @@ func inspectApplicationScopeOwnership(ctx context.Context, executor Executor, fi
 	if state.Sealed {
 		return false, false, ErrSealed
 	}
+	return verifyCurrentApplicationScopeOwnership(ctx, executor, files, identity, allowMissing)
+}
+
+func verifyCurrentApplicationScopeOwnership(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, allowMissing bool) (bool, bool, error) {
 	managerCredentials, err := LoadAdminCredentials(files)
 	if err != nil {
 		return false, false, err

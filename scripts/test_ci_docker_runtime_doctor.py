@@ -167,11 +167,22 @@ class HostedRootlessDockerTests(unittest.TestCase):
         self.assertIn('runs-on: ubuntu-latest', workflow)
         self.assertNotIn('self-hosted', workflow)
         self.assertNotIn('Persistent', workflow)
-        self.assertIn("go-version: '1.26.9'", workflow)
+        self.assertIn("go-version: '1.27.5'", workflow)
         setup = workflow.index('run: bash scripts/ci-core-rootless-runtime.sh')
-        for match in __import__('re').finditer('ci-runtime-reset.sh|baha\" doctor', workflow):
+        for match in __import__('re').finditer('ci-runtime-reset.sh|baha\" platform local doctor', workflow):
             self.assertLess(setup, match.start())
-        self.assertIn('if: always()', workflow.split('      - name: Verify all eight executed runtime tests', 1)[1])
+        # The empty-host preflight must read the verified selected engine via the
+        # platform doctor, never `app doctor` (which fails rc2 without an app).
+        self.assertNotIn('app doctor', workflow)
+        verify = workflow.split('      - name: Verify all eight executed runtime tests', 1)[1]
+        # The eight-test verdict must stay scheduled even when an earlier
+        # runtime step fails; the condition may gate on prior outcomes.
+        folded = __import__('re').search(
+            r'(?m)^        if: >-\n((?:^          [^\n]*\n)+)', verify)
+        plain = __import__('re').search(r'(?m)^        if: ([^\n]*)$', verify)
+        self.assertIsNotNone(folded or plain, 'verify step needs an explicit if: condition')
+        condition = ' '.join(folded.group(1).split()) if folded else plain.group(1)
+        self.assertIn('always()', condition)
         for name in self.required:
             self.assertIn('/tests/' + name + '.jsonl', workflow)
         for name in ['source-sha.txt', 'source-tree.txt', 'source-repository.txt',
@@ -254,8 +265,11 @@ else:
                 if bad:
                     self.assertFalse(env_file.exists(), 'unverified image must not be selected')
                 else:
-                    self.assertEqual('BASEHARBOR_RUNTIME_IMAGE=localhost/baseharbor-runtime:docker-' + sha,
-                                     env_file.read_text().strip())
+                    expected_env = (
+                        'BASEHARBOR_RUNTIME_IMAGE=localhost/baseharbor-runtime:docker-' + sha + '\n'
+                        'BASEHARBOR_CANDIDATE_RUNTIME_RECEIPT=' + str(runner_temp / 'docker-runtime-checks/runtime-image-receipt.json') + '\n'
+                    )
+                    self.assertEqual(expected_env, env_file.read_text())
                     self.assertEqual(binary, (runner_temp / 'baha').read_bytes())
 
     def test_candidate_image_and_host_binary_survive_existing_reset_contract(self):

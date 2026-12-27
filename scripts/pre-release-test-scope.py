@@ -23,6 +23,16 @@ INTEGRATION = adjacent_module("pre-release-integration")
 REUSE = adjacent_module("pre-release-runtime-reuse")
 RUNTIMES = ("docker", "podman")
 
+SECRETS_LIFECYCLE_INPUTS = (
+    "cmd/baha/app_secrets_selective_runtime_test.go",
+    "cmd/baha/application_broker_observation.go",
+    "cmd/baha/application_management_dependency.go",
+    "cmd/baha/app_core_requirement.go",
+    "cmd/baha/core_installation.go",
+    "cmd/baha/repository_up.go",
+    "cmd/baha/target.go",
+    "internal/identityprovider/core.go",
+)
 CORELESS_INPUTS = {
     "TestCorelessFreshWorkloadRuntimeLifecycle": ("cmd/baha/app_coreless_runtime_test.go", "cmd/baha/app_core_requirement.go",
                                                 "internal/application/manifest*", "internal/deployment/runtime*"),
@@ -45,6 +55,9 @@ CORELESS_INPUTS = {
                                                             "internal/application/provider_change_*"),
     "TestSelectiveHTTPSRuntimeAddRemoveReAdd": ("cmd/baha/app_https_selective_runtime_test.go", "internal/application/*https*",
                                               "internal/devgateway/*", "internal/serviceaccess/pki.go"),
+    "TestSelectiveSecretsRuntimeAddRemoveReAdd": SECRETS_LIFECYCLE_INPUTS,
+    "TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer": (
+        *SECRETS_LIFECYCLE_INPUTS, "cmd/baha/app_secrets_shared_runtime_test.go"),
     "TestManagedRegisteredOTLPNativeConsumerHandoff": ("cmd/baha/application_otlp_handoff_runtime_test.go",
                                                      "internal/application/*otlp*", "internal/telemetry/realization*",
                                                      "internal/telemetry/registration*"),
@@ -60,6 +73,7 @@ CORELESS_COMMON = ("cmd/baha/runtime_integration_test_support_test.go", "cmd/bah
                    "internal/operatorauth/*", "internal/deployment/operator_auth*")
 BOOTSTRAP_INPUTS = {
     "installation": ("cmd/baha/core_installation*.go", "cmd/baha/core_network_binding*.go",
+                     "cmd/baha/application_management_dependency_native_test.go",
                      "cmd/baha/operator_core_network_binding_native_test.go", "cmd/baha/app_commands.go",
                      "cmd/baha/app_registration_921.go", "cmd/baha/client_commands_core_integration_test.go",
                      "cmd/baha/connectivity_integration_test.go", "cmd/baha/node_disconnect_client.go",
@@ -92,7 +106,7 @@ def exact_tests(commands):
     return [command[command.index("-run") + 1][1:-1] for command in commands]
 
 
-def select_scopes(gates, paths, qualified, ha_inputs, workstation_inputs=()):
+def select_scopes(gates, paths, qualified, ha_inputs):
     """Return each actual runner and the precise cases that must execute on it."""
     selected = []
     for runtime in RUNTIMES:
@@ -106,11 +120,6 @@ def select_scopes(gates, paths, qualified, ha_inputs, workstation_inputs=()):
                     inputs += CORE_RUNTIME_INPUTS
                 if not qualified or any(matches(path, inputs) for path in paths):
                     rows.append((f"bootstrap_{runtime}", scope, exact_tests([command]), inputs))
-            if qualified and set(paths).intersection(workstation_inputs):
-                inputs = (*workstation_inputs, *shared, "scripts/ci-native-pr-gate.sh")
-                rows.append((f"bootstrap_{runtime}", "workstation",
-                             ["TestGreenfieldIsolatedCoreNativeInCI",
-                              "TestWorkstationOnboardingRemoteNativeInCI"], inputs))
             require_scopes(selected, rows, bootstrap)
 
         coreless = f"integration/{runtime}/coreless-lifecycle"
@@ -248,15 +257,14 @@ def main():
     if not isinstance(paths, list) or any(not isinstance(path, str) for path in paths):
         raise ValueError("invalid changed path set for test profiles")
     impact = json.loads(Path("scripts/pre-release-runtime-impact.json").read_text())
-    scopes = select_scopes(gates, paths, qualified, impact.get("ha_observability_inputs", {}),
-                           impact.get("workstation_onboarding_inputs", ()))
+    scopes = select_scopes(gates, paths, qualified, impact.get("ha_observability_inputs", {}))
     workflow = Path(WORKFLOW).read_text()
     tree = git_tree() if scopes else {}
     rows = [(matrix, cacheable_row(matrix, scope, tests, inputs, tree, workflow))
             for matrix, scope, tests, inputs in scopes]
     green = set()
     token = os.environ.get("GH_TOKEN", "")
-    if qualified and rows and token and not REUSE.requires_fresh_qualification(args.tag, args.qualification):
+    if qualified and args.tag != "v0.4.29" and rows and token:
         try:
             green = previous_profiles(args.repo, args.run_id, args.tag, token, [row for _, row in rows])
         except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError) as error:

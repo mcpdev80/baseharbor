@@ -46,6 +46,17 @@ func collectTargetDestroyInventory(ctx context.Context, target deployment.Resolv
 	return collectTargetDestroyInventoryWithRuntime(ctx, target, provider, sharedOnly)
 }
 
+// A provider can also account for native boot definitions that outlive their
+// runtime objects. Only destruction inventories use that wider owner view.
+func listProjectResourcesForDestroy(ctx context.Context, provider bhruntime.RuntimeProvider, project string) ([]bhruntime.ProjectResource, error) {
+	if inventory, ok := provider.(interface {
+		ListProjectResourcesForDestroy(context.Context, string) ([]bhruntime.ProjectResource, error)
+	}); ok {
+		return inventory.ListProjectResourcesForDestroy(ctx, project)
+	}
+	return provider.ListOwnedProjectResources(ctx, project)
+}
+
 func collectTargetDestroyInventoryWithRuntime(ctx context.Context, target deployment.ResolvedTarget, provider bhruntime.RuntimeProvider, sharedOnly bool) (targetDestroyInventory, error) {
 	plan := targetDestroyInventory{Target: target, Runtime: provider, Projects: map[string][]bhruntime.ProjectResource{}, Volumes: map[string][]bhruntime.ContainerVolume{}}
 	projects := map[string]bool{
@@ -62,7 +73,7 @@ func collectTargetDestroyInventoryWithRuntime(ctx context.Context, target deploy
 		}
 	}
 	for project := range projects {
-		resources, err := provider.ListOwnedProjectResources(ctx, project)
+		resources, err := listProjectResourcesForDestroy(ctx, provider, project)
 		if err != nil {
 			return plan, fmt.Errorf("inventory project %s: %w", project, err)
 		}
@@ -134,7 +145,7 @@ func (plan targetDestroyInventory) cleanup(ctx context.Context, results *[]fullD
 			*results = append(*results, fullDestroyResult{Status: "FAILED", Target: plan.Target.Name, Resource: "planned resources " + project, Detail: err.Error()})
 			continue
 		}
-		remaining, err := plan.Runtime.ListOwnedProjectResources(ctx, project)
+		remaining, err := listProjectResourcesForDestroy(ctx, plan.Runtime, project)
 		if err != nil {
 			*results = append(*results, fullDestroyResult{Status: "FAILED", Target: plan.Target.Name, Resource: "resource audit " + project, Detail: err.Error()})
 			continue

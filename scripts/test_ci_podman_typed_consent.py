@@ -106,8 +106,6 @@ class PodmanTypedConsentTests(unittest.TestCase):
         end_marker = "          unset destroy_consent"
         end = workflow.index(end_marker, start) + len(end_marker)
         fragment = textwrap.dedent(workflow[start:end]) + "\n"
-        # Keep the hosted diagnostic files inside this isolated fixture.
-        fragment = fragment.replace('/tmp/podman-', '"$RUNNER_TEMP"/podman-')
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             app_dir = tmp_path / "app"
@@ -148,9 +146,6 @@ elif args[:3] == ["--no-input", "app", "down"]:
         "plan_id": "down-plan", "confirmations_required": 2,
         "destructive": False, "complete": False}}))
     sys.exit(23)
-elif args == ["app", "up", "podman-ci"]:
-    plan_count = state.read_text(encoding="utf-8")
-    require({"1": "apply-plan", "2": "up-plan"}[plan_count])
 elif args[:2] == ["app", "status"]:
     print("authenticated SELECT 1 succeeded")
     print("semantic Valkey verification passed")
@@ -158,6 +153,14 @@ elif args[:2] == ["app", "doctor"]:
     print("READY")
 elif args[:2] == ["app", "down"]:
     require("down-plan")
+elif args[:2] == ["app", "up"]:
+    previous = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    if not previous:
+        require("apply-plan")
+    elif previous == ["apply-plan", "down-plan"]:
+        require("up-plan")
+    else:
+        raise SystemExit("unexpected app up order: " + repr(previous))
 elif args == ["app", "setup", "destroy", "podman-ci", "-o", "json"]:
     print(json.dumps({"impact": impact("destroy-plan")}))
 elif args == ["app", "setup", "destroy", "podman-ci", "--yes"]:

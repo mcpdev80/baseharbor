@@ -38,7 +38,7 @@ func quadletPrepareServiceImages(ctx context.Context, project QuadletProject, un
 		return err
 	}
 	for _, image := range images {
-		check := exec.CommandContext(ctx, path, "image", "exists", image)
+		check := podmanRuntimeCommand(ctx, path, "image", "exists", image)
 		check.Env = runtimeCommandEnv(path)
 		if err := check.Run(); err != nil {
 			var exit *exec.ExitError
@@ -49,7 +49,7 @@ func quadletPrepareServiceImages(ctx context.Context, project QuadletProject, un
 			continue
 		}
 		pullCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		pull := exec.CommandContext(pullCtx, path, "pull", image)
+		pull := podmanRuntimeCommand(pullCtx, path, "pull", image)
 		pull.Env = runtimeCommandEnv(path)
 		output, err := pull.CombinedOutput()
 		cancel()

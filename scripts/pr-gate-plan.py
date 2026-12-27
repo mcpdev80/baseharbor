@@ -38,12 +38,13 @@ PRODUCT_REFERENCE_DOCS = frozenset({
     'docs/reference/runtime-resource-api.md',
     'docs/de/reference/runtime-resource-api.md',
 })
-# These two explicitly reviewed prose guides require the complete existing
-# documentation check set, not a second runtime owner. Product source changes
-# in the same candidate keep their independently selected runtime gates.
 PRODUCT_GUIDE_DOCS = frozenset({
+    'docs/cli/applications.md',
+    'docs/de/cli/applications.md',
     'docs/how-to/environments.md',
     'docs/de/how-to/environments.md',
+    'docs/how-to/backup-restore.md',
+    'docs/de/how-to/backup-restore.md',
 })
 RUNTIME_RESOURCE_OPENAPI = 'spec/runtime-api/v1/openapi.yaml'
 
@@ -871,9 +872,13 @@ RECEIPT_CONTROL_PLANE_WORKFLOWS = frozenset({'.github/workflows/receipt-post-run
 CI_CHECKS = [
     # card 0428-253: test_pr_ci_fallback.py carries the deleted-source
     # advisory regressions; it runs with this check AND in ci-executor-tests.
+    # card 0429-069: test_pr_native_gate_plan.py carries the trusted-family
+    # reconciliation regressions for pr-native-gate-plan.py; an unregistered
+    # suite silently never runs (job 14144947258 precedent).
     {'id': 'pr-planner-tests', 'owner': 'scripts/test_pr_gate_plan.py',
      'command': ('python3 -m unittest scripts/test_pr_gate_plan.py '
                  'scripts/test_pr_gate_coverage.py '
+                 'scripts/test_pr_native_gate_plan.py '
                  'scripts/test_pr_ci_fallback.py '
                  'scripts/test_pre_release_runtime_reuse.py')},
     {'id': 'ci-policy', 'owner': 'scripts/ci-workflow-policy.sh',
@@ -930,7 +935,7 @@ def openbao_retry_checks(diff, repository='.', context_repository=None,
 
 def hotfix_scoped_product_checks(diff, repository, context_repository, context_target_branch):
     branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
-    if branch != 'release/v0.4.28.1':
+    if branch not in {'develop', 'release/v0.4.28.1'}:
         return None
     valid, _ = validated_diff(diff)
     if not valid or any(row.get('status') != 'modified' for row in diff['changes']):
@@ -957,15 +962,6 @@ def exact_frozen_source_scope(diff, frozen_head, files, repository, context_repo
                                          frozen_head, repository))
 
 
-def resolve_exact_pr_diff(diff, repository):
-    spec = importlib.util.spec_from_file_location('exact_candidate_diff', ROOT / 'pr-diff-base.py')
-    resolver = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(resolver)
-    base, head, integration = (diff[key] for key in ('target_base_sha', 'head_sha', 'integration_sha'))
-    base_tip = base if integration == head else None
-    return resolver.resolve_pr_diff(repository, base, head, integration, base_tip)
-
-
 def verified_modified_source_scope(diff, paths, repository, context_repository, *, require_all=False):
     """Re-resolve the exact candidate before applying a trusted hotfix path scope."""
     valid, _ = validated_diff(diff)
@@ -979,7 +975,12 @@ def verified_modified_source_scope(diff, paths, repository, context_repository, 
             any(row.get('status') != 'modified' for row in diff['changes'])):
         return False
     try:
-        actual = resolve_exact_pr_diff(diff, repository)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('exact_frozen_diff', ROOT / 'pr-diff-base.py')
+        resolver = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(resolver)
+        actual = resolver.resolve_pr_diff(repository, diff['target_base_sha'],
+                                          diff['head_sha'], diff['integration_sha'])
         if actual != diff or actual['broad_required']:
             return False
         raw = subprocess.check_output(
@@ -1005,25 +1006,6 @@ def supported_pr_target_branch(branch):
 
 
 
-def affected_release_scope(requirements: dict, release: str) -> set[str]:
-    """Include the earlier catalogs from which affected gates can still be selected."""
-    known = requirements.get("releases", [])
-    parents = requirements.get("inherit_affected_gate_coverage", {})
-    if release not in known or not isinstance(parents, dict):
-        raise ValueError("invalid active release or inherited coverage map")
-    active = {release}
-    previous = release
-    while previous in parents:
-        parent = parents[previous]
-        if not isinstance(parent, str) or parent not in known or parent in active:
-            raise ValueError("invalid inherited release gate coverage for " + release)
-        if known.index(parent) >= known.index(previous):
-            raise ValueError("inherited release gate coverage must point to an earlier release")
-        active.add(parent)
-        previous = parent
-    return active
-
-
 def targeted_plan(diff, requirements, mapping, repository='.',
          context_repository=None, context_target_branch=None):
     if mapping.get('schema') != 'baseharbor.pr-gate-map/v1':
@@ -1034,8 +1016,7 @@ def targeted_plan(diff, requirements, mapping, repository='.',
     # Release-only gates stay tied to their explicit catalog label. In particular,
     # atomic/static/ci-fast-check is introduced for v0.4.28 and must not enter the
     # v0.4.27 PR selection or the normal feature-PR CI path.
-    active_releases = affected_release_scope(requirements, release)
-    catalog = [g['id'] for g in requirements['gates'] if active_releases.intersection(g['required_for'])]
+    catalog = [g['id'] for g in requirements['gates'] if release in g['required_for']]
     if len(set(catalog)) != len(catalog) or not catalog:
         raise ValueError('duplicate or empty gate catalog')
     available = set(catalog)
@@ -1362,10 +1343,10 @@ def targeted_plan(diff, requirements, mapping, repository='.',
     # and original merge-base remain immutable.
     binding_checks = None
     if not unresolved:
-        binding_checks = (
-            openbao_retry_checks(diff, repository, context_repository, context_target_branch) or
-            hotfix_scoped_product_checks(diff, repository, context_repository, context_target_branch)
-        )
+        binding_checks = (openbao_retry_checks(
+            diff, repository, context_repository, context_target_branch)
+            or hotfix_scoped_product_checks(
+                diff, repository, context_repository, context_target_branch))
     if binding_checks:
         require(binding_checks)
         return {'schema': 'baseharbor.pr-gate-plan/v1', **identifiers,
@@ -1390,13 +1371,8 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             and path.endswith('.demo-ref') else None
         if tag is not None and tag in requirements.get('releases', []):
             area = 'release-demo-source-pin'
-            require([dict(DEMO_SOURCE_PIN_VALIDATION[0], release=tag)])
-            branch = (os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None
-                      else context_target_branch)
-            hotfix_pin = (tag == release and path_status.get(path) == 'added'
-                          and set(paths) <= _coverage_module().hotfix_release_metadata_paths(
-                              tag, branch, requirements))
-            if not hotfix_pin and (len(paths) != 1 or path_status.get(path) != 'modified'):
+            require(DEMO_SOURCE_PIN_VALIDATION)
+            if len(paths) != 1 or path_status.get(path) != 'modified':
                 unresolved.append(
                     '{} Demo source pin must be a standalone modified file'.format(tag))
         elif re.fullmatch(r'docs/releases/v0\.4\.(?:23|24|25|26)\.consumer-pins\.json', path):
@@ -2199,14 +2175,52 @@ def trusted_base_has_package_tests(path, target_base_sha, repository):
     return has_production and has_unit_tests
 
 
-def auto_package_source(path, status=None, *, target_base_sha=None, repository='.'):
+def verified_new_go_package(path, target_base_sha, candidate_sha, repository):
+    """Require a new directory and real unit-test sources in the candidate tree."""
+    package = path.rsplit('/', 1)[0]
+    if (not re.fullmatch(r'internal(?:/[a-zA-Z0-9_][a-zA-Z0-9_-]*)+', package)
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in (target_base_sha, candidate_sha))):
+        return False
+
+    def tree(sha):
+        return subprocess.run(
+            ['git', '-C', str(repository), 'ls-tree', '-z', sha + ':' + package],
+            capture_output=True, check=False)
+
+    try:
+        # Distinguish an absent package from an unavailable base object.
+        base = subprocess.run(
+            ['git', '-C', str(repository), 'cat-file', '-e', target_base_sha + '^{tree}'],
+            capture_output=True, check=False)
+        if base.returncode or tree(target_base_sha).returncode == 0:
+            return False
+        candidate = tree(candidate_sha)
+    except OSError:
+        return False
+    if candidate.returncode:
+        return False
+    names = set()
+    for entry in candidate.stdout.split(b'\0'):
+        metadata, separator, name = entry.partition(b'\t')
+        fields = metadata.split()
+        if separator and len(fields) == 3 and fields[0] in (b'100644', b'100755'):
+            names.add(name)
+    return (path.rsplit('/', 1)[-1].encode() in names
+            and any(name.endswith(b'_test.go') and not name.endswith(
+                (b'_native_test.go', b'_integration_test.go', b'_acceptance_test.go'))
+                    for name in names))
+
+
+def auto_package_source(path, status=None, *, target_base_sha=None,
+                        candidate_sha=None, repository='.'):
     """Allow ordinary Go product sources to use trusted affected-package CI.
 
     This classifier runs from the target-base planner. Keep policy and known
     authority/runtime/security packages on their explicit, fail-closed routes;
-    only an otherwise ordinary production Go file under cmd/ or an already
-    tested internal package is eligible. A new internal package needs explicit
-    additive candidate coverage. Native/integration tests have their own route.
+    ordinary Go sources may use an existing tested package or a verified new
+    package with unit tests in the same commit. Native/integration tests and
+    authority paths retain their dedicated routes.
     """
     if (not isinstance(path, str) or not path.endswith('.go') or
             path.endswith(('_test.go', '_native_test.go', '_integration_test.go',
@@ -2219,7 +2233,9 @@ def auto_package_source(path, status=None, *, target_base_sha=None, repository='
             return False
     elif path.startswith('internal/'):
         if (status not in ('added', 'modified') or
-                not trusted_base_has_package_tests(path, target_base_sha, repository)):
+                not (trusted_base_has_package_tests(path, target_base_sha, repository)
+                     or (status == 'added' and verified_new_go_package(
+                         path, target_base_sha, candidate_sha, repository)))):
             return False
     else:
         return False
@@ -2241,6 +2257,7 @@ def auto_package_source(path, status=None, *, target_base_sha=None, repository='
             'internal/runtime/', 'internal/runtimeresourceapi/',
             'internal/runtimeoperation/', 'internal/deployment/',
             'internal/delivery/', 'internal/coreinstallation/',
+            'internal/openbao/', 'internal/operatorauth/', 'internal/runtimebroker/',
             'internal/installauthority/', 'internal/serviceaccess/',
             'internal/targetaccess/', 'internal/targetenrollment/',
             'internal/targetsession/', 'internal/identityprovider/')):
@@ -2340,6 +2357,171 @@ def local_stdio_startup_only(diff, changed_statuses, repository):
         constructor = b'func newLocalMCPServer(ctx context.Context, store application.Store) *mcp.Server {'
         top_level = [line for line in startup.splitlines() if line and not line.startswith((b' ', b'\t'))]
         if top_level not in ([b'}'], [b'}', constructor, b'}']):
+            return False
+        outside.append((prefix, suffix))
+    return outside[0] == outside[1]
+
+
+# Only the trusted semantic consent-propagation seam, never a general
+# registration-source exemption or a card-specific patch digest.
+CONSENT_SCHEMA_SOURCE = 'cmd/baha/mcp.go'
+CONSENT_TOOL_SOURCE = 'cmd/baha/mcp_tools.go'
+CONSENT_FIELDS = {
+    'machineUpdateInput': 'update',
+    'machineApplicationInput': 'repair',
+}
+CONSENT_FIELD = (b'ConfirmCandidate string '
+                 b'`json:"confirm_candidate,omitempty" '
+                 b'jsonschema:"operator-confirmed exact repository candidate content digest"`')
+FORWARD = (b'\t\tif digest := strings.TrimSpace(input.ConfirmCandidate); digest != "" {\n'
+           b'\t\t\tctx = withCandidateConsentDigest(ctx, digest)\n'
+           b'\t\t}\n')
+
+
+def _normalized_consent_schema(source):
+    """Normalize only gofmt field alignment inside known typed input blocks."""
+    fields_by_schema = {}
+    for schema in CONSENT_FIELDS:
+        pattern = (rb'(?m)^type ' + schema.encode() + rb' struct \{\n([^}]*?)^\}\n')
+        found = list(re.finditer(pattern, source))
+        if len(found) != 1:
+            return None, {}
+        match = found[0]
+        fields = []
+        for line in match.group(1).splitlines():
+            field = re.fullmatch(
+                rb'\t([A-Za-z][A-Za-z0-9_]*)[ \t]+([A-Za-z][A-Za-z0-9_]*)[ \t]+(`[^`\r\n]*`)', line)
+            if field is None:
+                return None, {}
+            fields.append(b' '.join(field.groups()))
+        fields_by_schema[schema] = fields
+        # The exact consent field may be appended, never replace/reorder any
+        # prior field, and never appear twice. Match the tool forwarding below.
+        count = fields.count(CONSENT_FIELD)
+        if count > 1 or (count == 1 and fields[-1] != CONSENT_FIELD):
+            return None, {}
+        canonical = (b'type ' + schema.encode() + b' struct {\n'
+                     + b'\n'.join(fields[:-1] if count else fields) + b'\n}\n')
+        source = source[:match.start()] + canonical + source[match.end():]
+    return source, fields_by_schema
+
+
+def _consent_forwarding_only(old, new, added):
+    transformed = new
+    for schema in sorted(added):
+        tool = CONSENT_FIELDS[schema]
+        # Require the exact existing handler header and target binding. A
+        # changed description, authority flag, guard, resolver or application
+        # call is NOT an eligible adapter delta.
+        pattern = (rb'(?m)^\tmcp\.AddTool\(server, machineMCPTool\("' + tool.encode()
+                   + rb'", "[^"\n]*", (?:true|false)\), func\(ctx context\.Context, '
+                     rb'req \*mcp\.CallToolRequest, input ' + schema.encode()
+                   + rb'\) \(\*mcp\.CallToolResult, any, error\) \{\n'
+                     rb'\t\tctx = withTargetOverride\(ctx, input\.Target\)\n')
+        before = list(re.finditer(pattern, old))
+        after = list(re.finditer(pattern, transformed))
+        if len(before) != 1 or len(after) != 1 or before[0].group() != after[0].group():
+            return False
+        end = after[0].end()
+        if transformed[end:end + len(FORWARD)] != FORWARD:
+            return False
+        transformed = transformed[:end] + transformed[end + len(FORWARD):]
+    return transformed == old
+
+
+def _consent_adapter_blobs_only(old_schema, new_schema, old_tools, new_tools):
+    old_normal, old_fields = _normalized_consent_schema(old_schema)
+    new_normal, new_fields = _normalized_consent_schema(new_schema)
+    if old_normal is None or old_normal != new_normal:
+        return False
+    added = set()
+    for schema in CONSENT_FIELDS:
+        before, after = old_fields[schema], new_fields[schema]
+        if before == after:
+            continue
+        if CONSENT_FIELD in before or after != before + [CONSENT_FIELD]:
+            return False
+        added.add(schema)
+    return bool(added) and _consent_forwarding_only(old_tools, new_tools, added)
+
+
+CONSENT_ADAPTER_FIXTURE = 'cmd/baha/app_mcp_lifecycle_acceptance_test.go'
+CONSENT_ADAPTER_GATE_FLOOR = {
+    'atomic/static/mcp',
+    'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+    'integration/docker/coreless-lifecycle', 'integration/podman/coreless-lifecycle',
+}
+CONSENT_ADAPTER_NATIVE_FLOOR = {
+    'native/docker/data-capabilities', 'native/podman/data-capabilities',
+    'native/docker/coreless-lifecycle', 'native/podman/coreless-lifecycle',
+}
+
+
+def candidate_consent_adapter_only(diff, changed_statuses, repository, trusted_coverage):
+    """Recognize only typed forwarding to an unchanged protected consent seam.
+
+    This is not a general mixed-file allowlist: exact base/integration blob
+    comparison rejects every additional token except formatter alignment in
+    the two known structs and the fixed caller-supplied forwarding statement.
+    The existing full native fixture must also change under its protected
+    route. Any other unresolved product source remains independently gated.
+    """
+    sources = (CONSENT_SCHEMA_SOURCE, CONSENT_TOOL_SOURCE)
+    paths = (*sources, CONSENT_ADAPTER_FIXTURE)
+    revisions = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
+    if (diff.get('broad_required') is not False
+            or any(changed_statuses.get(path) != 'modified' for path in paths)
+            or changed_statuses.get('cmd/baha/app_candidate_consent.go') is not None
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in revisions)):
+        return False
+    validator = _coverage_module()
+    gates, unowned = validator.resolve_covered_gates(list(paths), trusted_coverage)
+    native = validator.resolve_native_checks(list(paths), trusted_coverage)
+    if (unowned or not CONSENT_ADAPTER_GATE_FLOOR <= set(gates)
+            or not CONSENT_ADAPTER_NATIVE_FLOOR <= set(native)):
+        return False
+    try:
+        blobs = [subprocess.check_output(
+            ['git', '-C', str(repository), 'show', f'{sha}:{path}'],
+            stderr=subprocess.DEVNULL, timeout=20)
+            for path in (*sources, 'cmd/baha/app_candidate_consent.go') for sha in revisions]
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return blobs[4] == blobs[5] and _consent_adapter_blobs_only(*blobs[:4])
+
+
+APP_LIST_CLI_SOURCE = 'cmd/baha/app_commands.go'
+APP_LIST_CLI_GATES = {
+    'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+    'integration/static/public-contracts',
+}
+
+
+def app_list_cli_only(diff, changed_statuses, repository):
+    """Match the existing app-list command body in both immutable trees."""
+    revisions = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
+    if (diff.get('broad_required') is not False
+            or changed_statuses.get(APP_LIST_CLI_SOURCE) != 'modified'
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in revisions)):
+        return False
+    start = b'\nfunc appListCommand() *cli.Command {\n'
+    end = b'\nfunc appManifestShowCommand(store application.Store) *cli.Command {\n'
+    outside = []
+    for sha in revisions:
+        try:
+            blob = subprocess.check_output(
+                ['git', '-C', str(repository), 'show', f'{sha}:{APP_LIST_CLI_SOURCE}'],
+                stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            return False
+        if blob.count(start) != 1 or blob.count(end) != 1:
+            return False
+        prefix, _, remainder = blob.partition(start)
+        body, separator, suffix = remainder.partition(end)
+        if not separator or [line for line in body.splitlines() if line and not line.startswith(
+                (b' ', b'\t'))] != [b'}']:
             return False
         outside.append((prefix, suffix))
     return outside[0] == outside[1]
@@ -2491,11 +2673,11 @@ def _candidate_tree_paths(repository, head_sha, paths):
     return present
 
 
-def _base_catalog_document(target_base, repository, filename='pr-gate-coverage.json'):
+def _base_catalog_document(target_base, repository):
     try:
         text = subprocess.check_output(
             ['git', '-C', str(repository), 'show',
-             target_base + ':scripts/' + filename],
+             target_base + ':scripts/pr-gate-coverage.json'],
             stderr=subprocess.DEVNULL, text=True)
         return json.loads(text)
     except (OSError, subprocess.CalledProcessError, ValueError):
@@ -2605,8 +2787,7 @@ UNIFIED_CLI_REQUIRED_GATES = {
 }
 # Canonical-only command and machine API migration. The existing protected
 # PR/base/head approval remains mandatory for this exact product delta.
-CANONICAL_ONLY_PATCH_DIGEST = 'febb104907c8abb9516e3b5982448072177b64675587e11312bec069f66becdb'
-CANONICAL_ONLY_V0428_PATCH_DIGEST = '30ce47d6844471327511fd31ea748f5aecbfb2c41dc06dbe188b90297f4bf3f5'
+CANONICAL_ONLY_PATCH_DIGEST = 'd8365d81bd8acdca43c117dfd2b806cd028470ae72b206959187172a266c5749'
 CANONICAL_ONLY_ADMITTED_SOURCES = frozenset({
     'cmd/baha/access_wizard_command.go',
     'cmd/baha/app_commands.go',
@@ -2729,6 +2910,7 @@ APP_SECRET_OPENBAO_TESTS = {
         'internal/openbao/application_secret_values.go',
 }
 OPENBAO_APPLICATION_SCOPE_SOURCES = frozenset({
+    'internal/openbao/application_required_secrets.go',
     'internal/openbao/application_scope.go',
     'internal/openbao/application_scope_ownership.go',
     'internal/openbao/application_secret_values.go',
@@ -2900,19 +3082,69 @@ def exact_admitted_patch(diff, approved_additions, admitted_sources, digests, re
 def exact_canonical_only_cli_patch(diff, approved_additions, repository, gates,
                                    native, validations, context_repository,
                                    context_target_branch):
-    digest = {
-        'develop': CANONICAL_ONLY_PATCH_DIGEST,
-        'release/v0.4.28': CANONICAL_ONLY_V0428_PATCH_DIGEST,
-    }.get(context_target_branch)
     return (
         context_repository == 'mcpdev80/baseharbor'
-        and digest is not None
+        and context_target_branch == 'develop'
         and CANONICAL_ONLY_REQUIRED_GATES <= set(gates)
         and CANONICAL_ONLY_REQUIRED_NATIVE <= set(native)
         and CANONICAL_ONLY_REQUIRED_VALIDATIONS <= set(validations)
         and exact_admitted_patch(diff, approved_additions, CANONICAL_ONLY_ADMITTED_SOURCES,
-                                 {digest}, repository)
+                                 {CANONICAL_ONLY_PATCH_DIGEST}, repository)
     )
+
+
+def additive_cli_exclusion_metadata(before, after):
+    """Prove that a literal deny-only inventory adds entries, and nothing else.
+
+    Preserve the mixed registration/execution guard for any other change:
+    no removed/changed exclusions, expressions, duplicate keys, or edits
+    elsewhere in this source. Formatting of the literal rows may differ.
+    """
+    header = b'var cliExcludedCommands = map[string]string{\n'
+    end = b'\n}\n'
+    literal = re.compile(rb'\s*("baha [a-z0-9-]+(?: [a-z0-9-]+)*")\s*:\s*'
+                         rb'("(?:[^"\\\r\n]|\\.)+")\s*,\s*')
+
+    def split(source):
+        if not isinstance(source, bytes) or source.count(header) != 1:
+            return None
+        prefix, body = source.split(header, 1)
+        if end not in body:
+            return None
+        rows, suffix = body.split(end, 1)
+        values = {}
+        for line in rows.splitlines():
+            match = literal.fullmatch(line)
+            if not match:
+                return None
+            key, value = match.groups()
+            if key in values:
+                return None
+            values[key] = value
+        return prefix, suffix, values
+
+    old, new = split(before), split(after)
+    return bool(old is not None and new is not None
+                and old[:2] == new[:2]
+                and old[2].items() < new[2].items())
+
+
+def trusted_workstation_exclusion_delta(diff, changed_statuses, repository):
+    """Inspect immutable base/integration blobs of the deny-only metadata."""
+    path = 'cmd/baha/machine_coverage.go'
+    revisions = (diff.get('target_base_sha'), diff.get('integration_sha'))
+    if (diff.get('broad_required') is not False
+            or changed_statuses.get(path) != 'modified'
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in revisions)):
+        return False
+    try:
+        blobs = [subprocess.check_output(
+            ['git', '-C', str(repository), 'show', f'{sha}:{path}'],
+            stderr=subprocess.DEVNULL) for sha in revisions]
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return additive_cli_exclusion_metadata(*blobs)
 
 
 def canonical_only_cli_resolves_document(path, status):
@@ -2921,61 +3153,46 @@ def canonical_only_cli_resolves_document(path, status):
                  or (path.startswith('docs/') and path.endswith('.md'))))
 
 
-def hotfix_rollover_catalog(diff, requirements, mapping, coverage, candidate, repository,
-                            context_repository, context_target_branch):
-    if (context_repository != 'mcpdev80/baseharbor' or not isinstance(candidate, dict)
-            or candidate.get('release') == coverage.get('release')):
-        return mapping, coverage
-    release = candidate.get('release')
-    allowed = _coverage_module().hotfix_release_metadata_paths(
-        release, context_target_branch, requirements)
-    if not allowed:
-        return mapping, coverage
+def verified_existing_prose_docs(diff, paths, repository):
+    """Only existing regular prose in trusted docs trees can use doc checks.
 
-    map_path = 'scripts/pr-gate-map-v1.json'
-    coverage_path = 'scripts/pr-gate-coverage.json'
-    valid, _ = validated_diff(diff)
-    if (not valid or diff['broad_required'] or not diff.get('integration_sha')
-            or any(row.get('path') not in allowed or row.get('status') not in ('added', 'modified')
-                   for row in diff['changes'])):
-        raise ValueError('invalid hotfix catalog rollover scope')
-    changes = {row['path']: row['status'] for row in diff['changes']}
-    base = diff['target_base_sha']
-    integration = diff['integration_sha']
-    trusted_map = _base_catalog_document(base, repository, 'pr-gate-map-v1.json')
-    expected_map = dict(trusted_map, release=release)
-    expected_coverage = dict(coverage, release=release)
-    if (any(changes.get(path) != 'modified' for path in (map_path, coverage_path))
-            or trusted_map.get('release') != release.rsplit('.', 1)[0]
-            or trusted_map.get('release') != coverage.get('release')
-            or mapping not in (trusted_map, expected_map)
-            or coverage != _base_catalog_document(base, repository)
-            or candidate != expected_coverage
-            or candidate != _base_catalog_document(integration, repository)
-            or expected_map != _base_catalog_document(integration, repository, 'pr-gate-map-v1.json')
-            or resolve_exact_pr_diff(diff, repository) != diff):
-        raise ValueError('invalid hotfix catalog rollover: only the registered release label may change')
-    raw = subprocess.check_output(
-        ['git', '-C', str(repository), 'diff', '--raw', '--no-renames', '-z',
-         base, integration, '--', map_path, coverage_path])
-    entries = raw.rstrip(b'\0').split(b'\0')
-    if len(entries) != 4 or any(not row.startswith(b':100644 100644 ') for row in entries[::2]):
-        raise ValueError('invalid hotfix catalog rollover file modes')
-    return expected_map, expected_coverage
+    The targeted planner must separately classify these paths as documentation.
+    Do not absorb contract specifications, release data, examples, generated
+    artifacts, source additions, or type/rename/delete changes. Verify both
+    immutable trees instead of trusting a path-shaped candidate-side claim.
+    """
+    prefixes = ('docs/reference/', 'docs/de/reference/', 'docs/how-to/',
+                'docs/de/how-to/', 'docs/cli/', 'docs/de/cli/')
+    candidates = {path for path in paths
+                  if path.startswith(prefixes) and path.endswith(('.md', '.rst'))}
+    if not candidates or diff.get('broad_required') is not False:
+        return set()
+    for key in ('target_base_sha', 'integration_sha'):
+        sha = diff.get(key)
+        if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+            return set()
+        try:
+            rows = subprocess.check_output(
+                ['git', '-C', str(repository), '--literal-pathspecs', 'ls-tree',
+                 '-z', '--full-tree', sha, '--', *sorted(candidates)],
+                stderr=subprocess.DEVNULL).split(b'\0')
+        except (OSError, subprocess.CalledProcessError):
+            return set()
+        regular = set()
+        for row in rows:
+            mode_and_oid, tab, raw_path = row.partition(b'\t')
+            if tab and mode_and_oid.startswith(b'100644 blob '):
+                regular.add(raw_path.decode('utf-8', errors='surrogateescape'))
+        candidates &= regular
+        if not candidates:
+            return set()
+    return candidates
 
 
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
          context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None,
          candidate_native_minima=None, trusted_native_minima=None):
     """Select only classified impact; leave unknown impact unresolved."""
-    coverage_path = ROOT / 'pr-gate-coverage.json'
-    coverage = None
-    if coverage_path.is_file():
-        coverage = (_base_catalog_document(diff['target_base_sha'], repository)
-                    if trusted_native_minima is not None else json.loads(coverage_path.read_text()))
-        mapping, coverage = hotfix_rollover_catalog(
-            diff, requirements, mapping, coverage, candidate_coverage, repository,
-            context_repository, context_target_branch)
     result = targeted_plan(diff, requirements, mapping, repository,
                            context_repository, context_target_branch)
     # The native impact planner consumes this target-base classification to
@@ -2999,7 +3216,10 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
              else trusted_native_minima), candidate_native_minima,
             [row['path'] for row in diff['changes'] if isinstance(row.get('path'), str)])
         result['approved_native_minima_additions'] = approved_additions
-    if coverage is not None:
+    coverage_path = ROOT / 'pr-gate-coverage.json'
+    if coverage_path.is_file():
+        coverage = (_base_catalog_document(diff['target_base_sha'], repository)
+                    if trusted_native_minima is not None else json.loads(coverage_path.read_text()))
         if trusted_native_minima is not None and coverage.get('release') != result['release']:
             raise ValueError('candidate advisory cannot load trusted base coverage')
         if coverage.get('release') == result['release']:
@@ -3038,6 +3258,17 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 coverage, changed_statuses)
             coverage = _pr1927_runtime_specific_coverage(
                 coverage, candidate_coverage, changed_statuses, requirements)
+            # Older trusted validator snapshots retain their existing policy.
+            validator = _coverage_module()
+            inherited_sources = set()
+            if hasattr(validator, 'inherit_native_source_families'):
+                family_candidates = [
+                    path for path in set(paths) if changed_statuses.get(path) in ('added', 'modified')
+                    and validator.trusted_native_family(path)
+                ]
+                coverage, inherited_sources = validator.inherit_native_source_families(
+                    sorted(_candidate_tree_paths(
+                        repository, diff.get('head_sha'), family_candidates)), coverage)
             # Start with exact trusted ownership. The package fallback applies
             # only to otherwise-unowned product sources that reached one of
             # the planner's generic catch-alls; it never overrides a catalog
@@ -3050,6 +3281,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 if auto_package_source(
                     path, status=changed_statuses.get(path),
                     target_base_sha=diff.get('target_base_sha'),
+                    candidate_sha=diff.get('head_sha'),
                     repository=repository) and
                 has_generic_planner_route(path, result['reasons'])
             }
@@ -3060,6 +3292,14 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 attachment_sources = CLI_ATTACHMENT_SOURCES
                 auto_sources.update(attachment_sources)
             result['trusted_package_fallback_sources'] = sorted(auto_sources)
+            if any(verified_new_go_package(path, diff.get('target_base_sha'),
+                                           diff.get('head_sha'), repository)
+                   for path in auto_sources):
+                validation_ids = {row['id'] for row in result['required_validation_checks']}
+                result['required_validation_checks'].extend(
+                    check for check in CONSERVATIVE_CHECKS
+                    if check['id'] in {'go-build', 'go-vet'} - validation_ids)
+
             catalog_paths = [path for path in paths if path not in auto_sources]
             covered, unowned = _coverage_module().resolve_covered_gates(
                 catalog_paths, coverage, statuses)
@@ -3101,7 +3341,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
-                trusted_component_paths = {
+                trusted_component_paths = inherited_sources | {
                     row['path'] for row in coverage.get('components', [])
                     if isinstance(row, dict) and isinstance(row.get('path'), str)
                 }
@@ -3166,6 +3406,13 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 (row['id'] for row in result['required_validation_checks']),
                 context_repository, context_target_branch,
             )
+            workstation_exclusion_delta = (
+                context_repository == 'mcpdev80/baseharbor'
+                and context_target_branch == 'develop'
+                and {'native/docker/onboarding', 'native/podman/workstation-onboarding'}
+                    <= set(_coverage_module().resolve_native_checks(catalog_paths, coverage))
+                and trusted_workstation_exclusion_delta(diff, changed_statuses, repository)
+            )
             remote_attachment_patch = (
                 context_repository == 'mcpdev80/baseharbor'
                 and context_target_branch == 'develop'
@@ -3203,6 +3450,9 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             legacy_path_reasons.update(exact_repository_inspection_reasons(
                 mapped, changed_statuses, approved_additions, candidate_test_sources))
             legacy_path_reasons.update(admitted_reasons)
+            legacy_path_reasons.update(
+                APPLICATION_LIFECYCLE_UNRESOLVED + path for path in inherited_sources)
+
             for test_path, source_path in APP_SECRET_OPENBAO_TESTS.items():
                 if (changed_statuses.get(test_path) == 'modified' and test_path in resolved_paths
                         and OPENBAO_UNRESOLVED + source_path in admitted_reasons):
@@ -3240,6 +3490,15 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 })
                 result['reasons'].append(
                     'Exact unified CLI patch requires the existing MCP inventory and both native runtimes.')
+            if workstation_exclusion_delta:
+                legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/machine_coverage.go')
+                checks = {row['id'] for row in result['required_validation_checks']}
+                for check in CODE_CHECKS + CLI_CHECKS + CLI_PACKAGE_CHECKS + DOC_CHECKS:
+                    if check['id'] not in checks:
+                        result['required_validation_checks'].append(check)
+                        checks.add(check['id'])
+                result['reasons'].append(
+                    'Additive deny-only CLI inventory retains both trusted workstation gates and normal validations.')
             if canonical_only_cli_patch:
                 legacy_path_reasons.update(
                     reason + path
@@ -3259,6 +3518,35 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     'Exact remote attachment patch requires the public contract and both native onboarding checks.')
             base_target = diff.get('target_base_sha')
             base_coverage = _base_catalog_document(base_target, repository) if isinstance(base_target, str) else {}
+            if (context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)
+                    and candidate_consent_adapter_only(diff, changed_statuses,
+                                                       repository, base_coverage)
+                    and CONSENT_ADAPTER_GATE_FLOOR <= set(covered)
+                    and CONSENT_ADAPTER_NATIVE_FLOOR <= set(
+                        _coverage_module().resolve_native_checks(catalog_paths, coverage))):
+                legacy_path_reasons.update(MIXED_REGISTRATION_UNRESOLVED + path
+                                           for path in (CONSENT_SCHEMA_SOURCE, CONSENT_TOOL_SOURCE))
+                checks = {row['id'] for row in result['required_validation_checks']}
+                result['required_validation_checks'].extend(
+                    check for check in CODE_CHECKS + CLI_CHECKS + CLI_PACKAGE_CHECKS
+                    if check['id'] not in checks)
+                result['reasons'].append(
+                    'Exact typed candidate-consent adapter retains MCP and both trusted runtime checks; '
+                    'independent lifecycle qualification remains mandatory.')
+            if (context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)
+                    and APP_LIST_CLI_GATES <= set(covered)
+                    and app_list_cli_only(diff, changed_statuses, repository)):
+                base_gates, unowned = _coverage_module().resolve_covered_gates(
+                    [APP_LIST_CLI_SOURCE], base_coverage)
+                if not unowned and APP_LIST_CLI_GATES <= set(base_gates):
+                    legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + APP_LIST_CLI_SOURCE)
+                    checks = {row['id'] for row in result['required_validation_checks']}
+                    result['required_validation_checks'].extend(
+                        check for check in CLI_PACKAGE_CHECKS + CLI_CHECKS if check['id'] not in checks)
+                    result['reasons'].append(
+                        'The app-list CLI body retains both data-capability gates and public contracts.')
             scope_changes = (OPENBAO_APPLICATION_SCOPE_SOURCES | {OPENBAO_APPLICATION_SCOPE_TEST}) & set(changed_statuses)
             if (scope_changes & OPENBAO_APPLICATION_SCOPE_SOURCES
                     and context_repository == 'mcpdev80/baseharbor'
@@ -3334,9 +3622,8 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             if coverage_errors:
                 raise ValueError('invalid trusted PR gate coverage catalog: ' + '; '.join(coverage_errors))
             legacy_selected = set(result['selected_gates'])
-            active_releases = affected_release_scope(requirements, result['release'])
             required = {gate['id'] for gate in requirements.get('gates', [])
-                        if active_releases.intersection(gate.get('required_for', []))}
+                        if result['release'] in gate.get('required_for', [])}
             missing = sorted(set(covered) - required)
             if missing:
                 result = dict(result)
@@ -3396,6 +3683,9 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     validation_ids = {check['id'] for check in result['required_validation_checks']}
                     doc_check_ids = {check['id'] for check in DOC_CHECKS}
                     qualified_reference_docs = PRODUCT_REFERENCE_DOCS | PRODUCT_GUIDE_DOCS
+                    if workstation_exclusion_delta:
+                        qualified_reference_docs |= {'docs/de/reference/cli-machine-coverage.md',
+                                                     'docs/man/baha.1'}
                     if unified_cli_patch:
                         qualified_reference_docs |= UNIFIED_CLI_REFERENCE_DOCS
                     if remote_attachment_patch:
@@ -3408,6 +3698,19 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         and changed_statuses.get(path) == 'modified'
                         and doc_check_ids <= validation_ids
                     }
+                    # Runtime ownership is selected by the trusted catalog.
+                    # Existing, independently classified prose is validated by
+                    # the complete trusted docs checks, not by an arbitrary
+                    # unrelated runtime gate. Keep every selected gate and
+                    # every existing unresolved reason intact.
+                    if doc_check_ids <= validation_ids:
+                        classified_prose = {
+                            path for path in unowned
+                            if changed_statuses.get(path) == 'modified'
+                            and path + ': documentation' in result['reasons']
+                        }
+                        docs_with_existing_checks.update(
+                            verified_existing_prose_docs(diff, classified_prose, repository))
                     if canonical_only_cli_patch:
                         docs_with_existing_checks.update(
                             path for path in unowned

@@ -70,6 +70,40 @@ func VerifyHosts(ctx context.Context, target string, hosts []string) error {
 	return errors.Join(errs...)
 }
 
+// VerifyOwnedRootURL returns the HTTPS root only when the selected owner owns
+// the registered host's root route and that route answers on its recorded port.
+func VerifyOwnedRootURL(ctx context.Context, target, owner, host string) (string, error) {
+	current, roots, err := loadGatewayVerification(target)
+	if err != nil {
+		return "", err
+	}
+	if current.HostPort < 1 || current.HostPort > 65535 {
+		return "", errors.New("development gateway has no valid recorded port")
+	}
+	host = strings.ToLower(strings.TrimSpace(host))
+	var root Route
+	for _, route := range current.Routes {
+		if route.Host != host || (route.PathPrefix != "" && route.PathPrefix != "/") {
+			continue
+		}
+		if root.Key != "" || route.Owner != owner || managementLandingPath(route) != "/" {
+			return "", errors.New("development gateway root route has ambiguous or different ownership")
+		}
+		root = route
+	}
+	if root.Key == "" {
+		return "", errors.New("development gateway root route is not registered")
+	}
+	address := current.BindAddress
+	if address == "" {
+		address = "127.0.0.1"
+	}
+	if err := verifyRouteBound(ctx, roots, root, current.HostPort, address); err != nil {
+		return "", err
+	}
+	return canonicalURL(root.Host, current.HostPort) + "/", nil
+}
+
 func loadGatewayVerification(target string) (state, *x509.CertPool, error) {
 	files, err := FilesFor(target)
 	if err != nil {

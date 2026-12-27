@@ -52,10 +52,12 @@ func providerTargetFileName(source observability.MetricsSource) string {
 // two job globs can never collide on a single file.
 const applicationTargetPrefix = "application--"
 
-// appTargetFileName derives the application--<application>--<environment>--<source>.json
+// appTargetFileName derives the canonical application--<application>--<environment>--<source>.json
 // path an application-class metrics source must be written to. The ID grammar is
 // application:metrics:<app>:<env>:<src>; the source segment is parts[2]. Fails
-// closed (empty) if the ID does not match the grammar.
+// closed (empty) if the ID does not match the grammar. targetFileName is the
+// single canonical filename derivation shared with the registration writer;
+// this helper only applies the registry ID grammar.
 func appTargetFileName(source observability.MetricsSource) string {
 	const prefix = "application:metrics:"
 	if !strings.HasPrefix(source.ID, prefix) {
@@ -66,7 +68,25 @@ func appTargetFileName(source observability.MetricsSource) string {
 		return ""
 	}
 	m := application.Manifest{Name: parts[0], Environment: parts[1]}
-	return applicationTargetPrefix + targetFileName(m, parts[2])
+	return targetFileName(m, parts[2])
+}
+
+// appTargetSourceName returns the bare source segment of an application-metrics
+// ID (application:metrics:<app>:<env>:<src>); empty when the ID does not match
+// the grammar. It is the single source of truth for the baseharbor_source label
+// value of an application-class target file, so the label can never diverge
+// from the filename source segment or from the application-class verification
+// queries, which key on the bare source name.
+func appTargetSourceName(source observability.MetricsSource) string {
+	const prefix = "application:metrics:"
+	if !strings.HasPrefix(source.ID, prefix) {
+		return ""
+	}
+	parts := strings.Split(strings.TrimPrefix(source.ID, prefix), ":")
+	if len(parts) != 3 {
+		return ""
+	}
+	return parts[2]
 }
 
 // appTargetEnvironment returns the environment segment of an application-metrics
