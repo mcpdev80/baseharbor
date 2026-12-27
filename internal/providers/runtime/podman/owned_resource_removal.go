@@ -15,8 +15,11 @@ func (p PodmanProvider) DestroyOwnedProjectResources(ctx context.Context, projec
 	return p.destroyOwnedQuadletProjectResources(p.quadletContext(ctx), project, resources)
 }
 
+const quadletUnitResourceKind = "quadlet-unit"
+
 // ListProjectResourcesForDestroy includes verified boot owners even
-// when their native objects are already absent after an interrupted destroy.
+// when their native objects are absent. On Linux, report a definition-only
+// owner as a unit so consumers of the native inventory can inspect its objects.
 func (p PodmanProvider) ListProjectResourcesForDestroy(ctx context.Context, project string) ([]ProjectResource, error) {
 	resources, err := p.ListOwnedProjectResources(ctx, project)
 	if err != nil {
@@ -25,6 +28,22 @@ func (p PodmanProvider) ListProjectResourcesForDestroy(ctx context.Context, proj
 	definitions, err := p.ownedQuadletDefinitions(p.quadletContext(ctx), project)
 	if err != nil {
 		return nil, err
+	}
+	if p.machine == nil {
+		selected, err := selectMachineResourceDefinitions(project, definitions, resources)
+		if err != nil {
+			return nil, err
+		}
+		nativeUnits := make(map[string]bool, len(selected))
+		for _, definition := range selected {
+			nativeUnits[definition.unit.path] = true
+		}
+		for _, definition := range definitions {
+			if !nativeUnits[definition.unit.path] {
+				resources = append(resources, definition.unitResource())
+			}
+		}
+		return resources, nil
 	}
 	inventory := make(map[ProjectResource]bool, len(resources))
 	for _, resource := range resources {

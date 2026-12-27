@@ -945,8 +945,13 @@ case "$*" in
 "--user stop bh-fixture-demo-dev-broker.service"|"--user daemon-reload") exit 0 ;;
 *) exit 12 ;;
 esac`)
-	bin := writeFakeCommand(t, "podman", `case "$1" in
-ps|container|network|volume) exit 0 ;;
+	bin := writeFakeCommand(t, "podman", `case "$1 $2" in
+"volume ls")
+  if [ -n "${QUADLET_TEST_LIVE_VOLUME:-}" ]; then printf '%s\n' "$QUADLET_TEST_LIVE_VOLUME"; fi ;;
+"volume inspect")
+  printf '%s|bh-fixture-demo-dev|bh-fixture-demo-dev\n' "$QUADLET_TEST_LIVE_VOLUME" ;;
+"volume rm") exit 12 ;;
+ps\ *|container\ *|network\ *) exit 0 ;;
 *) exit 12 ;;
 esac`)
 	provider := Provider{Compose: bhruntime.NewCLIBackend(filepath.Join(bin, "podman"))}
@@ -1008,6 +1013,13 @@ func testDestroyOwnedBootDefinitions(t *testing.T, provider Provider, dir, proje
 	if err != nil || len(listed) != 4 {
 		t.Fatalf("destruction owner inventory = %v, %v", listed, err)
 	}
+	if provider.machine == nil {
+		for _, resource := range listed {
+			if resource.Kind != quadletUnitResourceKind {
+				t.Fatalf("absent native object appeared in the Linux destruction preview: %+v", resource)
+			}
+		}
+	}
 	workload := []ProjectResource{{Kind: "container", Name: broker + "-1"}, {Kind: "network", Name: network}}
 	if err := provider.DestroyOwnedProjectResources(ctx, project, workload); err != nil {
 		t.Fatalf("remove selected workload materials: %v", err)
@@ -1017,12 +1029,27 @@ func testDestroyOwnedBootDefinitions(t *testing.T, provider Provider, dir, proje
 			t.Fatalf("destroy left selected Quadlet boot owner %s: %v", name, err)
 		}
 	}
-	if err := provider.DestroyOwnedProjectResources(ctx, project, []ProjectResource{{Kind: "volume", Name: volume}}); err != nil {
+	selectedVolume := ProjectResource{Kind: "volume", Name: volume}
+	retainedVolume := ProjectResource{Kind: "volume", Name: kept}
+	if provider.machine == nil {
+		selectedVolume = ProjectResource{Kind: quadletUnitResourceKind, Name: quadletResourceUnitBase(project, "", volume) + ".volume"}
+		retainedVolume = ProjectResource{Kind: quadletUnitResourceKind, Name: quadletResourceUnitBase(project, "", kept) + ".volume"}
+	}
+	if err := provider.DestroyOwnedProjectResources(ctx, project, []ProjectResource{selectedVolume}); err != nil {
 		t.Fatalf("remove separately selected data volume boot owner: %v", err)
 	}
 	listed, err = provider.ListProjectResourcesForDestroy(ctx, project)
-	if err != nil || len(listed) != 1 || listed[0] != (ProjectResource{Kind: "volume", Name: kept}) {
+	if err != nil || len(listed) != 1 || listed[0] != retainedVolume {
 		t.Fatalf("remaining destructive inventory = %v, %v", listed, err)
+	}
+	if provider.machine == nil {
+		t.Setenv("QUADLET_TEST_LIVE_VOLUME", kept)
+		if err := provider.DestroyOwnedProjectResources(ctx, project, listed); !errors.Is(err, ErrResourceOwnership) {
+			t.Fatalf("a volume that appeared after the unit-only preview must be preserved: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, retainedVolume.Name)); err != nil {
+			t.Fatalf("definition of a newly live volume was removed: %v", err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, project+"-foreign.container")); err != nil {
 		t.Fatalf("foreign colonamed Quadlet must be preserved: %v", err)

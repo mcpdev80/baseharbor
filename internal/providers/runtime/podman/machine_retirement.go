@@ -73,7 +73,7 @@ func (p Provider) retireMachineQuadletContainers(ctx context.Context, project st
 			return err
 		}
 	}
-	return p.removeSelectedMachineDefinitions(ctx, resources, selected, len(resources) > 0)
+	return p.removeSelectedMachineDefinitions(ctx, project, resources, selected, len(resources) > 0)
 }
 
 func (p Provider) removeMachineQuadletDefinition(ctx context.Context, definition machineQuadletDefinition) error {
@@ -101,6 +101,10 @@ type machineResourceDefinition struct {
 	service    string
 	unit       machineQuadletDefinition
 	dependents []machineQuadletDefinition
+}
+
+func (d machineResourceDefinition) unitResource() ProjectResource {
+	return ProjectResource{Kind: quadletUnitResourceKind, Name: filepath.Base(d.unit.path)}
 }
 
 type machineQuadletSnapshot struct {
@@ -301,7 +305,7 @@ func selectMachineResourceDefinitions(project string, definitions []machineResou
 	for _, resource := range wanted {
 		for _, definition := range definitions {
 			ordinal := definition.service != "" && resource.Kind == "container" && resource.Name == project+"-"+definition.service+"-1"
-			if resource != definition.resource && !ordinal {
+			if resource != definition.resource && resource != definition.unitResource() && !ordinal {
 				continue
 			}
 			if previous, found := selected[resource]; found && previous.unit != definition.unit {
@@ -323,6 +327,22 @@ func (p Provider) destroyOwnedQuadletProjectResources(ctx context.Context, proje
 		return err
 	}
 	units := make(map[string]string, len(selected))
+	var native []ProjectResource
+	var unitOnly []ProjectResource
+	for _, resource := range resources {
+		if resource.Kind != quadletUnitResourceKind {
+			native = append(native, resource)
+		} else if definition, ok := selected[resource]; ok {
+			unitOnly = append(unitOnly, definition.resource)
+		}
+	}
+	live, err := p.InspectProjectResources(ctx, project, unitOnly)
+	if err != nil {
+		return err
+	}
+	if len(live) != 0 {
+		return fmt.Errorf("selected Podman boot definition now has a native resource: %w", ErrResourceOwnership)
+	}
 	for resource, definition := range selected {
 		if resource.Kind == "container" {
 			if p.machine == nil {
@@ -333,10 +353,10 @@ func (p Provider) destroyOwnedQuadletProjectResources(ctx context.Context, proje
 			units[resource.Name] = quadletUnitForFile(filepath.Base(definition.unit.path))
 		}
 	}
-	if err := p.removeOwnedProjectResourcesWithUnits(ctx, project, resources, true, units); err != nil {
+	if err := p.removeOwnedProjectResourcesWithUnits(ctx, project, native, true, units); err != nil {
 		return err
 	}
-	remaining, err := p.InspectProjectResources(ctx, project, resources)
+	remaining, err := p.InspectProjectResources(ctx, project, native)
 	if err != nil {
 		return err
 	}
@@ -346,15 +366,24 @@ func (p Provider) destroyOwnedQuadletProjectResources(ctx context.Context, proje
 		}
 		delete(selected, resource)
 	}
-	return p.removeSelectedMachineDefinitions(ctx, resources, selected, len(resources) != 0)
+	return p.removeSelectedMachineDefinitions(ctx, project, resources, selected, len(resources) != 0)
 }
 
-func (p Provider) removeSelectedMachineDefinitions(ctx context.Context, resources []ProjectResource, selected map[ProjectResource]machineResourceDefinition, reload bool) error {
+func (p Provider) removeSelectedMachineDefinitions(ctx context.Context, project string, resources []ProjectResource, selected map[ProjectResource]machineResourceDefinition, reload bool) error {
 	removed := map[string]bool{}
 	for _, resource := range resources {
 		definition, ok := selected[resource]
 		if !ok || removed[definition.unit.path] {
 			continue
+		}
+		if resource.Kind == quadletUnitResourceKind {
+			live, err := p.InspectProjectResources(ctx, project, []ProjectResource{definition.resource})
+			if err != nil {
+				return err
+			}
+			if len(live) != 0 {
+				return fmt.Errorf("selected Podman boot definition now has a native resource: %w", ErrResourceOwnership)
+			}
 		}
 		if err := p.removeMachineResourceDefinition(ctx, definition); err != nil {
 			return err
@@ -447,5 +476,5 @@ func (p Provider) RemoveAbsentOwnedProjectUnitFiles(ctx context.Context, project
 	for _, resource := range live {
 		delete(selected, resource)
 	}
-	return p.removeSelectedMachineDefinitions(ctx, resources, selected, len(selected) != 0)
+	return p.removeSelectedMachineDefinitions(ctx, project, resources, selected, len(selected) != 0)
 }
