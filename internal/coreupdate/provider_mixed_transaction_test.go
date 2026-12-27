@@ -13,7 +13,7 @@ func TestMixedUpdatePreflightFailurePreservesExistingInterruptedProvider(t *test
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	delta := Delta{Installed: Realization{Kind: Secrets, Installation: "c", Scope: "shared", Instance: "openbao-member-1", Owner: "baseharbor", Image: "bao:2.7.0", Version: "2.7.0", Digest: digestA}, Desired: Desired{Kind: Secrets, Image: "bao:2.7.1", Version: "2.7.1", Digest: digestB}, Classification: BackupRequired}
+	delta := Delta{Installed: Realization{Kind: Secrets, Installation: "c", Scope: "shared", Instance: "openbao-member-1", Owner: "baseharbor", Image: "bao:2.7.0", Version: "2.7.0", Digest: digestA}, Desired: Desired{Kind: Secrets, Image: "bao:2.7.3", Version: "2.7.3", Digest: digestB}, Classification: BackupRequired}
 	journalPath := filepath.Join(dir, "journal.json")
 	journal := Journal{Release: "0.4.24"}
 	if err := journal.Record(journalPath, delta, "apply_failed"); err != nil {

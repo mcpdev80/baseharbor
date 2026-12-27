@@ -14,7 +14,7 @@ func TestRecoveryInventoryAllowsMissingFailedContainerOnlyWithProtectedPinnedSou
 	oldDigest := "sha256:" + strings.Repeat("a", 64)
 	newDigest := "sha256:" + strings.Repeat("b", 64)
 	path := filepath.Join(t.TempDir(), "compose.yaml")
-	req := providerupgrade.Request{CurrentVersion: "2.7.0", TargetVersion: "2.7.1", TargetImage: "docker.io/openbao/openbao:2.7.1", TargetDigest: newDigest}
+	req := providerupgrade.Request{CurrentVersion: "2.7.0", TargetVersion: "2.7.3", TargetImage: "docker.io/openbao/openbao:2.7.3", TargetDigest: newDigest}
 	reader := &fakeReader{}
 	binding := &RuntimeBinding{Reader: reader, Engine: "docker", Sources: map[providerupgrade.Provider]ManagedSource{providerupgrade.ProviderOpenBao: {Project: "owned-core", Service: "openbao-member-1", Compose: path, OriginalImage: "docker.io/openbao/openbao:2.7.0", OriginalDigest: oldDigest}}}
 	write := func(image string, mode os.FileMode) {
@@ -35,7 +35,7 @@ func TestRecoveryInventoryAllowsMissingFailedContainerOnlyWithProtectedPinnedSou
 	if _, err := binding.InspectManaged(context.Background(), providerupgrade.ProviderOpenBao); err == nil {
 		t.Fatal("missing runtime accepted for normal upgrade")
 	}
-	for _, image := range []string{req.TargetImage, "foreign/provider:2.7.1@" + newDigest, req.TargetImage + "@sha256:" + strings.Repeat("c", 64)} {
+	for _, image := range []string{req.TargetImage, "foreign/provider:2.7.3@" + newDigest, req.TargetImage + "@sha256:" + strings.Repeat("c", 64)} {
 		write(image, 0600)
 		if _, err := binding.InspectRecovery(context.Background(), providerupgrade.ProviderOpenBao, req); err == nil {
 			t.Fatalf("unverified retained image accepted: %s", image)
@@ -47,7 +47,7 @@ func TestRecoveryInventoryAllowsMissingFailedContainerOnlyWithProtectedPinnedSou
 	}
 	write(req.TargetImage+"@"+newDigest, 0600)
 	reader.containers = []bhruntime.RuntimeContainer{{Project: "owned-core", Service: "openbao-member-1", Running: false}}
-	reader.identity = bhruntime.ImageIdentity{Reference: "foreign/provider:2.7.1", Digest: newDigest}
+	reader.identity = bhruntime.ImageIdentity{Reference: "foreign/provider:2.7.3", Digest: newDigest}
 	if _, err := binding.InspectRecovery(context.Background(), providerupgrade.ProviderOpenBao, req); err == nil {
 		t.Fatal("foreign native replacement accepted")
 	}

@@ -13,7 +13,7 @@ const digestB = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 func expected() []Desired {
 	return []Desired{
 		{Kind: SQL, Image: "postgres", Digest: digestB, Version: "18.1"},
-		{Kind: Secrets, Image: "openbao", Digest: digestB, Version: "2.7.1"},
+		{Kind: Secrets, Image: "openbao", Digest: digestB, Version: "2.7.3"},
 		{Kind: Identity, Image: "keycloak", Digest: digestB, Version: "26.8.0"},
 	}
 }
@@ -109,7 +109,7 @@ func TestProviderVersionComparisonFailsClosed(t *testing.T) {
 	}{
 		{"26.8.0", "26.7.1", true},
 		{"18.1", "17.9", true},
-		{"2.7.1", "2.7.1", false},
+		{"2.7.3", "2.7.3", false},
 		{"2.7", "2.7.0", false},
 		{"2.7.0", "2.8.0", false},
 		{"26.8.0-rc1", "26.8.0", true},

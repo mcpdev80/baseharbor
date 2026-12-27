@@ -89,9 +89,9 @@ func runQuadletExec(ctx context.Context, runtimeCommand, container, user string,
 
 const (
 	openBaoAdminService           = "openbao-admin"
-	openBaoFallbackImageReference = "docker.io/openbao/openbao:2.7.1"
-	openBaoFallbackImageID        = "8b664b4dd46db74a327e373f7b9581e39a1447b7d788b9b69f664896683c14d5"
-	openBaoFallbackImageDigest    = "sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf"
+	openBaoFallbackImageReference = "docker.io/openbao/openbao:2.7.3"
+	openBaoFallbackImageID        = "b9418c63e2185157d8ee8689a8a93265d5aadad677d6320156172bd42ad3b10b"
+	openBaoFallbackImageDigest    = "sha256:b9418c63e2185157d8ee8689a8a93265d5aadad677d6320156172bd42ad3b10b"
 )
 
 type openBaoContainerIdentity struct {
