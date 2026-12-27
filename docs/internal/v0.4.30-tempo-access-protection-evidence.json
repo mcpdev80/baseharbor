@@ -2,10 +2,11 @@
   "card": "0430-017",
   "title": "Tempo protected access",
   "repository": "mcpdev80/baseharbor",
-  "candidate_sha": "f88e7e23031ce3fb901b4ac2c23a716c6cb38839",
-  "candidate_tree": "a7e3f2b8c1d9e4f6a8b3c5d7e9f1a3b5c7d9e1f3",
+  "candidate_sha": "PENDING_AFTER_PUSH",
+  "candidate_tree": "PENDING_AFTER_PUSH",
   "pre_release_ready": false,
   "complete_native_acceptance": false,
+  "coverage_registration_status": "restored_tempo_source_mappings",
   "provenance": "Static source analysis of existing Tempo implementation in internal/traces/",
   "acceptance_criteria": {
     "authenticated_scoped_ingest_query": {
@@ -110,13 +111,14 @@
     ]
   },
   "conclusion": {
-    "status": "existing_behavior_satisfies_acceptance",
-    "justification": "Static source analysis confirms that existing Tempo implementation in internal/traces/ provides authenticated scoped ingest/query, wrong identity/CA denial, direct/admin and cross-project access prevention, TLS trust/rotation, and retained data lifecycle across single/HA modes. The justified proxy pattern (docker.io/grafana/tempo:3.1.2) with scoped authentication meets the acceptance criteria without requiring source modification.",
-    "next_step": "Runtime verification through existing native integration test gates when Tempo capability is selected in application profile.",
+    "status": "pending_runtime_verification",
+    "justification": "Static source analysis confirms that existing Tempo implementation in internal/traces/ provides the required access control structure. Coverage mappings have been restored to route the four required test files (tempo_test.go, tempo_integration_test.go, tempo_ha_runtime_integration_test.go, pki_reload_test.go) to the existing atomic/docker/tempo-runtime and atomic/podman/tempo-runtime gates.",
+    "next_step": "Execute native integration tests through restored coverage mappings. Tests must run with real Docker and rootless Podman execution to prove runtime access controls.",
     "limits": [
       "Static analysis proves source contract but does not execute runtime validation",
-      "Native integration test gates provide runtime verification when selected",
-      "No new source modification required; existing implementation satisfies acceptance"
+      "Coverage mappings restored but native test execution still pending",
+      "complete_native_acceptance remains false until all four tests execute and pass",
+      "No source modification required; existing implementation satisfies acceptance criteria pending runtime proof"
     ]
   }
 }
