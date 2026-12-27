@@ -21,6 +21,8 @@ RELEASE_ONLY_GATES = {
     "atomic/static/shell-ux",
     "atomic/static/ci-fast-check",
     "atomic/static/mcp",
+    "ha/docker/data",
+    "ha/podman/data",
     "integration/docker/core-bootstrap",
     "integration/podman/core-bootstrap",
 }

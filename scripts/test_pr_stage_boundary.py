@@ -123,6 +123,16 @@ class PRStageBoundaryTests(unittest.TestCase):
                           "atomic/static/mcp"],
                          result["deferred_integration_gates"])
 
+    def test_ha_data_groups_stay_required_for_release_qualification(self):
+        ha_data = ["ha/docker/data", "ha/podman/data"]
+        native = ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"]
+        self.plan["selected_gates"] = [*ha_data, *native]
+        result = stage.stage(self.plan)
+        self.assertEqual(native, result["selected_gates"])
+        self.assertEqual(ha_data, result["deferred_integration_gates"])
+        with self.assertRaisesRegex(ValueError, "unclassified gate"):
+            stage.stage({**self.plan, "selected_gates": ["ha/docker/unknown"]})
+
     def test_unknown_static_gate_still_fails_closed(self):
         self.plan["selected_gates"] = ["atomic/static/phantom"]
         with self.assertRaises(ValueError):
