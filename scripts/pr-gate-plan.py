@@ -2395,6 +2395,18 @@ STATIC_DEMO_FIXTURE_PATCH = {
 }
 
 
+# SDK v1.9.1 skips the typed return value for failed calls. These exact
+# adapters set the same payload explicitly and retain every selected check.
+MCP_SDK_ERROR_RESULT_PATCH = {
+    'cmd/baha/mcp.go': (
+        'e28fba2e4f5128f7e54549c9e694f1d470cece3d', 'fbc60505c635091da3905f1d92e902ed4cd75121'),
+    'cmd/baha/mcp_additional_read_tools.go': (
+        '43d62e6f8c2f998e1d62303372b7a05e4cdf06aa', 'c5e6d60f34435f022d8c105f359abdd4588cac2e'),
+    'cmd/baha/mcp_lifecycle_extra.go': (
+        'bb98a285fd10b2941de42849bf4860b2f4516da8', 'b1adee1c680f04f767a9d9f40868a07e0301ef04'),
+}
+
+
 def exact_cli_attachment_patch(diff, changed_statuses, repository):
     return exact_modified_blob_patch(diff, changed_statuses, repository, CLI_ATTACHMENT_PATCH)
 
@@ -3573,6 +3585,16 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp.go')
                 result['reasons'].append(
                     'The exact static fixture patch keeps the existing test-only and runtime checks.')
+            if (context_repository == 'mcpdev80/baseharbor' and context_target_branch == 'develop'
+                    and exact_modified_blob_patch(diff, changed_statuses, repository,
+                                                  MCP_SDK_ERROR_RESULT_PATCH)):
+                legacy_path_reasons.update(MIXED_REGISTRATION_UNRESOLVED + path
+                                           for path in MCP_SDK_ERROR_RESULT_PATCH)
+                validations = {row['id'] for row in result['required_validation_checks']}
+                result['required_validation_checks'].extend(
+                    row for row in CLI_PACKAGE_CHECKS + CLI_CHECKS if row['id'] not in validations)
+                result['reasons'].append(
+                    'The exact MCP SDK error adapter patch retains CLI and both native lifecycle checks.')
             if (context_repository == 'mcpdev80/baseharbor'
                     and supported_pr_target_branch(context_target_branch)
                     and local_stdio_startup_only(diff, changed_statuses, repository)):
