@@ -65,8 +65,9 @@ func runCoreOnlyBootstrapRuntimeWithHA(t *testing.T, role coreinstallation.Machi
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
+	var stateRoot string
 	if os.Getenv("BASEHARBOR_FINAL_BUG_ACCEPTANCE") == "1" {
-		t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+		stateRoot = t.TempDir()
 	}
 	// Bootstrap must begin without an installation identity. The ordinary target
 	// helper seeds a ready owner for managed-deployment tests, which makes a real
@@ -75,7 +76,7 @@ func runCoreOnlyBootstrapRuntimeWithHA(t *testing.T, role coreinstallation.Machi
 	if runtimeProvider == "" {
 		runtimeProvider = "docker"
 	}
-	target := configureIsolatedEmptyRuntimeTarget(t, isolatedTargetName(t), runtimeProvider)
+	target := configureIsolatedEmptyRuntimeTargetWithStateRoot(t, isolatedTargetName(t), runtimeProvider, stateRoot)
 	t.Chdir(t.TempDir()) // Deliberately no repository or application contract.
 	runtime, err := detectRuntimeForTarget(ctx, target)
 	if err != nil {

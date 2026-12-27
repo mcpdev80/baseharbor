@@ -94,8 +94,13 @@ func configureTestTargetEmpty(t *testing.T) deployment.ResolvedTarget {
 
 func configureIsolatedEmptyRuntimeTarget(t *testing.T, name, runtimeProvider string) deployment.ResolvedTarget {
 	t.Helper()
+	return configureIsolatedEmptyRuntimeTargetWithStateRoot(t, name, runtimeProvider, "")
+}
+
+func configureIsolatedEmptyRuntimeTargetWithStateRoot(t *testing.T, name, runtimeProvider, stateRoot string) deployment.ResolvedTarget {
+	t.Helper()
 	t.Setenv("BASEHARBOR_TARGET", "")
-	t.Setenv("BASEHARBOR_STATE_DIR", "")
+	t.Setenv("BASEHARBOR_STATE_DIR", stateRoot)
 	t.Setenv("BASEHARBOR_ENV", "")
 	dataHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dataHome)
