@@ -69,7 +69,9 @@ class RuntimeWorkflowRoutingTests(unittest.TestCase):
         text = WORKFLOW.read_text()
         block = text.split('    - name: Require candidate gate execution\n', 1)[1].split('\n    - ', 1)[0]
         self.assertIn("if: always() && inputs.candidate_artifact != ''", block)
-        self.assertIn('test -z "$REUSED_RUN"', block)
+        # Reuse path: when REUSED_RUN is set, evidence was already validated and we exit early.
+        self.assertIn('if [ -n "$REUSED_RUN" ]; then', block)
+        self.assertIn('exit 0', block)
         for gate_class in ('static', 'runtime', 'integration'):
             self.assertIn(f'{gate_class}) test "${gate_class.upper()}_GATE_OUTCOME" = success', block)
         self.assertIn('*) exit 1 ;;', block)
