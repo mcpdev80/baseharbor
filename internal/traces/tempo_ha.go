@@ -9,7 +9,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 )
 
-const redpandaImage = "docker.io/redpandadata/redpanda:v26.3.2"
+const redpandaImage = "docker.io/redpandadata/redpanda:v26.3.2@sha256:ba4172f2ca0b196344b96a41e0ce557ddd3fab46523b0724df313ab87886ecdd"
 
 func tempoHAConfig() string {
 	return `server:
