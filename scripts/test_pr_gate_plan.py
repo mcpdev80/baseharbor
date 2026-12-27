@@ -41,7 +41,19 @@ GATES = ['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
 REQ = {'releases': ['v0.4.26'],
        'gates': [{'id': g, 'required_for': ['v0.4.26']} for g in GATES]}
 REQ_CURRENT = json.loads((ROOT / 'release-requirements.json').read_text())
+MAP_27 = dict(MAP, release='v0.4.27')
 REQ_27 = dict(REQ_CURRENT, releases=['v0.4.27'])
+
+
+def read_with_coverage(coverage):
+    read_text = Path.read_text
+
+    def read(path, *args, **kwargs):
+        if path == ROOT / 'pr-gate-coverage.json':
+            return json.dumps(coverage)
+        return read_text(path, *args, **kwargs)
+
+    return read
 
 
 def diff(changes, broad=False):
@@ -2121,7 +2133,7 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
 
     def candidate(self, *, runtime_specific=True, path=None, component_id=None,
                   surfaces=None):
-        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        trusted = planner._base_catalog_document(self.trusted_base_sha(), ROOT)
         return {
             'schema': trusted['schema'],
             'release': trusted['release'],
@@ -2145,6 +2157,11 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
         trusted = json.loads(subprocess.check_output(
             ['git', '-C', str(ROOT), 'show', base + ':scripts/pr-gate-coverage.json'],
             text=True))
+        mapping, requirements = (
+            json.loads(subprocess.check_output(
+                ['git', '-C', str(ROOT), 'show', base + ':scripts/' + name], text=True))
+            for name in ('pr-gate-map-v1.json', 'release-requirements.json')
+        )
         trusted_rows = [row for row in trusted.get('components', [])
                         if isinstance(row, dict) and
                         (row.get('path') == self.PATH or
@@ -2163,7 +2180,7 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
             (fixture_root / 'validate-pr-gate-coverage.py').write_bytes(validator)
             with patch.object(planner, 'ROOT', fixture_root):
                 return planner.plan(
-                    self.trusted_diff(path or self.PATH), REQ_CURRENT, MAP,
+                    self.trusted_diff(path or self.PATH), requirements, mapping,
                     repository=ROOT, candidate_coverage=candidate)
 
     def test_trusted_replay_without_candidate_keeps_existing_docker_route(self):
@@ -2411,7 +2428,11 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
                     {'path': path, 'status': status}
                     for path, status in changes
                 ])
-                result = planner.plan(candidate_diff, REQ_27, MAP)
+                trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+                trusted['release'] = MAP_27['release']
+                with patch.object(planner.Path, 'read_text', autospec=True,
+                                  side_effect=read_with_coverage(trusted)):
+                    result = planner.plan(candidate_diff, REQ_27, MAP_27)
                 self.assertEqual('resolved', result['coverage_status'], result)
                 self.assertFalse(result['unresolved_coverage'], result)
                 self.assertEqual(expected_gates, set(result['selected_gates']), result)
@@ -3856,8 +3877,6 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                              candidate_native_minima={**trusted_minima, new_path: []})
 
     def test_1860_forward_registered_workload_recovery_test_keeps_trusted_routes(self):
-        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
-        mapping = json.loads((ROOT / 'pr-gate-map-v1.json').read_text())
         source_path = 'internal/applicationbackup/recovery_manifest_workload_test.go'
         source_id = 'source.internal_applicationbackup_recovery_manifest_workload_test_go'
         new_row = {
@@ -3898,6 +3917,8 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
             git('config', 'user.name', 'candidate fixture')
             git('config', 'user.email', 'candidate@example.invalid')
             trusted = json.loads(git('show', f'{base}:scripts/pr-gate-coverage.json'))
+            mapping = json.loads(git('show', f'{base}:scripts/pr-gate-map-v1.json'))
+            requirements = json.loads(git('show', f'{base}:scripts/release-requirements.json'))
             existing_rows = [row for row in trusted['components']
                              if row.get('path') == source_path]
             self.assertLessEqual(len(existing_rows), 1, existing_rows)
@@ -5218,6 +5239,8 @@ class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
         base = self.trusted_base_sha()
         self.base = base
         self.trusted = json.loads(self.base_document(base, 'pr-gate-coverage.json'))
+        self.mapping = json.loads(self.base_document(base, 'pr-gate-map-v1.json'))
+        self.requirements = json.loads(self.base_document(base, 'release-requirements.json'))
         # Model the catalog before admission, including when the base already
         # contains these two source registrations after the merge.
         admitted_ids = {
@@ -5310,7 +5333,7 @@ class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
         document['head_sha'] = head_sha or subprocess.check_output(
             ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
         with patch.object(planner, 'ROOT', repository):
-            return planner.plan(document, requirements or REQ_CURRENT, MAP,
+            return planner.plan(document, requirements or self.requirements, self.mapping,
                                 repository=str(ROOT), candidate_coverage=candidate,
                                 candidate_native_minima=approved)
 
