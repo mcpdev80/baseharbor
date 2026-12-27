@@ -82,11 +82,18 @@ func assertActualLokiConsumerLine(t *testing.T, ctx context.Context, m applicati
 	probe, _ := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/loki/api/v1/query_range?"+values.Encode(), nil)
 	probe.Host = policy.ServerName
 	denied, probeErr := anonymous.Do(probe)
-	if probeErr == nil {
-		denied.Body.Close()
-		if denied.StatusCode < 400 {
-			t.Fatal("managed log receiver accepted anonymous access")
-		}
+	if probeErr != nil {
+		// CRITICAL: TLS handshake errors are NOT proof of HTTP-layer rejection.
+		// The test must verify that we receive an HTTP 4xx response, not just a connection failure.
+		t.Fatalf("anonymous request failed at transport layer (not proof of HTTP rejection): %v\n"+
+			"Expected: HTTP 4xx response proving the receiver enforces authentication at the HTTP layer\n"+
+			"Actual: TLS/network error, which could be caused by firewall, DNS, or certificate issues", probeErr)
+	}
+	defer denied.Body.Close()
+	if denied.StatusCode < 400 || denied.StatusCode >= 500 {
+		t.Fatalf("managed Loki receiver did not reject anonymous access\n"+
+			"Expected: HTTP 4xx (authentication/authorization failure)\n"+
+			"Actual: HTTP %d", denied.StatusCode)
 	}
 	for _, stream := range payload.Data.Result {
 		for _, value := range stream.Values {

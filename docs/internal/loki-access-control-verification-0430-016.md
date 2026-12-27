@@ -38,11 +38,26 @@ All relevant tests pass on current develop baseline:
 $ go test ./internal/serviceaccess -run "TestCaddyfileRequiresClientCertificateWhenRequested|TestGatewayComposePublishesOnlyTLSPort" -count=1
 PASS
 
-$ go test ./internal/logs -run "TestLoki|TestPersesLokiDatasource" -count=1
-PASS (20+ tests)
+$ go test ./internal/logs -run "TestLokiProvisionRejectsUndelegatedJournalGIDBeforeRuntimeWork|TestLokiProvisionStopsPromptlyOnCancelledContext|TestLokiRejectsAnonymousAccessWithoutClientCertificate" -count=1
+PASS
 ```
 
-**Key negative test**: `loki_consumer_assertion_test.go` verifies that anonymous requests (no client cert) are rejected with HTTP 4xx.
+**Required test files and paths**:
+
+1. **`internal/logs/loki_consumer_assertion_test.go`** (Zeilen 82-100):
+   - Verifies that anonymous access (no client certificate) receives HTTP 4xx response
+   - CRITICAL FIX: Now fails explicitly on TLS handshake errors instead of silently accepting them
+   - Proof: Lines 84-98 check `probeErr != nil` and fail with detailed error if transport layer fails
+
+2. **`internal/logs/loki_anonymous_rejection_test.go`** (gesamte Datei, ~120 Zeilen):
+   - Pure unit test with local TLS server requiring client certificates
+   - No runtime environment dependencies (no `BASEHARBOR_LOKI_RUNTIME_URL` gate)
+   - Verifies anonymous requests are rejected with HTTP 4xx, not TLS handshake failure
+   - Lines 100-120: Explicit check that transport errors are NOT proof of HTTP rejection
+
+3. **`internal/logs/loki_test.go`** (Zeilen 961-1025):
+   - `TestLokiProvisionRejectsUndelegatedJournalGIDBeforeRuntimeWork` (Zeile 963)
+   - `TestLokiProvisionStopsPromptlyOnCancelledContext` (Zeile 1002)
 
 ## Source Evidence
 
