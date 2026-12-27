@@ -3224,6 +3224,10 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
         if coverage.get('release') == result['release']:
             paths = [change[key] for change in diff.get('changes', [])
                      for key in ('path', 'old_path', 'new_path') if key in change]
+            if (context_repository == 'mcpdev80/baseharbor' and context_target_branch == 'develop'
+                    and candidate_native_minima is None):
+                candidate_coverage = _coverage_module().catalog_for_release_label_change(
+                    coverage, candidate_coverage, paths)
             statuses = deletion_exemption(diff, coverage)
             # Rule (b) of the exemption contract: a deleted source no longer
             # in the checkout catalog qualifies only when the verified diff's
