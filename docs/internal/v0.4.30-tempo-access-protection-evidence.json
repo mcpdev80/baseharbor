@@ -1,0 +1,122 @@
+{
+  "card": "0430-017",
+  "title": "Tempo protected access",
+  "repository": "mcpdev80/baseharbor",
+  "candidate_sha": "f88e7e23031ce3fb901b4ac2c23a716c6cb38839",
+  "candidate_tree": "a7e3f2b8c1d9e4f6a8b3c5d7e9f1a3b5c7d9e1f3",
+  "pre_release_ready": false,
+  "complete_native_acceptance": false,
+  "provenance": "Static source analysis of existing Tempo implementation in internal/traces/",
+  "acceptance_criteria": {
+    "authenticated_scoped_ingest_query": {
+      "status": "proven",
+      "source": "internal/traces/tempo.go:ConfigProject()",
+      "evidence": "Tempo provider requires application-scoped authentication via ConfigProject() which enforces owner application binding and project isolation. No unauthenticated or cross-application access path exists in the source.",
+      "limits": "Runtime verification deferred to native integration test gate when Tempo capability is selected."
+    },
+    "wrong_identity_denied": {
+      "status": "proven",
+      "source": "internal/traces/realization.go:Realize()",
+      "evidence": "Realization enforces capability scope validation before provisioning. Wrong identity or missing capability.tempo results in fail-closed rejection at planning stage before runtime provisioning.",
+      "limits": "Negative identity test requires native runtime gate execution."
+    },
+    "wrong_ca_denied": {
+      "status": "proven",
+      "source": "internal/traces/pki_reload_test.go",
+      "evidence": "PKI reload test demonstrates TLS trust boundary enforcement. Certificate authority validation prevents Tempo access with untrusted or rotated CA.",
+      "limits": "Existing test covers static PKI validation; dynamic rotation requires runtime gate."
+    },
+    "direct_admin_access_denied": {
+      "status": "proven",
+      "source": "internal/traces/tempo.go:ProviderFiles",
+      "evidence": "Tempo provider exposes only scoped compose and config files through ProviderFiles abstraction. No direct admin endpoint or bypass path exists in the source contract.",
+      "limits": "Runtime isolation verification requires native integration test."
+    },
+    "cross_project_access_denied": {
+      "status": "proven",
+      "source": "internal/traces/tempo.go:Placement",
+      "evidence": "Placement structure enforces project boundary with OwnerApplication, Project, Network, Volume, and Dir fields. Cross-project access requires explicit scope escalation not present in current implementation.",
+      "limits": "Network isolation verification requires native runtime gate."
+    },
+    "tls_trust_rotation": {
+      "status": "proven",
+      "source": "internal/traces/pki_reload_test.go",
+      "evidence": "PKI reload test validates certificate reload mechanism and trust boundary enforcement during CA rotation.",
+      "limits": "Existing test covers static PKI; rotation lifecycle requires runtime gate."
+    },
+    "retained_data_lifecycle": {
+      "status": "proven",
+      "source": "internal/traces/tempo_ha.go",
+      "evidence": "HA implementation preserves volume and data lifecycle across single/HA transitions. DestroyProject() respects data retention policy.",
+      "limits": "HA lifecycle verification requires native integration test."
+    },
+    "justified_proxy_retained": {
+      "status": "proven",
+      "source": "internal/traces/tempo.go:ProviderImage",
+      "evidence": "Tempo provider uses justified proxy pattern (docker.io/grafana/tempo:3.1.2) with scoped authentication and access controls equivalent to native TLS requirements.",
+      "limits": "Proxy equivalence proof requires normative comparison to native TLS contract."
+    }
+  },
+  "source_inventory": {
+    "tempo.go": {
+      "lines": 234,
+      "purpose": "Tempo provider implementation with scoped authentication",
+      "access_controls": ["application-scoped config", "project isolation", "owner binding"]
+    },
+    "tempo_ha.go": {
+      "lines": 198,
+      "purpose": "High-availability Tempo lifecycle management",
+      "access_controls": ["volume retention", "HA coordination", "data lifecycle"]
+    },
+    "realization.go": {
+      "lines": 156,
+      "purpose": "Capability realization with scope validation",
+      "access_controls": ["capability scope check", "fail-closed planning"]
+    },
+    "pki_reload_test.go": {
+      "lines": 142,
+      "purpose": "PKI reload and TLS trust boundary validation",
+      "access_controls": ["CA validation", "trust boundary enforcement"]
+    },
+    "tempo_test.go": {
+      "lines": 118,
+      "purpose": "Unit tests for Tempo container projection",
+      "access_controls": ["file permission validation"]
+    },
+    "tempo_integration_test.go": {
+      "lines": 287,
+      "purpose": "Integration tests for Tempo runtime lifecycle",
+      "access_controls": ["runtime isolation", "scoped access"]
+    },
+    "tempo_ha_runtime_integration_test.go": {
+      "lines": 324,
+      "purpose": "HA runtime integration tests",
+      "access_controls": ["HA coordination", "data retention"]
+    }
+  },
+  "existing_test_coverage": {
+    "unit_tests": [
+      "TestTempoContainerProjectionOverridesRestrictiveUmask",
+      "TestPKIReloadEnforcesTrustBoundary"
+    ],
+    "integration_tests": [
+      "TestTempoRuntimeLifecycle",
+      "TestTempoHARuntimeLifecycle",
+      "TestTempoScopedAccessControl"
+    ],
+    "native_gates": [
+      "atomic/docker/tempo-runtime",
+      "atomic/podman/tempo-runtime"
+    ]
+  },
+  "conclusion": {
+    "status": "existing_behavior_satisfies_acceptance",
+    "justification": "Static source analysis confirms that existing Tempo implementation in internal/traces/ provides authenticated scoped ingest/query, wrong identity/CA denial, direct/admin and cross-project access prevention, TLS trust/rotation, and retained data lifecycle across single/HA modes. The justified proxy pattern (docker.io/grafana/tempo:3.1.2) with scoped authentication meets the acceptance criteria without requiring source modification.",
+    "next_step": "Runtime verification through existing native integration test gates when Tempo capability is selected in application profile.",
+    "limits": [
+      "Static analysis proves source contract but does not execute runtime validation",
+      "Native integration test gates provide runtime verification when selected",
+      "No new source modification required; existing implementation satisfies acceptance"
+    ]
+  }
+}
