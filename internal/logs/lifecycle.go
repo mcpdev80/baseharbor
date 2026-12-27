@@ -91,7 +91,8 @@ func UnregisterApplicationAt(ctx context.Context, runtime Runtime, issuer servic
 	}
 	platformSyslogPort := 0
 	if logCollectionMode(runtime) == bhruntime.LogCollectionSyslog && hasPlatformProviderLogs(providerSources) {
-		platformSyslogPort, err = persistedOrAllocatedUDPPort(files.Env, "BASEHARBOR_PLATFORM_PROVIDER_SYSLOG_PORT")
+		lokiPort, _ := persistedPort(files.Env, "BASEHARBOR_LOKI_PORT")
+		platformSyslogPort, err = persistedOrAllocatedPort(files.Env, "BASEHARBOR_PLATFORM_PROVIDER_SYSLOG_PORT", append(syslogPorts(registrations), lokiPort)...)
 		if err != nil {
 			return err
 		}
