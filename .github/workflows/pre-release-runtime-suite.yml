@@ -134,6 +134,9 @@ jobs:
     - name: Install verified ORAS for Core bootstrap
       if: inputs.reuse_from == '' && inputs.runtime != 'static'
       run: bash scripts/ci-install-oras.sh
+    - name: Install Caddy for PKI rotation tests
+      if: inputs.reuse_from == '' && inputs.runtime != 'static' && inputs.gate == 'tempo-runtime'
+      run: bash scripts/ci-install-caddy.sh
     - name: Resolve candidate SHA
       if: inputs.reuse_from == ''
       id: candidate
@@ -772,8 +775,22 @@ jobs:
               run_provider_tests ./internal/logs TestManagedLokiIngestsRealComposeWorkloadLogs
             ;;
           tempo-runtime)
-            BASEHARBOR_TRACES_INTEGRATION=1 \
-              run_provider_tests ./internal/traces TestManagedTempoReceivesVerificationTraceThroughCollector
+            export BASEHARBOR_TRACES_INTEGRATION=1
+            export BASEHARBOR_TEMPO_HA_ACCEPTANCE=1
+            export BASEHARBOR_PROVIDER_TOPOLOGY_ACCEPTANCE=1
+            export BASEHARBOR_TEST_CADDY_BINARY="$RUNNER_TEMP/caddy"
+            run_provider_tests ./internal/traces TestManagedTempoReceivesVerificationTraceThroughCollector \
+              TestTempoHARuntimeFailoverAcceptanceInCI TestTempoComponentOverrideRuntimeAcceptanceInCI
+            # Run PKI rotation test separately (needs Caddy binary from install step)
+            go test -p 1 ./internal/traces -count=1 -run '^TestTempoPKIRotationReloadsNativeGatewayTrust$' -v | tee "$RUNNER_TEMP/pki-rotation.log"
+            grep -Eq "^--- PASS: TestTempoPKIRotationReloadsNativeGatewayTrust([[:space:]]|$)" "$RUNNER_TEMP/pki-rotation.log"
+            # Run negative security tests
+            go test -p 1 ./internal/traces -count=1 -run '^TestTempoWrongIdentityDenied$' -v | tee "$RUNNER_TEMP/negative-identity.log"
+            grep -Eq "^--- PASS: TestTempoWrongIdentityDenied([[:space:]]|$)" "$RUNNER_TEMP/negative-identity.log"
+            go test -p 1 ./internal/traces -count=1 -run '^TestTempoWrongCADenied$' -v | tee "$RUNNER_TEMP/negative-ca.log"
+            grep -Eq "^--- PASS: TestTempoWrongCADenied([[:space:]]|$)" "$RUNNER_TEMP/negative-ca.log"
+            go test -p 1 ./internal/traces -count=1 -run '^TestTempoCrossProjectAccessDenied$' -v | tee "$RUNNER_TEMP/cross-project.log"
+            grep -Eq "^--- PASS: TestTempoCrossProjectAccessDenied([[:space:]]|$)" "$RUNNER_TEMP/cross-project.log"
             ;;
           *)
             echo "Unsupported provider integration gate: $GATE" >&2

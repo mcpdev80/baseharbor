@@ -1538,6 +1538,80 @@
       ]
     },
     {
+      "id": "source.internal.traces.tempo.go",
+      "path": "internal/traces/tempo.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.tempo",
+        "gate.tempo-runtime"
+      ]
+    },
+    {
+      "id": "source.internal.traces.tempo_ha.go",
+      "path": "internal/traces/tempo_ha.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.tempo",
+        "gate.tempo-runtime"
+      ]
+    },
+    {
+      "id": "source.internal.traces.realization.go",
+      "path": "internal/traces/realization.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.tempo",
+        "gate.tempo-runtime"
+      ]
+    },
+    {
+      "id": "source.internal.traces.tempo_test.go",
+      "path": "internal/traces/tempo_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.tempo",
+        "gate.tempo-runtime"
+      ],
+      "required_test_names": [
+        "TestTempoContainerProjectionOverridesRestrictiveUmask",
+        "TestTempoConfigUsesExplicitOTLPAndLocalStorage"
+      ]
+    },
+    {
+      "id": "source.internal_traces_tempo_integration_test_go",
+      "path": "internal/traces/tempo_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.tempo",
+        "gate.tempo-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_traces_tempo_ha_runtime_integration_test_go",
+      "path": "internal/traces/tempo_ha_runtime_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.tempo",
+        "gate.tempo-runtime"
+      ],
+      "required_test_names": [
+        "TestTempoHARuntimeFailoverAcceptanceInCI",
+        "TestTempoComponentOverrideRuntimeAcceptanceInCI"
+      ]
+    },
+    {
+      "id": "source.internal.traces.pki_reload_test.go",
+      "path": "internal/traces/pki_reload_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.tempo",
+        "gate.tempo-runtime"
+      ],
+      "required_test_names": [
+        "TestTempoPKIRotationReloadsNativeGatewayTrust"
+      ]
+    },
+    {
       "id": "source.internal.traces.perses_trace_views_go",
       "path": "internal/traces/perses_trace_views.go",
       "surfaces": [
