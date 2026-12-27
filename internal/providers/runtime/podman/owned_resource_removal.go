@@ -9,22 +9,41 @@ import (
 )
 
 func (p PodmanProvider) DestroyOwnedProjectResources(ctx context.Context, project string, resources []ProjectResource) error {
-	if p.machine != nil && len(resources) > 0 {
-		return p.destroyMachineOwnedProjectResources(p.quadletContext(ctx), project, resources)
+	if len(resources) == 0 {
+		return nil
 	}
-	return p.removeOwnedProjectResources(ctx, project, resources, true)
+	return p.destroyOwnedQuadletProjectResources(p.quadletContext(ctx), project, resources)
 }
 
-// ListProjectResourcesForDestroy includes verified guest boot owners even
-// when their native objects are already absent after an interrupted destroy.
+const quadletUnitResourceKind = "quadlet-unit"
+
+// ListProjectResourcesForDestroy includes verified boot owners even
+// when their native objects are absent. On Linux, report a definition-only
+// owner as a unit so consumers of the native inventory can inspect its objects.
 func (p PodmanProvider) ListProjectResourcesForDestroy(ctx context.Context, project string) ([]ProjectResource, error) {
 	resources, err := p.ListOwnedProjectResources(ctx, project)
-	if err != nil || p.machine == nil {
+	if err != nil {
 		return resources, err
 	}
-	definitions, err := p.machineResourceDefinitions(p.quadletContext(ctx), project)
+	definitions, err := p.ownedQuadletDefinitions(p.quadletContext(ctx), project)
 	if err != nil {
 		return nil, err
+	}
+	if p.machine == nil {
+		selected, err := selectMachineResourceDefinitions(project, definitions, resources)
+		if err != nil {
+			return nil, err
+		}
+		nativeUnits := make(map[string]bool, len(selected))
+		for _, definition := range selected {
+			nativeUnits[definition.unit.path] = true
+		}
+		for _, definition := range definitions {
+			if !nativeUnits[definition.unit.path] {
+				resources = append(resources, definition.unitResource())
+			}
+		}
+		return resources, nil
 	}
 	inventory := make(map[ProjectResource]bool, len(resources))
 	for _, resource := range resources {
@@ -116,7 +135,7 @@ func (p PodmanProvider) removeOwnedProjectResourcesWithUnits(ctx context.Context
 			continue
 		}
 		if expectedUnits != nil && expectedUnits[resource.Name] != unit {
-			return errors.New("selected container claims an unverified Podman Machine Quadlet service unit")
+			return errors.New("selected container claims an unverified Podman Quadlet service unit")
 		}
 		if !deleteAnonymousVolumes {
 			expected := strings.TrimSuffix(resource.Name, "-1") + ".service"

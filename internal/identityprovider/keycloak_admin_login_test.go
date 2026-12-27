@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -37,6 +38,52 @@ func TestKeycloakAdminLoginRecoversFromDatabaseReloadErrors(t *testing.T) {
 			admin, err := driver.adminClient(ctx)
 			if err != nil || admin.token != "ready" || attempts != 2 {
 				t.Fatalf("admin=%v err=%v attempts=%d", admin, err, attempts)
+			}
+		})
+	}
+}
+
+func TestKeycloakAdminLoginRetriesOnlyItsOwnAttemptTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		deadline time.Duration
+		want     int32
+	}{
+		{name: "attempt timeout", deadline: 9 * time.Second, want: 2},
+		{name: "caller timeout", deadline: time.Second, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			finished := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					w.Write([]byte(`{}`))
+					return
+				}
+				if attempts.Add(1) == 1 {
+					select {
+					case <-r.Context().Done():
+					case <-finished:
+					}
+					return
+				}
+				w.Write([]byte(`{"access_token":"ready"}`))
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(func() { close(finished) })
+			driver := &KeycloakDriver{instance: KeycloakInstance{AdminBaseURL: server.URL, AdminHTTPClient: server.Client()}}
+			ctx, cancel := context.WithTimeout(t.Context(), tc.deadline)
+			defer cancel()
+			admin, err := driver.adminClient(ctx)
+			if tc.want == 1 {
+				if !errors.Is(err, context.DeadlineExceeded) || admin != nil {
+					t.Fatalf("expected caller deadline, got %v", err)
+				}
+			} else if err != nil || admin == nil || admin.token != "ready" {
+				t.Fatalf("admin login did not recover from the timed-out attempt: %v", err)
+			}
+			if got := attempts.Load(); got != tc.want {
+				t.Fatalf("token calls = %d, want %d", got, tc.want)
 			}
 		})
 	}

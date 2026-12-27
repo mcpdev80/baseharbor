@@ -19,6 +19,19 @@ type RequiredSecretStatus struct {
 	Category  string
 }
 
+// CheckApplicationScopeAndRequiredSecrets proves scoped write, read and cleanup
+// access and uses that same application login to check the required secrets.
+func CheckApplicationScopeAndRequiredSecrets(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath string, required []string) ([]RequiredSecretStatus, error) {
+	token, err := checkApplicationScope(ctx, executor, files, identity, credentialsPath)
+	if err != nil || len(required) == 0 {
+		return nil, err
+	}
+	if _, _, err := verifyCurrentApplicationScopeOwnership(ctx, executor, files, identity, false); err != nil {
+		return nil, err
+	}
+	return inspectRequiredApplicationSecretsWithToken(ctx, executor, files, token, identity, required)
+}
+
 func InspectRequiredApplicationSecrets(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath string, required []string) ([]RequiredSecretStatus, error) {
 	if len(required) == 0 {
 		return nil, nil
@@ -34,6 +47,10 @@ func InspectRequiredApplicationSecrets(ctx context.Context, executor Executor, f
 	if err != nil {
 		return nil, err
 	}
+	return inspectRequiredApplicationSecretsWithToken(ctx, executor, files, token, identity, required)
+}
+
+func inspectRequiredApplicationSecretsWithToken(ctx context.Context, executor Executor, files bhruntime.Files, token string, identity ApplicationIdentity, required []string) ([]RequiredSecretStatus, error) {
 	keys, err := listApplicationSecretKeysWithToken(ctx, executor, files, token, identity)
 	if err != nil {
 		return nil, err

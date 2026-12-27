@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// Run every ownership observation on the selected Linux guest. Read only a
+// Run every ownership observation in the selected Linux runtime. Read only a
 // bounded, regular owner definition and verify the actual open file through
 // its descriptor. Return the parent and inode identity plus the exact bytes.
 const machineQuadletFileWitness = `
@@ -49,7 +49,7 @@ func (p Provider) retireMachineQuadletContainers(ctx context.Context, project st
 			return err
 		}
 	}
-	definitions, err := p.machineResourceDefinitions(ctx, project)
+	definitions, err := p.ownedQuadletDefinitions(ctx, project)
 	if err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func (p Provider) retireMachineQuadletContainers(ctx context.Context, project st
 			return err
 		}
 	}
-	return p.removeSelectedMachineDefinitions(ctx, resources, selected, len(resources) > 0)
+	return p.removeSelectedMachineDefinitions(ctx, project, resources, selected, len(resources) > 0)
 }
 
 func (p Provider) removeMachineQuadletDefinition(ctx context.Context, definition machineQuadletDefinition) error {
@@ -83,24 +83,28 @@ digest=$(sha256sum <&3)
 [ "${digest%% *}" = "$3" ] && verify_witness || exit 45
 rm -- "$unit"
 `
-	_, err := p.executor.RunCommand(ctx, "/bin/sh", []string{"-ec", remove, "baha-retire-unit-owner", definition.path, definition.witness, fmt.Sprintf("%x", definition.digest)}, nil, nil)
+	_, err := quadletExecutor(p.quadletContext(ctx)).RunCommand(ctx, "/bin/sh", []string{"-ec", remove, "baha-retire-unit-owner", definition.path, definition.witness, fmt.Sprintf("%x", definition.digest)}, nil, nil)
 	if err != nil {
 		var command *CommandError
 		if errors.As(err, &command) && (command.ExitCode == machineUnitMissingExitCode || command.ExitCode == 45) {
-			return fmt.Errorf("Podman Machine unit owner changed before removal: %w", ErrResourceOwnership)
+			return fmt.Errorf("Podman Quadlet unit owner changed before removal: %w", ErrResourceOwnership)
 		}
-		return fmt.Errorf("retire owned Podman Machine unit: %w", err)
+		return fmt.Errorf("retire owned Podman Quadlet unit: %w", err)
 	}
 	return nil
 }
 
-// machineResourceDefinition is a primary guest unit and its ancillary files.
+// machineResourceDefinition is a primary Quadlet unit and its ancillary files.
 // The ancillary files can be removed only through the verified primary unit.
 type machineResourceDefinition struct {
 	resource   ProjectResource
 	service    string
 	unit       machineQuadletDefinition
 	dependents []machineQuadletDefinition
+}
+
+func (d machineResourceDefinition) unitResource() ProjectResource {
+	return ProjectResource{Kind: quadletUnitResourceKind, Name: filepath.Base(d.unit.path)}
 }
 
 type machineQuadletSnapshot struct {
@@ -136,9 +140,9 @@ done
 			}
 			args = append(args, filepath.Join(dir, name))
 		}
-		response, err := p.executor.RunCommand(ctx, "/bin/sh", args, nil, nil)
+		response, err := quadletExecutor(p.quadletContext(ctx)).RunCommand(ctx, "/bin/sh", args, nil, nil)
 		if err != nil {
-			return nil, fmt.Errorf("observe Podman Machine unit files: %w", err)
+			return nil, fmt.Errorf("observe Podman Quadlet unit files: %w", err)
 		}
 		rows := strings.Split(strings.TrimSuffix(response, "\n"), "\n")
 		if len(rows) != len(batch) {
@@ -163,11 +167,11 @@ done
 	return out, nil
 }
 
-func (p Provider) machineResourceDefinitions(ctx context.Context, project string) ([]machineResourceDefinition, error) {
+func (p Provider) ownedQuadletDefinitions(ctx context.Context, project string) ([]machineResourceDefinition, error) {
 	if project == "" || sanitizeQuadletName(project) != project {
 		return nil, ErrResourceOwnership
 	}
-	dir, err := p.executor.UnitDir()
+	dir, err := quadletExecutor(ctx).UnitDir()
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +305,7 @@ func selectMachineResourceDefinitions(project string, definitions []machineResou
 	for _, resource := range wanted {
 		for _, definition := range definitions {
 			ordinal := definition.service != "" && resource.Kind == "container" && resource.Name == project+"-"+definition.service+"-1"
-			if resource != definition.resource && !ordinal {
+			if resource != definition.resource && resource != definition.unitResource() && !ordinal {
 				continue
 			}
 			if previous, found := selected[resource]; found && previous.unit != definition.unit {
@@ -313,8 +317,8 @@ func selectMachineResourceDefinitions(project string, definitions []machineResou
 	return selected, nil
 }
 
-func (p Provider) destroyMachineOwnedProjectResources(ctx context.Context, project string, resources []ProjectResource) error {
-	definitions, err := p.machineResourceDefinitions(ctx, project)
+func (p Provider) destroyOwnedQuadletProjectResources(ctx context.Context, project string, resources []ProjectResource) error {
+	definitions, err := p.ownedQuadletDefinitions(ctx, project)
 	if err != nil {
 		return err
 	}
@@ -323,33 +327,63 @@ func (p Provider) destroyMachineOwnedProjectResources(ctx context.Context, proje
 		return err
 	}
 	units := make(map[string]string, len(selected))
+	var native []ProjectResource
+	var unitOnly []ProjectResource
+	for _, resource := range resources {
+		if resource.Kind != quadletUnitResourceKind {
+			native = append(native, resource)
+		} else if definition, ok := selected[resource]; ok {
+			unitOnly = append(unitOnly, definition.resource)
+		}
+	}
+	live, err := p.InspectProjectResources(ctx, project, unitOnly)
+	if err != nil {
+		return err
+	}
+	if len(live) != 0 {
+		return fmt.Errorf("selected Podman boot definition now has a native resource: %w", ErrResourceOwnership)
+	}
 	for resource, definition := range selected {
 		if resource.Kind == "container" {
+			if p.machine == nil {
+				if _, err := verifyLocalQuadletUnitOwner(ctx, definition.unit.path); err != nil {
+					return err
+				}
+			}
 			units[resource.Name] = quadletUnitForFile(filepath.Base(definition.unit.path))
 		}
 	}
-	if err := p.removeOwnedProjectResourcesWithUnits(ctx, project, resources, true, units); err != nil {
+	if err := p.removeOwnedProjectResourcesWithUnits(ctx, project, native, true, units); err != nil {
 		return err
 	}
-	remaining, err := p.InspectProjectResources(ctx, project, resources)
+	remaining, err := p.InspectProjectResources(ctx, project, native)
 	if err != nil {
 		return err
 	}
 	for _, resource := range remaining {
 		if resource.Kind != "network" {
-			return fmt.Errorf("verify destroyed Podman Machine resource %s %s: %w", resource.Kind, resource.Name, ErrResourceOwnership)
+			return fmt.Errorf("verify destroyed Podman resource %s %s: %w", resource.Kind, resource.Name, ErrResourceOwnership)
 		}
 		delete(selected, resource)
 	}
-	return p.removeSelectedMachineDefinitions(ctx, resources, selected, len(resources) != 0)
+	return p.removeSelectedMachineDefinitions(ctx, project, resources, selected, len(resources) != 0)
 }
 
-func (p Provider) removeSelectedMachineDefinitions(ctx context.Context, resources []ProjectResource, selected map[ProjectResource]machineResourceDefinition, reload bool) error {
+func (p Provider) removeSelectedMachineDefinitions(ctx context.Context, project string, resources []ProjectResource, selected map[ProjectResource]machineResourceDefinition, reload bool) error {
 	removed := map[string]bool{}
 	for _, resource := range resources {
 		definition, ok := selected[resource]
 		if !ok || removed[definition.unit.path] {
 			continue
+		}
+		if resource.Kind == quadletUnitResourceKind {
+			live, err := p.InspectProjectResources(ctx, project, []ProjectResource{definition.resource})
+			if err != nil {
+				return err
+			}
+			if len(live) != 0 {
+				return fmt.Errorf("selected Podman boot definition now has a native resource: %w", ErrResourceOwnership)
+			}
 		}
 		if err := p.removeMachineResourceDefinition(ctx, definition); err != nil {
 			return err
@@ -380,6 +414,11 @@ func (p Provider) removeMachineResourceDefinition(ctx context.Context, definitio
 			return ErrResourceOwnership
 		}
 	}
+	if p.machine == nil && definition.resource.Kind == "container" {
+		if err := stopLocalQuadletOwner(ctx, definition.unit.path); err != nil {
+			return err
+		}
+	}
 	for _, file := range files {
 		if err := p.removeMachineQuadletDefinition(ctx, file); err != nil {
 			return err
@@ -388,15 +427,37 @@ func (p Provider) removeMachineResourceDefinition(ctx context.Context, definitio
 	return nil
 }
 
+func stopLocalQuadletOwner(ctx context.Context, path string) error {
+	loaded, err := verifyLocalQuadletUnitOwner(ctx, path)
+	if err != nil || !loaded {
+		return err
+	}
+	_, err = quadletSystemctlBlocking(ctx, nil, "stop", quadletUnitForFile(filepath.Base(path)))
+	return err
+}
+
+func verifyLocalQuadletUnitOwner(ctx context.Context, path string) (bool, error) {
+	unit := quadletUnitForFile(filepath.Base(path))
+	properties, err := quadletSystemctlBlocking(ctx, nil, "show", "--property=LoadState", "--property=SourcePath", unit)
+	if err != nil {
+		return false, err
+	}
+	load := quadletDirectiveValue(properties, "LoadState")
+	if load == "not-found" {
+		return false, nil
+	}
+	if load != "loaded" || quadletDirectiveValue(properties, "SourcePath") != path {
+		return false, fmt.Errorf("selected Podman service has a different boot definition: %w", ErrResourceOwnership)
+	}
+	return true, nil
+}
+
 // RemoveAbsentOwnedProjectUnitFiles closes a destroy attempt after all
 // application modules have detached. A live resource or a foreign collision
 // cannot be removed by this file-only sweep.
 func (p Provider) RemoveAbsentOwnedProjectUnitFiles(ctx context.Context, project string) error {
-	if p.machine == nil {
-		return nil
-	}
 	ctx = p.quadletContext(ctx)
-	definitions, err := p.machineResourceDefinitions(ctx, project)
+	definitions, err := p.ownedQuadletDefinitions(ctx, project)
 	if err != nil || len(definitions) == 0 {
 		return err
 	}
@@ -415,5 +476,5 @@ func (p Provider) RemoveAbsentOwnedProjectUnitFiles(ctx context.Context, project
 	for _, resource := range live {
 		delete(selected, resource)
 	}
-	return p.removeSelectedMachineDefinitions(ctx, resources, selected, len(selected) != 0)
+	return p.removeSelectedMachineDefinitions(ctx, project, resources, selected, len(selected) != 0)
 }

@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Retire verified application-only Secrets projections after the last consumer without disturbing active Core installations or sibling consumers.
 - Include the verified development gateway port in the URL from `baha app open`.
 - Reconcile native Compose inventory when an owned resource disappears during cleanup while keeping strict identity and ownership checks on Docker and Podman.
+- Remove verified Linux Podman Quadlet definitions when their owned application resources are destroyed.
 - Preserve backend readiness diagnostics before workload cleanup and restore Docker engine preflight on an empty host.
 - Use qualified image references for noninteractive Podman Valkey and repository workload probes.
 

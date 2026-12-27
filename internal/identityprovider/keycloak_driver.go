@@ -357,13 +357,15 @@ func (d *KeycloakDriver) adminClient(ctx context.Context) (*keycloakAdmin, error
 	for {
 		attemptCtx, attemptCancel := context.WithTimeout(loginCtx, 5*time.Second)
 		err := admin.login(attemptCtx)
+		attemptTimedOut := errors.Is(err, context.DeadlineExceeded) &&
+			errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && loginCtx.Err() == nil
 		attemptCancel()
 		if err == nil {
 			return admin, nil
 		}
 		last = err
 		var loginErr *keycloakAdminLoginError
-		retryable := transientKeycloakAdminLogin(err) || (errors.As(err, &loginErr) &&
+		retryable := attemptTimedOut || transientKeycloakAdminLogin(err) || (errors.As(err, &loginErr) &&
 			loginErr.Status == http.StatusBadRequest && strings.Contains(loginErr.Body, "invalid_grant"))
 		if !retryable {
 			return nil, err

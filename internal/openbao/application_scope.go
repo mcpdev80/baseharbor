@@ -148,25 +148,29 @@ func retryManagerProvisioning(ctx context.Context, operation func(context.Contex
 }
 
 func CheckApplicationScope(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath string) error {
+	_, err := checkApplicationScope(ctx, executor, files, identity, credentialsPath)
+	return err
+}
+
+func checkApplicationScope(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath string) (string, error) {
 	if err := validateApplicationIdentity(identity); err != nil {
-		return err
+		return "", err
 	}
 	state, err := Inspect(ctx, executor, files)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !state.Initialized {
-		return ErrNotInitialized
+		return "", ErrNotInitialized
 	}
 	if state.Sealed {
-		return ErrSealed
+		return "", ErrSealed
 	}
 	credentials, err := loadApplicationCredentials(credentialsPath)
 	if err != nil {
-		return err
+		return "", err
 	}
-	_, err = verifyApplicationScope(ctx, executor, files, identity, credentials)
-	return err
+	return verifyApplicationScope(ctx, executor, files, identity, credentials)
 }
 
 func DestroyApplicationScope(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity) error {

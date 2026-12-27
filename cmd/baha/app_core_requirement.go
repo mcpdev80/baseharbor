@@ -575,21 +575,24 @@ func reconcileRetainedApplicationProviderOwnership(ctx context.Context, resolved
 			continue
 		}
 		if len(registry.BindingsForProviderInstance(instance.ID)) == 0 {
+			var absent bool
+			var absenceErr error
 			if resolvedRuntimeProjectionAbsent(resolved) {
-				absent, err := retainedProviderOwnershipVerifiedAbsent(ctx, resolved, instance)
-				if err != nil {
-					unverified = append(unverified, retainedOwnershipFailure{Instance: instance})
-					continue
+				absent, absenceErr = retainedProviderOwnershipVerifiedAbsent(ctx, resolved, instance)
+			} else if applicationExposureInstance(instance, resolved.Manifest) {
+				absent, absenceErr = interruptedDevelopmentExposureVerifiedAbsent(ctx, resolved)
+			}
+			if absenceErr != nil {
+				unverified = append(unverified, retainedOwnershipFailure{Instance: instance})
+				continue
+			}
+			if absent {
+				// Preflight only observes. The authorized destroy path repeats
+				// the proof under the target lifecycle lock before reclaiming.
+				if reclaim {
+					reclaimIDs = append(reclaimIDs, instance.ID)
 				}
-				if absent {
-					// A successful absence proof is read-only during plan and
-					// preflight. The authorized destroy path repeats the proof
-					// under the target lifecycle lock before reclaiming it.
-					if reclaim {
-						reclaimIDs = append(reclaimIDs, instance.ID)
-					}
-					continue
-				}
+				continue
 			}
 			fact, verified := facts[instance.ID]
 			if !verified || (fact.State != application.ProviderRunning && fact.State != application.ProviderStoppedOwned) || fact.Containers.Value == nil {

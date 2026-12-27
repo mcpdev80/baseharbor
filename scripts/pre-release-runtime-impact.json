@@ -39,6 +39,11 @@
   "core": {
     "cmd/baha/application_artifact_resolution.go": ["atomic/docker/lifecycle", "atomic/podman/lifecycle"],
     "cmd/baha/application_broker_retirement.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/full-destroy", "atomic/podman/full-destroy"],
+    "cmd/baha/application_exposure_retirement.go": [
+      "atomic/docker/guided", "atomic/podman/guided",
+      "atomic/docker/failure", "atomic/podman/failure",
+      "atomic/docker/full-destroy", "atomic/podman/full-destroy"
+    ],
     "cmd/baha/app_machine_adapters.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/app_machine_adapters_test.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/ci_integration_operator_enabled.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
@@ -101,6 +106,14 @@
       "atomic/docker/data-capabilities", "atomic/podman/data-capabilities"
     ],
     "internal/identityprovider/keycloak_files.go": [
+      "atomic/docker/identity", "atomic/podman/identity",
+      "ha/docker/identity", "ha/podman/identity"
+    ],
+    "internal/identityprovider/keycloak_driver.go": [
+      "atomic/docker/identity", "atomic/podman/identity",
+      "ha/docker/identity", "ha/podman/identity"
+    ],
+    "internal/identityprovider/keycloak_admin_login_test.go": [
       "atomic/docker/identity", "atomic/podman/identity",
       "ha/docker/identity", "ha/podman/identity"
     ],
