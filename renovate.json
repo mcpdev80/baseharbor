@@ -98,6 +98,37 @@
       ],
       "groupName": "Embedded OCI images (minor/patch)",
       "groupSlug": "embedded-oci-minor-patch"
+    },
+    {
+      "description": "Keep runtime development defaults and mutable-tag test inputs floating",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/mcpdev80/baseharbor-runtime"
+      ],
+      "matchFileNames": [
+        "cmd/baha/app_broker_pull_caller_test.go",
+        "cmd/baha/app_broker_registry_pull_test.go",
+        "internal/runtimebroker/broker.go",
+        "internal/runtimeexecutor/compose.go"
+      ],
+      "matchCurrentValue": "/^edge$/",
+      "pinDigests": false
+    },
+    {
+      "description": "Use the local Core replacement in the external provider fixture",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchPackageNames": [
+        "github.com/mcpdev80/baseharbor"
+      ],
+      "matchFileNames": [
+        "conformance/provider/v1/testdata/external/go.mod"
+      ],
+      "matchCurrentValue": "/^v0\\.0\\.0$/",
+      "allowedVersions": "/^v?0\\.0\\.0$/"
     }
   ],
   "lockFileMaintenance": {
