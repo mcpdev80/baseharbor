@@ -556,6 +556,25 @@ def enforce_native_source_minimum(row: dict, merged: dict,
             + ": " + ", ".join(omitted))
 
 
+def catalog_for_release_label_change(coverage: dict, candidate: dict | None,
+                                     changed_paths: list[str]) -> dict | None:
+    """Use the prior policy to check a Develop PR that only advances its label."""
+    label_files = {'scripts/pr-gate-coverage.json', 'scripts/pr-gate-map-v1.json'}
+    paths = set(changed_paths)
+    if (not isinstance(candidate, dict) or not label_files <= paths
+            or not paths <= label_files | {'scripts/release-requirements.json'}):
+        return candidate
+    version = r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+    current = re.fullmatch(version, str(coverage.get('release')))
+    proposed = re.fullmatch(version, str(candidate.get('release')))
+    if not current or not proposed or tuple(map(int, proposed.groups())) <= tuple(map(int, current.groups())):
+        return candidate
+    normalized = dict(candidate, release=coverage['release'])
+    if normalized == coverage:
+        return coverage
+    return candidate
+
+
 def additive_candidate_coverage(coverage: dict, candidate: dict,
                                 unowned: list[str], requirements: dict,
                                 changed_paths: list[str] | None = None,

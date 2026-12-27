@@ -34,8 +34,12 @@ class V0427GateCatalogTests(unittest.TestCase):
 
     def test_active_pr_catalogs_are_aligned(self):
         coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
-        self.assertEqual('v0.4.29', self.mapping['release'])
-        self.assertEqual(self.mapping['release'], coverage['release'])
+        release = self.mapping['release']
+        self.assertRegex(release, r'^v[0-9]+\.[0-9]+\.[0-9]+$')
+        self.assertGreaterEqual(tuple(map(int, release[1:].split('.'))), (0, 4, 27))
+        self.assertEqual(release, coverage['release'])
+        self.assertIn(release, self.inventory['releases'])
+        self.assertIn('v0.4.27', self.inventory['releases'])
         self.assertEqual('baseharbor.pr-gate-map/v1', self.mapping['schema'])
 
     def test_v0429_explicit_pr_catalog_matches_inherited_release_catalog(self):

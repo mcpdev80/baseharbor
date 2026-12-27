@@ -1006,6 +1006,56 @@ def supported_pr_target_branch(branch):
 
 
 
+PUBLISHED_DEVELOP_WORKFLOWS = {
+    '.github/workflows/ci.yml',
+    '.github/workflows/release.yml',
+    '.github/workflows/targeted-demo-acceptance.yml',
+}
+PUBLISHED_DEVELOP_PROSE = {
+    'docs/de/releases/index.md',
+    'docs/de/releases/v0.4.28.1.md',
+    'docs/de/releases/v0.4.28.md',
+    'docs/de/roadmap.md',
+    'docs/releases/index.md',
+    'docs/releases/v0.4.28.1.md',
+    'docs/releases/v0.4.28.md',
+    'docs/roadmap.md',
+}
+PUBLISHED_DEVELOP_EVIDENCE = {
+    'evidence-r28/w142-0428-287-hop.md': 'v0.4.29',
+    'w219-0428-271-0428-286-1820hop-plan/evidence/2026-11-25/w219-0428-271-0428-286-1820hop.md':
+        'v0.4.29',
+}
+
+
+def published_develop_blob(repository, context_repository, context_target_branch,
+                           integration_sha, tag, path):
+    """Verify a regular file against an annotated release on protected Main."""
+    if (context_repository != 'mcpdev80/baseharbor' or context_target_branch != 'develop'
+            or not re.fullmatch(r'[0-9a-f]{40}', str(integration_sha))
+            or not re.fullmatch(r'v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2,3}', tag)):
+        return None
+    command = ['git', '-C', str(repository)]
+    ref = 'refs/tags/' + tag
+    try:
+        if subprocess.check_output(command + ['cat-file', '-t', ref], stderr=subprocess.DEVNULL).strip() != b'tag':
+            return None
+        released = subprocess.check_output(
+            command + ['rev-parse', '--verify', ref + '^{commit}'],
+            stderr=subprocess.DEVNULL, text=True).strip()
+        subprocess.check_call(command + ['merge-base', '--is-ancestor', released,
+                                         'refs/remotes/origin/main'], stderr=subprocess.DEVNULL)
+        published_entry = subprocess.check_output(
+            command + ['ls-tree', released, '--', path], stderr=subprocess.DEVNULL)
+        integrated_entry = subprocess.check_output(
+            command + ['ls-tree', integration_sha, '--', path], stderr=subprocess.DEVNULL)
+        if published_entry != integrated_entry or not published_entry.startswith(b'100644 blob '):
+            return None
+        return subprocess.check_output(command + ['show', released + ':' + path], stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def targeted_plan(diff, requirements, mapping, repository='.',
          context_repository=None, context_target_branch=None):
     if mapping.get('schema') != 'baseharbor.pr-gate-map/v1':
@@ -1369,7 +1419,31 @@ def targeted_plan(diff, requirements, mapping, repository='.',
     for path in paths:
         tag = path[len('docs/releases/'):-len('.demo-ref')] if path.startswith('docs/releases/') \
             and path.endswith('.demo-ref') else None
-        if tag is not None and tag in requirements.get('releases', []):
+        published_pin = (published_develop_blob(
+            repository, context_repository, context_target_branch,
+            identifiers['integration_sha'], tag, path) if tag is not None else None)
+        if published_pin is not None and re.fullmatch(rb'[0-9a-f]{40}\n?', published_pin):
+            area = 'published-release-documentation'
+            require(DOC_CHECKS)
+            if tag == release:
+                require(DEMO_SOURCE_PIN_VALIDATION)
+        elif path in PUBLISHED_DEVELOP_PROSE and published_develop_blob(
+                repository, context_repository, context_target_branch,
+                identifiers['integration_sha'], 'v0.4.29', path) is not None:
+            area = 'published-release-documentation'
+            require(DOC_CHECKS)
+        elif path in PUBLISHED_DEVELOP_WORKFLOWS and published_develop_blob(
+                repository, context_repository, context_target_branch,
+                identifiers['integration_sha'], 'v0.4.29', path) is not None:
+            area = 'ci-executor'
+            require(CI_CHECKS)
+            require(WORKFLOW_SYNTAX_CHECKS)
+        elif path in PUBLISHED_DEVELOP_EVIDENCE and published_develop_blob(
+                repository, context_repository, context_target_branch,
+                identifiers['integration_sha'], PUBLISHED_DEVELOP_EVIDENCE[path], path) is not None:
+            area = 'ci-executor'
+            require(CI_CHECKS)
+        elif tag is not None and tag in requirements.get('releases', []):
             area = 'release-demo-source-pin'
             require(DEMO_SOURCE_PIN_VALIDATION)
             if len(paths) != 1 or path_status.get(path) != 'modified':
@@ -2059,7 +2133,9 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'ci-workflow'
             require(CI_CHECKS)
             require(WORKFLOW_SYNTAX_CHECKS)
-        elif path in ('go.mod', 'go.sum'):
+        elif path in ('go.mod', 'go.sum',
+                      'conformance/provider/v1/testdata/external/go.mod',
+                      'conformance/provider/v1/testdata/external/go.sum'):
             # Module and dependency files: a bump changes exactly the Go build and
             # test surface, never product or gate behaviour. Bind it to the same
             # Go build/test validation checks the CI matrix runs for a Go change
@@ -2939,6 +3015,31 @@ def trusted_openbao_application_scope_reasons(base_coverage, changed_statuses, p
     return {OPENBAO_UNRESOLVED + path for path in sources}
 
 
+APPLICATION_PROVIDER_GATES = {
+    'internal/application/assets/valkey-image/Dockerfile': ADMITTED_DATA_CAPABILITY_GATES | {
+        'atomic/docker/durable-key-value', 'atomic/podman/durable-key-value',
+    },
+    'internal/application/management_ui.go': ADMITTED_DATA_CAPABILITY_GATES | {
+        'atomic/docker/mongodb-runtime', 'atomic/podman/mongodb-runtime',
+    },
+}
+
+
+def trusted_application_provider_reasons(coverage, changed_statuses, present, selected):
+    """Resolve existing provider sources only with both protected engine routes."""
+    validator = _coverage_module()
+    resolved = set()
+    for path in APPLICATION_PROVIDER_GATES.keys() & present:
+        expected = APPLICATION_PROVIDER_GATES[path]
+        if changed_statuses.get(path) != 'modified' or not expected <= set(selected):
+            continue
+        gates, unowned = validator.resolve_covered_gates([path], coverage)
+        native = set(validator.resolve_native_checks([path], coverage))
+        if not unowned and expected <= set(gates) and ADMITTED_NATIVE_DATA_CAPABILITY_GATES <= native:
+            resolved.add(APPLICATION_LIFECYCLE_UNRESOLVED + path)
+    return resolved
+
+
 def approved_lifecycle_reasons(approved_minima, candidate_coverage, coverage,
                                merged_coverage, changed_statuses, candidate_present):
     """Retire an admitted source's unresolved reason only for a fully bound route.
@@ -3225,6 +3326,10 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
         if coverage.get('release') == result['release']:
             paths = [change[key] for change in diff.get('changes', [])
                      for key in ('path', 'old_path', 'new_path') if key in change]
+            if (context_repository == 'mcpdev80/baseharbor' and context_target_branch == 'develop'
+                    and candidate_native_minima is None):
+                candidate_coverage = _coverage_module().catalog_for_release_label_change(
+                    coverage, candidate_coverage, paths)
             statuses = deletion_exemption(diff, coverage)
             # Rule (b) of the exemption contract: a deleted source no longer
             # in the checkout catalog qualifies only when the verified diff's
@@ -3559,6 +3664,12 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     checks = {row['id'] for row in result['required_validation_checks']}
                     result['required_validation_checks'].extend(
                         check for check in OPENBAO_CHECKS if check['id'] not in checks)
+            provider_paths = APPLICATION_PROVIDER_GATES.keys() & changed_statuses.keys()
+            if (provider_paths and context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)):
+                legacy_path_reasons.update(trusted_application_provider_reasons(
+                    base_coverage, changed_statuses,
+                    _candidate_tree_paths(repository, diff.get('head_sha'), provider_paths), covered))
             remaining = [reason for reason in result['unresolved_coverage']
                          if reason not in legacy_path_reasons]
             if remaining != result['unresolved_coverage']:
@@ -3711,6 +3822,9 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         }
                         docs_with_existing_checks.update(
                             verified_existing_prose_docs(diff, classified_prose, repository))
+                        docs_with_existing_checks.update(
+                            path for path in unowned
+                            if path + ': published-release-documentation' in result['reasons'])
                     if canonical_only_cli_patch:
                         docs_with_existing_checks.update(
                             path for path in unowned
@@ -3721,9 +3835,17 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                             and 'source-contracts' in validation_ids
                             and 'integration/static/public-contracts' in result['selected_gates']):
                         docs_with_existing_checks.add(RUNTIME_RESOURCE_OPENAPI)
+                    go_dependency_checks = {check['id'] for check in CODE_CHECKS + CLI_CHECKS}
+                    dependencies_with_existing_checks = {
+                        path for path in unowned
+                        if (go_dependency_checks <= validation_ids
+                            and changed_statuses.get(path) == 'modified'
+                            and path + ': go-module-dependency' in result['reasons'])
+                    }
                     runtime_unowned = [path for path in unowned
                                        if path not in ci_routed
-                                       and path not in docs_with_existing_checks]
+                                       and path not in docs_with_existing_checks
+                                       and path not in dependencies_with_existing_checks]
                     if legacy_selected and runtime_unowned:
                         result['coverage_status'] = 'unresolved'
                         result['broad_required'] = True

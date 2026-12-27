@@ -34,11 +34,13 @@ class ReleaseCheckPlanTests(unittest.TestCase):
 
     def test_new_release_can_inherit_affected_gate_catalog_without_own_gates(self):
         inventory = json.loads((ROOT / 'release-requirements.json').read_text())
-        inventory['releases'].append('v0.4.30')
-        inventory.setdefault('inherit_affected_gate_coverage', {})['v0.4.30'] = 'v0.4.28'
-        self.assertFalse(any('v0.4.30' in row.get('required_for', [])
-                             for row in inventory['gates']))
-        selected = plan.select(inventory, 'v0.4.30', 'atomic/docker/failure')
+        versions = [tuple(map(int, tag.removeprefix('v').split('.'))) for tag in inventory['releases']]
+        major, minor, patch = max(versions)
+        unreleased = f'v{major}.{minor}.{patch + 1}'
+        inventory['releases'].append(unreleased)
+        inventory.setdefault('inherit_affected_gate_coverage', {})[unreleased] = 'v0.4.28'
+        self.assertFalse(any(unreleased in row.get('required_for', []) for row in inventory['gates']))
+        selected = plan.select(inventory, unreleased, 'atomic/docker/failure')
         self.assertEqual(['failure'], selected['light_docker'])
 
     def test_v0429_inherits_only_added_or_modified_sources(self):

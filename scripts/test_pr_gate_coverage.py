@@ -1089,6 +1089,83 @@ class ReleaseDemoPinSelectionTests(unittest.TestCase):
 
 
 
+class ProviderDependencyRoutingTests(unittest.TestCase):
+    def test_grouped_dependency_paths_keep_their_actual_runtime_owners(self):
+        current = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        pairs = {
+            'internal/application/assets/valkey-image/Dockerfile': ('data-capabilities', 'durable-key-value'),
+            'internal/application/management_ui.go': ('data-capabilities', 'mongodb-runtime'),
+            'internal/providerui/application.go': ('data-capabilities',),
+        }
+        for path, gates in pairs.items():
+            with self.subTest(path=path):
+                atomic, unknown = coverage_module.resolve_covered_gates([path], current)
+                self.assertEqual([], unknown)
+                self.assertEqual({f'atomic/{runtime}/{gate}' for runtime in ('docker', 'podman')
+                                  for gate in gates}, set(atomic))
+                self.assertEqual(['native/docker/data-capabilities', 'native/podman/data-capabilities'],
+                                 coverage_module.resolve_native_checks([path], current))
+        for suffix, groups in (('-single', ()), ('', ('ha/docker/data', 'ha/podman/data'))):
+            path = f'internal/runtime/assets/compose{suffix}.yaml'
+            with self.subTest(path=path):
+                gates, unknown = coverage_module.resolve_covered_gates([path], current)
+                self.assertEqual([], unknown)
+                self.assertEqual({'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap',
+                                  *groups}, set(gates))
+
+
+    def test_application_provider_routes_are_fail_closed_without_both_native_bindings(self):
+        current = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        path = 'internal/application/management_ui.go'
+        changed = {path: 'modified'}
+        present = {path}
+        gates = {'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+                 'atomic/docker/mongodb-runtime', 'atomic/podman/mongodb-runtime'}
+        reason = planner.APPLICATION_LIFECYCLE_UNRESOLVED + path
+        self.assertEqual({reason}, planner.trusted_application_provider_reasons(
+            current, changed, present, gates))
+        self.assertFalse(planner.trusted_application_provider_reasons(
+            current, changed, present, gates - {'atomic/podman/mongodb-runtime'}))
+        self.assertFalse(planner.trusted_application_provider_reasons(
+            current, {path: 'renamed'}, present, gates))
+        component = next(row['id'] for row in current['components'] if row['path'] == path)
+        podman = next(row for row in current['native_checks'] if row['id'] == 'native/podman/data-capabilities')
+        podman['source_components'].remove(component)
+        self.assertFalse(planner.trusted_application_provider_reasons(current, changed, present, gates))
+
+
+class PublishedDevelopPinTests(unittest.TestCase):
+    def test_forwarded_release_pin_must_match_an_annotated_main_release(self):
+        pin = 'docs/releases/v0.4.29.demo-ref'
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            git = ['git', '-C', directory, '-c', 'user.name=CI fixture',
+                   '-c', 'user.email=ci-fixture@example.invalid']
+            subprocess.run(git + ['init', '-q', '-b', 'main'], check=True)
+            (repo / pin).parent.mkdir(parents=True)
+            (repo / pin).write_text('b' * 40 + '\n')
+            subprocess.run(git + ['add', '--', pin], check=True)
+            subprocess.run(git + ['commit', '-qm', 'Published pin'], check=True)
+            published = subprocess.check_output(git + ['rev-parse', 'HEAD'], text=True).strip()
+            subprocess.run(git + ['update-ref', 'refs/remotes/origin/main', published], check=True)
+            subprocess.run(git + ['tag', '-a', 'v0.4.29', '-m', 'Published release'], check=True)
+            subprocess.run(git + ['tag', 'v0.4.28'], check=True)
+            self.assertEqual(b'b' * 40 + b'\n', planner.published_develop_blob(
+                repo, 'mcpdev80/baseharbor', 'develop', published, 'v0.4.29', pin))
+            self.assertIsNone(planner.published_develop_blob(
+                repo, 'mcpdev80/baseharbor', 'release/v0.4.29', published, 'v0.4.29', pin))
+            self.assertIsNone(planner.published_develop_blob(
+                repo, 'mcpdev80/baseharbor', 'develop', published, 'v0.4.28', pin))
+            (repo / pin).write_text('c' * 40 + '\n')
+            subprocess.run(git + ['commit', '-qam', 'Unpublished pin'], check=True)
+            changed = subprocess.check_output(git + ['rev-parse', 'HEAD'], text=True).strip()
+            subprocess.run(git + ['tag', '-a', 'v0.4.30', '-m', 'Unpublished tag'], check=True)
+            for tag in ('v0.4.29', 'v0.4.30'):
+                with self.subTest(tag=tag):
+                    self.assertIsNone(planner.published_develop_blob(
+                        repo, 'mcpdev80/baseharbor', 'develop', changed, tag, pin))
+
+
 class ReleaseDemoPinSelectionRegression(unittest.TestCase):
     """Regression matrix for the release-scoped demo-ref selector.
 
