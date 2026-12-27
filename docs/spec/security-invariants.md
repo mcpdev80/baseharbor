@@ -15,3 +15,4 @@ These requirements apply across BaseHarbor.
 - Long-lived unrestricted provider-admin credentials MUST NOT be exposed to application workloads.
 - Environment convenience MUST NOT disable isolation, ownership or secret-safety invariants.
 - Required verification MUST NOT silently downgrade to process-health-only success.
+- Managed network services MUST prefer native TLS/mTLS when the provider can enforce the required transport security, identity/SAN validation, secure key projection and certificate rotation. Each proxy exception MUST record the specific unmet function, the exception owner and the evidence that the native path is insufficient. No proxy MAY be removed or replaced through a plaintext or authentication downgrade (see [Service Access](service-access.md#native-tls-and-justified-proxy-rule)).

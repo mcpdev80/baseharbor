@@ -39,6 +39,37 @@ These values are deployment/operator state, not fields in `baseharbor.yaml`.
 
 Human-facing management surfaces additionally follow [Management surface access v1](management-access-v1.md): native OIDC/OAuth2 first, then an existing standards-based adapter, then provider-native credentials, otherwise explicit unsupported. BaseHarbor does not build a proprietary auth proxy for this purpose.
 
+## Native TLS and justified proxy rule
+
+Providers MUST prefer native TLS/mTLS when the provider can enforce the
+required transport semantics, identity/SAN validation, secure key projection
+and certificate rotation. Native TLS is the default; a proxy is an exception.
+
+A proxy is permitted only when it adds a concretely identified function that
+the native endpoint cannot safely express: routing, HA/primary selection,
+or additional access protection that the provider does not natively enforce.
+Each proxy exception MUST record:
+
+- the specific unmet function (routing, HA, auth bridge, protocol adapter);
+- the exception owner (which layer/team is responsible for the proxy);
+- the evidence that the native path cannot satisfy the requirement;
+- the conformance reference proving the proxy preserves TLS or stronger
+  transport.
+
+One suitable HTTP gateway per Target/security boundary is the shared proxy
+pattern. BaseHarbor MUST NOT blanket-merge all internal networks, admin access
+and credentials into one gateway. Under HA the gateway layer MUST NOT hide an
+unqualified single point of failure.
+
+No proxy may be removed or replaced through a plaintext or authentication
+downgrade. Attack protection for proxy paths follows the same security
+invariants as native TLS paths.
+
+This rule is normative. The [Managed service access inventory](service-access-inventory.md)
+records the current per-service mapping of native versus justified proxy and
+the [Provider Contract v1](provider-contract-v1.md) references it for provider
+conformance.
+
 ## Managed network service inventory
 
 The following inventory describes the current Compose realization. It is evidence of the current provider/runtime mapping, not portable application intent.

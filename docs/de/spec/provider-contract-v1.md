@@ -116,6 +116,10 @@ Anwendung Business-Benutzer, Gruppen, Rollen und Berechtigungen bleiben Anwendun
 
 Ein Anbieter Berichtsprozess Gesundheit ist nicht ausreichend, wenn die Fähigkeit erfordert Protokoll / Datenfluss Überprüfung.
 
+## Transportsicherheit und Proxy-Ausnahmen
+
+Anbieter-Implementierungen MÜSSEN der [Native-TLS- und begründeten-Proxy-Regel](service-access.md#native-tls-und-begrundete-proxy-regel) folgen. Ein Anbieter, der einen dedizierten Proxy (Caddy, HAProxy oder äquivalent) vor einem Dienst einsetzt, MUSS die spezifische nicht erfüllte native Funktion benennen, die der Proxy ergänzt, den Ausnahmeeigentümer benennen und auf den Konformitätsnachweis verweisen. Anbieter DÜRFEN natives TLS nicht durch einen Proxy-Ersatz ohne Erfüllung derselben Regel entfernen oder herabstufen.
+
 ## Übergabe des Container-Dateisystems
 
 Provider, die Containerdateien erzeugen, MÜSSEN den vorgesehenen Verbraucher

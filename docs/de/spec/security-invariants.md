@@ -15,3 +15,4 @@ Diese Anforderungen gelten für BaseHarbor.
 - Langlebige uneingeschränkte Provider-Admin-Anmeldeinformationen MÜSSEN NICHT Anwendungs-Workloads ausgesetzt sein.
 - Umweltfreundlichkeit MÜSSEN Isolation, Eigentum oder geheime Sicherheits-Invarianten NICHT deaktivieren.
 - Erforderliche Überprüfung MÜSSEN NICHT stillschweigend auf Prozess-Gesundheit-nur Erfolg herabgestuft werden.
+- Von BaseHarbor verwaltete Netzwerkdienste MÜSSEN natives TLS/mTLS bevorzugen, sofern der Anbieter die erforderliche Transportsicherheit, Identitäts-/SAN-Validierung, sichere Schlüsselprojektion und Zertifikatsrotation durchsetzen kann. Jeder Proxy-Ausnahme MÜSSEN die spezifische nicht erfüllte Funktion, der Ausnahmeeigentümer und der Nachweis beigefügt sein, dass der native Pfad nicht ausreicht. Kein Proxy darf durch Klartext- oder Authentifizierungs-Degradation entfernt oder ersetzt werden (siehe [Service Access](service-access.md#native-tls-und-begrundete-proxy-regel)).
