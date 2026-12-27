@@ -4320,7 +4320,9 @@
       "path": "internal/openbao/application_required_secrets.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.docker.backup.restore",
+        "source.gate.atomic.podman.backup.restore"
       ],
       "runtime_specific": true
     },
