@@ -78,6 +78,32 @@ def requirements():
 
 
 class CoverageCatalogTests(unittest.TestCase):
+    def test_metadata_only_release_label_change_uses_the_previous_catalog(self):
+        trusted = catalog()
+        candidate = dict(trusted, release="v0.4.29")
+        paths = ["scripts/pr-gate-coverage.json", "scripts/pr-gate-map-v1.json",
+                 "scripts/release-requirements.json"]
+        actual = coverage_module.catalog_for_release_label_change(trusted, candidate, paths)
+        self.assertIs(actual, trusted)
+        self.assertEqual("v0.4.29", candidate["release"])
+
+    def test_catalog_rollover_cannot_change_coverage_or_admit_product_files(self):
+        trusted = catalog()
+        candidate = dict(trusted, release="v0.4.29")
+        metadata = ["scripts/pr-gate-coverage.json", "scripts/pr-gate-map-v1.json"]
+        for changed, paths in (
+                (dict(candidate, components=[]), metadata),
+                (dict(candidate, release="v0.4.26"), metadata),
+                (dict(candidate, release="v0.04.29"), metadata),
+                (candidate, metadata + ["scripts/pr-native-source-minima.json"]),
+                (candidate, metadata + ["internal/runtime/container_identity.go"]),
+                (candidate, metadata[:1])):
+            with self.subTest(paths=paths, candidate=changed["release"]):
+                self.assertIs(coverage_module.catalog_for_release_label_change(
+                    trusted, changed, paths), changed)
+                with self.assertRaisesRegex(ValueError, "invalid candidate coverage"):
+                    coverage_module.additive_candidate_coverage(trusted, changed, [], requirements())
+
     def test_runtime_neutral_package_fallback_uses_docker_representative(self):
         selected, unresolved = coverage_module.resolve_covered_gates(
             ["internal/runtime/new_feature.go"], catalog())

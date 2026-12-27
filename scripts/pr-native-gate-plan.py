@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -193,6 +194,10 @@ def main() -> int:
                 raise ValueError('trusted planner artifact has invalid approved native minima')
             if approved_native_additions and candidate is None:
                 raise ValueError('approved native minima require candidate coverage')
+            if (os.environ.get('GITHUB_REPOSITORY') == 'mcpdev80/baseharbor'
+                    and os.environ.get('GITHUB_BASE_REF') == 'develop'):
+                candidate = load_validator().catalog_for_release_label_change(
+                    coverage, candidate, changed_paths)
         elif any((args.target_base_sha, args.head_sha, args.integration_sha)):
             raise ValueError('exact plan SHAs require a trusted planner artifact')
         print(json.dumps(plan_native_impact(

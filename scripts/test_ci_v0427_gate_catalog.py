@@ -10,8 +10,10 @@ The release boundary is not launched.
 """
 import importlib.util
 import json
+import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 REQUIREMENTS = ROOT / 'release-requirements.json'
@@ -30,13 +32,13 @@ class V0427GateCatalogTests(unittest.TestCase):
         self.inventory = json.loads(REQUIREMENTS.read_text())
         self.mapping = json.loads(MAPPING.read_text())
 
-    def test_v0427_is_registered_as_candidate_release(self):
-        # The production pr-gate-map-v1.json release key MUST be v0.4.27, so a
-        # rollback to the tested v0.4.26 baseline (the r3 stash-dance that
-        # regressed this in r3) fails this cell red. v0.4.27 is proven by that
-        # production map key AND by its registration in the release gate catalog
-        # (release-requirements.json releases + its required gates).
-        self.assertEqual('v0.4.27', self.mapping['release'])
+    def test_active_pr_catalogs_are_aligned(self):
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        release = self.mapping['release']
+        self.assertRegex(release, r'^v[0-9]+\.[0-9]+\.[0-9]+$')
+        self.assertGreaterEqual(tuple(map(int, release[1:].split('.'))), (0, 4, 27))
+        self.assertEqual(release, coverage['release'])
+        self.assertIn(release, self.inventory['releases'])
         self.assertIn('v0.4.27', self.inventory['releases'])
         self.assertEqual('baseharbor.pr-gate-map/v1', self.mapping['schema'])
 
@@ -113,12 +115,21 @@ class V0427PrGateDedupRegression(unittest.TestCase):
 
     def _plan(self, mapping_release, diff):
         mapping = dict(self.mapping, release=mapping_release)
-        return load('pr-gate-plan').plan(
-            diff, self.inventory, mapping,
-            context_repository='mcpdev80/baseharbor',
-            context_target_branch='develop',
-            conservative_fallback=True,
-        )
+        planner = load('pr-gate-plan')
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        coverage['release'] = mapping_release
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'pr-gate-coverage.json').write_text(json.dumps(coverage))
+            (root / 'validate-pr-gate-coverage.py').write_bytes(
+                (ROOT / 'validate-pr-gate-coverage.py').read_bytes())
+            with patch.object(planner, 'ROOT', root):
+                return planner.plan(
+                    diff, self.inventory, mapping,
+                    context_repository='mcpdev80/baseharbor',
+                    context_target_branch='develop',
+                    conservative_fallback=True,
+                )
 
     def _valid_diff(self, changes, release):
         return {
@@ -137,21 +148,11 @@ class V0427PrGateDedupRegression(unittest.TestCase):
         # guard (card 0428-242) rejects uncataloged sources, so this uses a
         # cataloged OpenBao source (bootstrap_auth.go) that maps to a declared
         # runtime gate owner rather than an unowned legacy hint.
-        self.mapping  # noqa: B018 - mapping loaded in setUp
-        load('pr-gate-plan')  # noqa: F841 - module side effects
         diff = self._valid_diff(
-            [
-                {'path': 'internal/openbao/bootstrap_auth.go', 'status': 'modified'},
-            ],
+            [{'path': 'internal/openbao/bootstrap_auth.go', 'status': 'modified'}],
             'v0.4.27',
         )
-        mapping = dict(self.mapping, release='v0.4.27')
-        result = load('pr-gate-plan').plan(
-            diff, self.inventory, mapping,
-            context_repository='mcpdev80/baseharbor',
-            context_target_branch='develop',
-            conservative_fallback=True,
-        )
+        result = self._plan('v0.4.27', diff)
         # The reviewed OpenBao candidate resolves with the mandatory package
         # check, source-contracts, and its declared control-plane-recovery gate.
         # The fail-loud catalog guard (card 0428-242) rejects uncataloged
@@ -168,13 +169,7 @@ class V0427PrGateDedupRegression(unittest.TestCase):
             [{'path': 'internal/identityprovider/keycloak_files.go', 'status': 'modified'}],
             'v0.4.27',
         )
-        mapping = dict(self.mapping, release='v0.4.27')
-        result = load('pr-gate-plan').plan(
-            diff, self.inventory, mapping,
-            context_repository='mcpdev80/baseharbor',
-            context_target_branch='develop',
-            conservative_fallback=True,
-        )
+        result = self._plan('v0.4.27', diff)
         # The identityprovider package has its own exact-path branch: it selects
         # the Identity package owner plus the focused CLI checks, never the
         # conservative full Go fallback for a test-only Keycloak change.
