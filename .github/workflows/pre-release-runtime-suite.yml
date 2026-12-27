@@ -776,12 +776,7 @@ jobs:
         REUSED_RUN: ${{ inputs.reuse_from }}
       run: |
         set -euo pipefail
-        if [ -n "$REUSED_RUN" ]; then
-          # Reuse path: evidence was already validated by steps 3-4 and propagated.
-          # No native execution required; the reused evidence proves prior success.
-          echo "Reuse from run $REUSED_RUN: prior gate evidence validated, skipping native execution requirement."
-          exit 0
-        fi
+        test -z "$REUSED_RUN"
         case "$GATE_CLASS" in
           static) test "$STATIC_GATE_OUTCOME" = success ;;
           runtime) test "$RUNTIME_GATE_OUTCOME" = success ;;
