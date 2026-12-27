@@ -110,13 +110,19 @@ func EnsureBackendServiceAccess(ctx context.Context, issuer serviceaccess.Issuer
 				return err
 			}
 			root := backendAccessRoot(files, "valkey", instance)
-			_, err = serviceaccess.EnsureTCPGateway(ctx, issuer, policy, root, valkeyGatewaySpec(m, instance))
+			material, err := serviceaccess.EnsureTLSMaterial(
+				ctx,
+				issuer,
+				policy,
+				filepath.Join(root, "service-access", "pki"),
+				runtimeServiceName("valkey", instance),
+				"127.0.0.1",
+			)
 			if err != nil {
-				return fmt.Errorf("prepare Valkey TLS access for %s: %w", instance, err)
+				return fmt.Errorf("prepare Valkey native TLS for %s: %w", instance, err)
 			}
-			material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(root, "service-access", "pki"))
-			if err != nil {
-				return err
+			if err := projectValkeyServerMaterial(root, material); err != nil {
+				return fmt.Errorf("project Valkey native TLS for %s: %w", instance, err)
 			}
 			ca, err := projectBackendCA(files, "valkey", instance, material.CA)
 			if err != nil {
@@ -253,6 +259,41 @@ func projectMongoDBServerMaterial(root string, material serviceaccess.TLSMateria
 	for path, data := range map[string][]byte{
 		filepath.Join(runtimeDir, "server.pem"): serverPEM,
 		filepath.Join(runtimeDir, "ca.pem"):     ca,
+	} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			return err
+		}
+		if err := os.Chmod(path, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func projectValkeyServerMaterial(root string, material serviceaccess.TLSMaterial) error {
+	runtimeDir := filepath.Join(root, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		return err
+	}
+	cert, err := os.ReadFile(material.ServerCertificate)
+	if err != nil {
+		return err
+	}
+	key, err := os.ReadFile(material.ServerKey)
+	if err != nil {
+		return err
+	}
+	if len(cert) == 0 || len(key) == 0 {
+		return fmt.Errorf("Valkey TLS material is incomplete")
+	}
+	serverPEM := append(append([]byte(nil), cert...), key...)
+	for path, data := range map[string][]byte{
+		filepath.Join(runtimeDir, "server.pem"):      serverPEM,
+		filepath.Join(runtimeDir, "server-cert.pem"): cert,
+		filepath.Join(runtimeDir, "server-key.pem"):  key,
 	} {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			return err

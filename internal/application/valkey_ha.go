@@ -144,6 +144,7 @@ func writeValkeyHAComposeServices(b *strings.Builder, m Manifest, instance strin
 	count := valkeyMemberCount(m, instance)
 	primary := valkeyMemberServiceName(instance, 0)
 	haNetwork := primary + "-ha"
+	tlsRoot := "./" + filepath.ToSlash(filepath.Join("providers", "valkey", instance, "runtime"))
 	for ordinal := 0; ordinal < count; ordinal++ {
 		service := valkeyMemberServiceName(instance, ordinal)
 		fmt.Fprintf(b, "  %s:\n", service)
@@ -166,6 +167,12 @@ func writeValkeyHAComposeServices(b *strings.Builder, m Manifest, instance strin
 		b.WriteString("          printf 'masterauth %s\\n' \"$$VALKEY_PASSWORD\"\n")
 		b.WriteString("          printf 'appendonly yes\\n'\n")
 		b.WriteString("          printf 'dir /data\\n'\n")
+		b.WriteString("          printf 'tls-port 6379\\n'\n")
+		b.WriteString("          printf 'port 0\\n'\n")
+		b.WriteString("          printf 'tls-ca-cert-file /run/baseharbor/tls/ca.pem\\n'\n")
+		b.WriteString("          printf 'tls-cert-file /run/baseharbor/tls-source/server-cert.pem\\n'\n")
+		b.WriteString("          printf 'tls-key-file /run/baseharbor/tls-source/server-key.pem\\n'\n")
+		b.WriteString("          printf 'tls-auth-clients no\\n'\n")
 		fmt.Fprintf(b, "          printf 'replica-announce-ip %s\\n'\n", service)
 		if ordinal > 0 {
 			b.WriteString("          printf 'replicaof %s 6379\\n' \"$$primary_ip\"\n")
@@ -175,11 +182,17 @@ func writeValkeyHAComposeServices(b *strings.Builder, m Manifest, instance strin
 		b.WriteString("    volumes:\n")
 		fmt.Fprintf(b, "      - %s:/data\n", valkeyMemberVolumeName(instance, ordinal))
 		fmt.Fprintf(b, "      - ./bindings/valkey/%s/ca.pem:/run/baseharbor/tls/ca.pem:ro\n", instance)
+		fmt.Fprintf(b, "      - %s/server-cert.pem:/run/baseharbor/tls-source/server-cert.pem:ro\n", tlsRoot)
+		fmt.Fprintf(b, "      - %s/server-key.pem:/run/baseharbor/tls-source/server-key.pem:ro\n", tlsRoot)
+		if count == 1 {
+			b.WriteString("    ports:\n")
+			fmt.Fprintf(b, "      - \"127.0.0.1:${%s}:6379\"\n", valkeyRuntimeKey(instance, "HOST_PORT"))
+		}
 		if count > 1 {
 			fmt.Fprintf(b, "    networks:\n      default: {}\n      %s: {}\n", haNetwork)
 		}
 		b.WriteString("    healthcheck:\n")
-		b.WriteString("      test: [\"CMD-SHELL\", \"valkey-cli ping 2>&1 | grep -Eq '^PONG$|^NOAUTH '\" ]\n")
+		b.WriteString("      test: [\"CMD-SHELL\", \"valkey-cli --tls --cacert /run/baseharbor/tls/ca.pem ping 2>&1 | grep -Eq '^PONG$|^NOAUTH '\" ]\n")
 		b.WriteString("      interval: 5s\n      timeout: 5s\n      retries: 12\n      start_period: 5s\n\n")
 	}
 	if count <= 1 {

@@ -76,7 +76,7 @@ func TestManagedRuntimeProjectionIncludesCacheTLSGateway(t *testing.T) {
 	for _, file := range projection.Files {
 		seen[file.Path] = true
 	}
-	for _, member := range []string{"providers/valkey/default/service-access/haproxy.cfg", "bindings/valkey/default/ca.pem"} {
+	for _, member := range []string{"providers/valkey/default/runtime/server-cert.pem", "providers/valkey/default/runtime/server-key.pem", "bindings/valkey/default/ca.pem"} {
 		if !seen[member] {
 			t.Fatal("projection omitted cache TLS gateway binding", member)
 		}

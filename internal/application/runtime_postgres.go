@@ -618,7 +618,6 @@ func runtimeComposeYAMLForProject(m Manifest, resourceProject string, files Runt
 	}
 	for _, instance := range cacheInstances {
 		writeValkeyHAComposeServices(&b, m, instance)
-		b.WriteString(valkeyGatewayCompose(m, instance))
 	}
 	for _, instance := range rabbitInstances {
 		writeRabbitMQComposeService(&b, m, instance)
