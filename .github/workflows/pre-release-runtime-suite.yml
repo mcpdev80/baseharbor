@@ -644,6 +644,16 @@ jobs:
             [ "$diff_status" -eq 1 ] || exit "$diff_status"
             logs_changed=true
           fi
+          # The Prometheus TLS access boundary test is part of the observability
+          # acceptance proof: a change to its source must re-run the follow-up.
+          # Same fail-closed diff contract as the renderer check above.
+          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- internal/metrics/topology_runtime_integration_test.go; then
+            :
+          else
+            diff_status=$?
+            [ "$diff_status" -eq 1 ] || exit "$diff_status"
+            logs_changed=true
+          fi
           if [ "$logs_changed" = true ]; then
             bash scripts/ci-runtime-reset.sh "$RUNTIME"
             if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
