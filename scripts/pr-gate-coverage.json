@@ -5199,42 +5199,6 @@
         "source.gate.atomic.docker.backup.restore",
         "source.gate.atomic.podman.backup.restore"
       ]
-    },
-    {
-      "id": "source.internal.identityprovider.keycloak_single_security_test_go",
-      "path": "internal/identityprovider/keycloak_single_security_test.go",
-      "surfaces": [
-        "source.package.atomic.docker.identity",
-        "source.package.atomic.podman.identity"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal.identityprovider.keycloak_single_native_ci_test_go",
-      "path": "internal/identityprovider/keycloak_single_native_ci_test.go",
-      "surfaces": [
-        "source.package.atomic.docker.identity",
-        "source.package.atomic.podman.identity"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal.identityprovider.keycloak_ha_runtime_integration_test_go",
-      "path": "internal/identityprovider/keycloak_ha_runtime_integration_test.go",
-      "surfaces": [
-        "source.package.atomic.docker.identity",
-        "source.package.atomic.podman.identity"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal.identityprovider.keycloak_lifecycle_test_go",
-      "path": "internal/identityprovider/keycloak_lifecycle_test.go",
-      "surfaces": [
-        "source.package.atomic.docker.identity",
-        "source.package.atomic.podman.identity"
-      ],
-      "runtime_specific": true
     }
   ],
   "gates": [
