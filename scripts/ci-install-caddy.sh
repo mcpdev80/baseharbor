@@ -2,9 +2,12 @@
 set -euo pipefail
 
 # Install Caddy binary for PKI rotation tests (card 0430-017).
-# Downloads a pinned version from official Caddy releases and places it in the expected location.
+# Downloads the latest stable release from official Caddy releases.
 
-CADDY_VERSION="2.8.9"
+# Query GitHub API for the latest release
+LATEST_RELEASE=$(curl -sL "https://api.github.com/repos/caddyserver/caddy/releases/latest" | python3 -c "import json, sys; print(json.load(sys.stdin).get('tag_name', 'v2.8.4').lstrip('v'))")
+CADDY_VERSION="${LATEST_RELEASE:-2.8.4}"
+
 CADDY_ASSET="caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
 CADDY_URL="https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/${CADDY_ASSET}"
 CADDY_PATH="${RUNNER_TEMP:-/tmp}/caddy"
@@ -14,7 +17,7 @@ if [ -x "$CADDY_PATH" ]; then
   exit 0
 fi
 
-echo "Downloading Caddy ${CADDY_VERSION}..."
+echo "Downloading Caddy v${CADDY_VERSION}..."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
