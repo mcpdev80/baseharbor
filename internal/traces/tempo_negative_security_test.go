@@ -146,17 +146,20 @@ func TestTempoWrongCADenied(t *testing.T) {
 	}
 
 	// Create a client with wrong CA (use a different/temp CA)
+	// This is a valid self-signed CA certificate (ECDSA P-384) that is NOT the
+	// CA that signed the server certificate, so TLS validation should reject it.
 	wrongCAPath := filepath.Join(t.TempDir(), "wrong-ca.pem")
 	wrongCAData := []byte(`-----BEGIN CERTIFICATE-----
-MIIBkTCB+wIJAKD3WjqgsLmfMA0GCSqGSIb3DQEBCwUAMBQxEjAQBgNVBAMMCWZha2Ut
-Y2EtcGEwHhcNMjMxMjAxMDAwMDAwWhcNMzMxMjAxMDAwMDAwWjAUMRIwEAYDVQQDDAlm
-YWtlLWNhLXBhMFswgYgwcTAbBgNVBAoMFEJhc2VIYXJib3IgVGVzdGluZzEeMBwGA1UE
-CwwVRmFrZSBDZXJ0aWZpY2F0ZSBBdXRob3JpdHkxHjAcBgNVBAMMFWZha2UtY2EtcGFy
-dGljaXBhbnQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAT+KXLSg8txHIkKQvV3yAeW
-pF+XkHbQ3rFvXvFjKJqKQqKqKqKqKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
-qqo=
+MIIBxzCCAU6gAwIBAgIUTvyh8v0G14PHp3lpwTOwYvc2N3wwCgYIKoZIzj0EAwIw
+OzEbMBkGA1UECgwSQmFzZUhhcmJvciBUZXN0aW5nMRwwGgYDVQQDDBNmYWtlLWNh
+LXBhcnRpY2lwYW50MB4XDTI2MTIyNzE5Mjc1MFoXDTM2MTIyNDE5Mjc1MFowOzEb
+MBkGA1UECgwSQmFzZUhhcmJvciBUZXN0aW5nMRwwGgYDVQQDDBNmYWtlLWNhLXBh
+cnRpY2lwYW50MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAErF90TFcGR50+AqSBVNvo
+2F33vu9OineZT/nZdjLiRA+f1VWOL6mD9/DC6Rl2oZuI1OPq2rQ2RN4WPJNEZKu2
+XLiy5dvNynXFOUbhlLO+1NkliehTWSPcjQ0k6q+wOUtpoxMwETAPBgNVHRMBAf8E
+BTADAQH/MAoGCCqGSM49BAMCA2cAMGQCMAycM1UjRJli8ejHJlT4eP3Lc+RqGyjL
+uOAmb7o3m9xMYUJ2nS8ZdmNcQijGrdNiTQIwZ+hZvDYz+H29rnTdzCx+Ro44wlJG
+5r3/HBQ5DYZ3GvgVRLZXwn8p/V9RFSTntWpW
 -----END CERTIFICATE-----`)
 
 	if err := os.WriteFile(wrongCAPath, wrongCAData, 0600); err != nil {
