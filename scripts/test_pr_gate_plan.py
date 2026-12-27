@@ -3018,6 +3018,22 @@ class OpenBaoValidationTests(unittest.TestCase):
         """openbao-package-tests must resolve to unresolved for any unreviewed path."""
         self.assertIn('internal/openbao', planner.__dict__.get('OPENBAO_CHECKS', [])[0]['owner'])
 
+    def test_required_secret_scope_binding_keeps_all_recovery_and_data_gates(self):
+        source = 'internal/openbao/application_required_secrets.go'
+        test = planner.OPENBAO_APPLICATION_SCOPE_TEST
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        changes = {source: 'modified', test: 'modified'}
+        gates = planner.OPENBAO_APPLICATION_SCOPE_GATES
+        decide = planner.trusted_openbao_application_scope_reasons
+        self.assertEqual({planner.OPENBAO_UNRESOLVED + path for path in changes},
+                         decide(coverage, changes, set(changes), gates))
+        for gate in gates:
+            with self.subTest(missing=gate):
+                self.assertFalse(decide(coverage, changes, set(changes), gates - {gate}))
+        source_row = next(row for row in coverage['components'] if row.get('path') == source)
+        source_row['surfaces'].remove('source.gate.atomic.podman.backup.restore')
+        self.assertFalse(decide(coverage, changes, set(changes), gates))
+
     def test_any_unreviewed_openbao_path_stays_fail_closed(self):
         """Unreviewed OpenBao production paths must remain unresolved."""
         for name in ['internal/openbao/unreviewed_security_mutation.go',

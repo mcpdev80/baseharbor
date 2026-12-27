@@ -2910,6 +2910,7 @@ APP_SECRET_OPENBAO_TESTS = {
         'internal/openbao/application_secret_values.go',
 }
 OPENBAO_APPLICATION_SCOPE_SOURCES = frozenset({
+    'internal/openbao/application_required_secrets.go',
     'internal/openbao/application_scope.go',
     'internal/openbao/application_scope_ownership.go',
     'internal/openbao/application_secret_values.go',
