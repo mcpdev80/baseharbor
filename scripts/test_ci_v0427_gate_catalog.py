@@ -30,13 +30,13 @@ class V0427GateCatalogTests(unittest.TestCase):
         self.inventory = json.loads(REQUIREMENTS.read_text())
         self.mapping = json.loads(MAPPING.read_text())
 
-    def test_v0427_is_registered_as_candidate_release(self):
-        # The production pr-gate-map-v1.json release key MUST be v0.4.27, so a
-        # rollback to the tested v0.4.26 baseline (the r3 stash-dance that
-        # regressed this in r3) fails this cell red. v0.4.27 is proven by that
-        # production map key AND by its registration in the release gate catalog
-        # (release-requirements.json releases + its required gates).
-        self.assertEqual('v0.4.27', self.mapping['release'])
+    def test_active_pr_catalogs_are_aligned(self):
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        release = self.mapping['release']
+        self.assertRegex(release, r'^v[0-9]+\.[0-9]+\.[0-9]+$')
+        self.assertGreaterEqual(tuple(map(int, release[1:].split('.'))), (0, 4, 27))
+        self.assertEqual(release, coverage['release'])
+        self.assertIn(release, self.inventory['releases'])
         self.assertIn('v0.4.27', self.inventory['releases'])
         self.assertEqual('baseharbor.pr-gate-map/v1', self.mapping['schema'])
 
