@@ -471,6 +471,38 @@
       ]
     },
     {
+      "id": "source.internal_coreupdate_releases_v0_4_24_json",
+      "path": "internal/coreupdate/releases/v0.4.24.json",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_runtime_control_plane_inventory_go",
+      "path": "internal/runtime/control_plane_inventory.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_runtime_control_plane_profile_go",
+      "path": "internal/runtime/control_plane_profile.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_runtime_stack_go",
+      "path": "internal/runtime/stack.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.cmd.baha.app.apply.go",
       "path": "cmd/baha/app_apply.go",
       "surfaces": [
