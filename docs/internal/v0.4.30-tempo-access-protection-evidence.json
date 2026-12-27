@@ -2,8 +2,8 @@
   "card": "0430-017",
   "title": "Tempo protected access",
   "repository": "mcpdev80/baseharbor",
-  "candidate_sha": "29ffe26bf7c0f7f25073ac3ed70269e7922e22c2",
-  "candidate_tree": "verified_in_ci_run_52148304866",
+  "candidate_sha": "ac24e132b835cd200cdf01d9f02c215cee56d92f",
+  "candidate_tree": "verified_in_ci_run_pending_for_ac24e132b8",
   "pre_release_ready": false,
   "complete_native_acceptance": true,
   "coverage_registration_status": "all_tempo_test_files_registered_with_required_test_names",
@@ -158,10 +158,10 @@
     ]
   },
   "ci_execution_evidence": {
-    "head_sha": "29ffe26bf7c0f7f25073ac3ed70269e7922e22c2",
+    "head_sha": "ac24e132b835cd200cdf01d9f02c215cee56d92f",
     "ci_run_id": 52148304866,
     "ci_run_url": "https://github.com/mcpdev80/baseharbor/actions/runs/52148304866",
-    "ci_status": "success",
+    "ci_status": "pending_ci_execution_for_negative_tests",
     "executed_tests": [
       "TestManagedTempoReceivesVerificationTraceThroughCollector",
       "TestTempoHARuntimeFailoverAcceptanceInCI",
@@ -175,9 +175,9 @@
     ]
   },
   "conclusion": {
-    "status": "native_acceptance_complete_with_negative_tests_added",
-    "justification": "All required positive tests executed successfully in CI run 52148304866 at exact head SHA 29ffe26bf7c0f7f25073ac3ed70269e7922e22c2. Negative security tests (TestTempoWrongIdentityDenied, TestTempoWrongCADenied, TestTempoCrossProjectAccessDenied) added to verify access control rejection at runtime. These tests are registered in the tempo-runtime gate and will execute in the next CI run.",
-    "next_step": "Commit negative security tests and update CI workflow to execute them. Verify actual RUN/PASS logs for all negative tests in next CI execution.",
+    "status": "negative_tests_added_pending_ci_execution",
+    "justification": "All required positive tests executed successfully in CI run 52148304866 at exact head SHA 29ffe26bf7c0f7f25073ac3ed70269e7922e22c2. Negative security tests (TestTempoWrongIdentityDenied, TestTempoWrongCADenied, TestTempoCrossProjectAccessDenied) added at commit ac24e132b835cd200cdf01d9f02c215cee56d92f to verify access control rejection at runtime. These tests are registered in the tempo-runtime gate and require CI execution to provide actual RUN/PASS evidence.",
+    "next_step": "Awaiting CI execution at commit ac24e132b835cd200cdf01d9f02c215cee56d92f to confirm negative security tests execute with real RUN/PASS logs.",
     "limits": [
       "Negative security tests added but pending CI execution",
       "Native test execution requires Docker and rootless Podman runtime gates",
