@@ -144,7 +144,12 @@ func buildServerHandler(ctx context.Context, cfg Config, deps serverDependencies
 	if err := registerOperatorAPI(ctx, mux, cfg, deps, machineExecutor); err != nil {
 		return nil, err
 	}
-	return serverHandler, nil
+
+	// Apply resource bounds middleware to enforce request limits.
+	// This wraps the entire handler after all routes are registered,
+	// ensuring all requests (including health checks) are subject to bounds.
+	boundsMiddleware := newResourceBoundsMiddleware(cfg)
+	return boundsMiddleware.Wrap(serverHandler), nil
 }
 
 func buildRuntimeHandler(ctx context.Context, cfg Config, deps serverDependencies) (http.Handler, error) {

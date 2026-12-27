@@ -64,6 +64,12 @@ type Config struct {
 	RuntimeBuildVersion      string
 	RuntimeBuildCommit       string
 	ShutdownTimeout          time.Duration
+
+	// Resource bounds for control-plane request handling.
+	// Zero values mean no explicit limit (use defaults or existing behavior).
+	MaxRequestBodyBytes int64         // Maximum request body size (0 = use per-handler defaults)
+	MaxConcurrentReqs   int           // Maximum concurrent in-flight requests (0 = unlimited)
+	RequestTimeout      time.Duration // Per-request timeout (0 = no per-request timeout, use server timeouts)
 }
 
 func (c Config) operatorAPIEnabled() bool {
