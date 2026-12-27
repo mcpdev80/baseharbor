@@ -35,13 +35,22 @@ class RuntimeWorkflowRoutingTests(unittest.TestCase):
                           "Download prior gate evidence", "Validate prior gate evidence",
                           "Report previously qualified", "Upload passed gate evidence",
                           "Upload propagated gate evidence", "Create passed gate evidence",
-                          "Require candidate gate execution"))]
+                          "Require candidate gate execution",
+                          "Require actual v0.4.29 lifecycle qualification"))]
         for index, block in enumerate(executable):
             with self.subTest(step=index):
                 # Multiline conditions still begin with the same safe predicate.
                 self.assertRegex(block, r"(?m)^      if: inputs.reuse_from == ''(?: && .+)?$")
                 self.assertEqual(1, len(re.findall(r"(?m)^      if:", block)),
                                  "duplicate YAML if key in runtime step")
+
+    def test_v0429_lifecycle_guard_runs_even_when_reuse_is_requested(self):
+        text = WORKFLOW.read_text()
+        block = text.split('    - name: Require actual v0.4.29 lifecycle qualification\n', 1)[1].split('\n    - ', 1)[0]
+        self.assertIn("if: inputs.tag == 'v0.4.29' && inputs.gate == 'lifecycle' && inputs.qualification_base_sha != ''", block)
+        self.assertIn('REUSED_RUN: ${{ inputs.reuse_from }}', block)
+        self.assertIn('test -z "$REUSED_RUN"', block)
+        self.assertIn('test "$CANDIDATE_ARTIFACT" = pre-release-runtime-candidate', block)
 
     def test_formal_reuse_does_not_request_a_current_candidate_artifact(self):
         workflow = (WORKFLOW.parent / "pre-release.yml").read_text()

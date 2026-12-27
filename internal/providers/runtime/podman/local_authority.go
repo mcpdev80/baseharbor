@@ -14,22 +14,21 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 )
 
-// Observe the same native CLI selection and environment used by this provider,
-// rather than proving an alternate --remote=false engine. Podman documents
-// host.serviceIsRemote and host.security.rootless in its info JSON contract:
-// https://docs.podman.io/en/latest/markdown/podman-info.1.html
-//
-// After the engine authority is verified, the machine endpoint acceptance
-// point below validates every machine the selected engine reports: a machine
-// endpoint is accepted only when the machine is attributable, running, owned
-// by the verified local user and exposes a safe endpoint and socket. Engines
-// without machines keep the native engine authority as their acceptance
-// basis.
+// VerifyLocalRuntimeAuthority checks the selected native rootless Linux
+// engine or the separately verified local macOS Podman Machine.
 func (p Provider) VerifyLocalRuntimeAuthority(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	path, err := exec.LookPath("podman")
 	if err != nil {
+		return err
+	}
+	if localMachinePlatform {
+		if p.machine != nil {
+			_, err := p.machine.observe(ctx)
+			return err
+		}
+		_, err := discoverLocalMachine(ctx, path)
 		return err
 	}
 	cmd := exec.CommandContext(ctx, path, "info", "--format", "json")
@@ -45,16 +44,7 @@ func (p Provider) VerifyLocalRuntimeAuthority(ctx context.Context) error {
 }
 
 func verifyLocalAuthorityInfo(data []byte) error {
-	var info struct {
-		Host struct {
-			OS       string `json:"os"`
-			Remote   *bool  `json:"serviceIsRemote"`
-			Security struct {
-				Rootless *bool `json:"rootless"`
-			} `json:"security"`
-		} `json:"host"`
-	}
-	if len(data) > 1<<20 || json.Unmarshal(data, &info) != nil || info.Host.OS != "linux" || info.Host.Remote == nil || *info.Host.Remote || info.Host.Security.Rootless == nil || !*info.Host.Security.Rootless {
+	if _, err := readPodmanAuthority(data, false); err != nil {
 		return errors.New("selected Podman engine is not a verified native rootless Linux authority")
 	}
 	return nil

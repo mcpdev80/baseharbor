@@ -26,6 +26,7 @@ import (
 type KeycloakInstance struct {
 	StateDir         string
 	EndpointBaseURL  string
+	AdminBaseURL     string
 	PublicBaseURL    string
 	WorkloadBaseURL  string
 	TrustBundle      []byte
@@ -550,6 +551,7 @@ func (r *localKeycloakRealization) instance(ctx context.Context, files KeycloakF
 	return KeycloakInstance{
 		StateDir:         files.Dir,
 		EndpointBaseURL:  files.PublicURL,
+		AdminBaseURL:     files.AdminURL,
 		PublicBaseURL:    publicBase,
 		WorkloadBaseURL:  workloadBase,
 		TrustBundle:      trustBundle,

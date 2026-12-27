@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+RELEASE_WITH_TYPED_OBLIGATIONS = 'v0.4.29'
 DEMO_REPORT_PATH = 'scripts/report.sh'
 DEMO_ACCEPTANCE = 'scripts/acceptance.sh'
 DEMO_CLEANUP_GATES = tuple(
@@ -113,18 +114,21 @@ def load_coverage_resolver():
 
 
 def affected_gates(paths, demo_paths, inventory, tag, coverage, impact, demo_overrides=None,
-                   core_exclusions=None):
+                   core_exclusions=None, required_core_routes=None):
     validator = load_coverage_resolver()
     allowed = available_gates(inventory, tag)
     demo_overrides = demo_overrides or {}
     core_exclusions = core_exclusions or {}
     gate_ids, unresolved = validator.resolve_covered_gates(
         [path for path in paths if path not in core_exclusions], coverage)
+    required_core_routes = required_core_routes or {}
     selected = set(gate_ids)
     unresolved = set(validator.runtime_unowned(unresolved))
     unmapped = set()
     for path in paths:
         routes = release_core_routes(path, impact)
+        if path in required_core_routes:
+            routes.append(required_core_routes[path])
         targets = {gate for route in routes for gate in route}
         if path in impact['core']:
             targets.update(impact['core'][path])
@@ -244,13 +248,46 @@ def requires_workflow_ci(paths):
                path == '.github/actionlint.yaml' for path in paths)
 
 
-def plan_release(inventory, tag, base_tag, demo_ref):
+def candidate_coverage(validator, coverage, base, head):
+    # With renames disabled, only added or modified blobs can inherit.
+    paths = git('diff', '--no-renames', '--diff-filter=AM', '--name-only', '-z', base, head)
+    return validator.inherit_native_source_families(
+        [os.fsdecode(path) for path in paths.split(b'\0') if path], coverage)
+
+
+def release_obligations(validator, paths, inherited, coverage, policy):
+    routes = {}
+    gates = set(policy['required_gates'])
+    native = set(validator.resolve_native_checks(paths, coverage))
+    platform = set(policy['required_platform_checks'])
+    for row in policy['core_routes']:
+        matched = set(paths).intersection(row['paths'])
+        if not matched:
+            continue
+        row_gates = row.get('gates', [])
+        row_native = row.get('native_checks', [])
+        row_platform = row.get('platform_checks', [])
+        if not (row_gates or row_native or row_platform):
+            raise ValueError('empty release route: ' + ', '.join(sorted(matched)))
+        for path in matched:
+            routes.setdefault(path, set()).update(row_gates)
+        gates.update(row_gates)
+        native.update(row_native)
+        platform.update(row_platform)
+    if missing := native - {row['id'] for row in coverage['native_checks']
+                            if row.get('selection_scope', 'focused') == 'focused'}:
+        raise ValueError('missing release native check definition: ' + ', '.join(sorted(missing)))
+    gates.update(validator.resolve_covered_gates(sorted(inherited), coverage)[0])
+    return routes, gates, {'native_checks': sorted(native), 'platform_checks': sorted(platform)}
+
+
+def plan_release(inventory, tag, base_tag, demo_ref, *, head='HEAD'):
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?', base_tag):
         raise ValueError('prior published release tag is missing or invalid')
     if not re.fullmatch(r'[0-9a-f]{40}', demo_ref):
         raise ValueError('Demo pin is missing or invalid')
     base = git('rev-parse', base_tag + '^{commit}').decode().strip()
-    paths = changed_paths(base, 'HEAD')
+    paths = changed_paths(base, head)
     old_demo = git('show', base + ':docs/releases/' + base_tag + '.demo-ref').decode().strip()
     if not re.fullmatch(r'[0-9a-f]{40}', old_demo):
         raise ValueError('prior published release Demo pin is invalid')
@@ -269,9 +306,21 @@ def plan_release(inventory, tag, base_tag, demo_ref):
             if DEMO_ACCEPTANCE not in demo_overrides:
                 demo_overrides.update(demo_terminal_cleanup_route(demo_paths, old_demo, demo_ref, folder))
     core_exclusions = reviewed_transitions(
-        paths, base, 'HEAD', impact.get('reviewed_core_gate_exclusions', {}))
+        paths, base, head, impact.get('reviewed_core_gate_exclusions', {}))
+    routes, required_gates, obligations = {}, set(), {}
+    if tag == RELEASE_WITH_TYPED_OBLIGATIONS:
+        policy = impact.get('release_impact', {}).get(tag)
+        if not policy:
+            raise ValueError('release impact policy is missing: ' + tag)
+        validator = load_coverage_resolver()
+        coverage, inherited = candidate_coverage(validator, coverage, base, head)
+        routes, required_gates, obligations = release_obligations(
+            validator, paths, inherited - core_exclusions.keys(), coverage, policy)
+        if missing := required_gates - available_gates(inventory, tag):
+            raise ValueError('required release gates absent from catalog: ' + ', '.join(sorted(missing)))
     gates = affected_gates(paths, demo_paths, inventory, tag, coverage, impact,
-                           demo_overrides, core_exclusions)
+                           demo_overrides, core_exclusions, routes)
+    gates = sorted(set(gates) | required_gates)
     if any(p.endswith('.consumer-pins.json') for p in paths):
         applicable = {r['id'] for r in inventory['gates'] if tag in r['required_for']}
         mapped = {g for g in applicable if g.startswith('integration/') and
@@ -280,6 +329,7 @@ def plan_release(inventory, tag, base_tag, demo_ref):
             raise ValueError('consumer pin changed without a release integration route')
         gates = sorted(set(gates) | mapped)
     return {
+        **obligations,
         'paths': paths,
         'demo_paths': demo_paths,
         'gates': gates,
@@ -309,6 +359,8 @@ def main():
         parser.exit(2, f'Pre-Release gate selection failed: {exc}\n')
     paths = plan.get('paths', [])
     print('selected_gates=' + selection_arg)
+    for name in ('native_checks', 'platform_checks'):
+        print(name + '=' + json.dumps(plan.get(name, []), separators=(',', ':')))
     print('demo_changed_paths=' + json.dumps(plan.get('demo_paths', []), separators=(',', ':')))
     print('demo_reporting_required=' + str(plan.get('demo_reporting_required', False)).lower())
     print('perses_required=' + str(plan.get('perses_required', False)).lower())

@@ -2,16 +2,22 @@ package objectstorage
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
+	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 )
 
 type rotationTestRealization struct {
@@ -66,6 +72,7 @@ func TestRotateBucketCredentialsUsesOverlapVerifyThenRetire(t *testing.T) {
 	var mu sync.Mutex
 	objects := map[string][]byte{}
 	retiredOldRequests := 0
+	pendingNewRequests := 2
 	var realization *rotationTestRealization
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		auth := req.Header.Get("Authorization")
@@ -90,6 +97,22 @@ func TestRotateBucketCredentialsUsesOverlapVerifyThenRetire(t *testing.T) {
 		path := req.URL.EscapedPath()
 		switch req.Method {
 		case http.MethodPut:
+			if !usesOld && strings.Contains(path, "/.baseharbor/identity-ready-") {
+				current, err := application.LoadObjectStorageCredentials(files, "default")
+				if err != nil || current != old || retired {
+					t.Error("rotation changed the active binding or retired the old identity before readiness")
+				}
+				mu.Lock()
+				pending := pendingNewRequests > 0
+				if pending {
+					pendingNewRequests--
+				}
+				mu.Unlock()
+				if pending {
+					http.Error(w, "identity propagating", http.StatusForbidden)
+					return
+				}
+			}
 			body, _ := io.ReadAll(req.Body)
 			mu.Lock()
 			objects[path] = append([]byte(nil), body...)
@@ -167,7 +190,11 @@ func TestRotateBucketCredentialsUsesOverlapVerifyThenRetire(t *testing.T) {
 	}
 	mu.Lock()
 	retirementProbes := retiredOldRequests
+	pending := pendingNewRequests
 	mu.Unlock()
+	if pending != 0 {
+		t.Fatal("rotation did not verify the new identity through temporary S3 rejection")
+	}
 	if retirementProbes < 8 {
 		t.Fatalf("credential retirement convergence was not proven across repeated probes: %d", retirementProbes)
 	}
@@ -183,5 +210,51 @@ func TestRotateBucketCredentialsUsesOverlapVerifyThenRetire(t *testing.T) {
 	}
 	if user == physical {
 		t.Fatal("active IAM identity still points to retired user")
+	}
+}
+
+func TestPlatformBucketRetirementWaitsForStableDenial(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	files := ProviderFiles{Dir: t.TempDir()}
+	files.Env = filepath.Join(files.Dir, "provider.env")
+	policy, err := serviceaccess.Resolve("prod", "seaweedfs", serviceaccess.AuthenticationNative)
+	if err != nil {
+		t.Fatal(err)
+	}
+	material, err := serviceaccess.EnsureTLSMaterial(ctx, serviceissuer.New(t), policy, filepath.Join(files.Dir, "service-access", "pki"), "seaweedfs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, err := tls.LoadX509KeyPair(material.ServerCertificate, material.ServerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var requests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		switch requests.Add(1) {
+		case 1, 3:
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files.Env, []byte("BASEHARBOR_SEAWEEDFS_PORT="+port+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := platformBucketState{Name: "test-bucket", AccessKeyID: "test-old-key", SecretAccessKey: "test-old-secret"}
+	if err := verifyPlatformBucketCredential(ctx, files, old, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := requests.Load(); got != 9 {
+		t.Fatalf("old credential checked %d times, want six rejections after the last HTTP 200", got)
 	}
 }

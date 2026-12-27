@@ -1069,10 +1069,12 @@ jobs:
 
   main_release_prerelease:
     name: PR · Pre-Release qualification
-    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && !(github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.number == 2073 && github.head_ref == 'fix/v0428-postmerge-recovery') || github.head_ref == 'release/v0.4.28-publication-recovery'))
     permissions:
       contents: read
       actions: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/pre-release.yml
     with:
       qualify: true
@@ -1080,9 +1082,39 @@ jobs:
       ref: ${{ github.event.pull_request.head.sha }}
       demo_ref: ''
 
+  main_release_recovery:
+    name: PR · Verify v0.4.28 release recovery
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.number == 2073 && github.head_ref == 'fix/v0428-postmerge-recovery') || github.head_ref == 'release/v0.4.28-publication-recovery')
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the original qualification and exact recovery tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_HEAD_REF" == release/v0.4.28-publication-recovery ]]; then
+            test "$MAIN_BASE" = 7989ba873438814bcd0d9e541be00ff730cab9ef
+            test "$(git diff --no-renames --name-only "$MAIN_BASE" "$GITHUB_SHA")" = "$(printf '%s\n' \
+              .github/workflows/ci.yml .github/workflows/release.yml scripts/test_pr_required_final.py)"
+            python3 scripts/test_pr_required_final.py
+          else
+            test "$MAIN_BASE" = 807ca5e05016c1ebee1841796a9e40ce15f31d2d
+            bash scripts/pre-release-recover-v0428.sh v0.4.28 2044 main "$GITHUB_SHA" "$(cat docs/releases/v0.4.28.demo-ref)"
+          fi
+
   main_release_selected:
     name: ${{ github.base_ref == 'main' && 'PR · Main release checks' || 'PR · Maintenance release checks' }}
-    needs: [workflow_policy, main_release_prerelease]
+    needs: [workflow_policy, main_release_prerelease, main_release_recovery]
     if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
@@ -1091,10 +1123,19 @@ jobs:
           POLICY: ${{ needs.workflow_policy.result }}
           QUALIFIED: ${{ needs.main_release_prerelease.result }}
           QUALIFICATION_ARTIFACT_ID: ${{ needs.main_release_prerelease.outputs.qualification_artifact_id }}
+          RECOVERED: ${{ needs.main_release_recovery.result }}
+          RECOVERY: ${{ github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.number == 2073 && github.head_ref == 'fix/v0428-postmerge-recovery') || github.head_ref == 'release/v0.4.28-publication-recovery') }}
         run: |
+          set -euo pipefail
           test "$POLICY" = success
-          test "$QUALIFIED" = success
-          [[ "$QUALIFICATION_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          if [[ "$RECOVERY" == true ]]; then
+            test "$RECOVERED" = success
+            test "$QUALIFIED" = skipped
+          else
+            test "$QUALIFIED" = success
+            test "$RECOVERED" = skipped
+            [[ "$QUALIFICATION_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          fi
 
   pr_plan:
     name: PR · Trusted Plan

@@ -528,7 +528,10 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	} else {
 		fmt.Fprintln(out, "Retained provider resources: impact inventory is incomplete; unverified resources were left running")
 	}
-	if err := execution.removeApplicationState(); err != nil {
+	if err := execution.removeBrokerObservabilityNetwork(ctx); err != nil {
+		return err
+	}
+	if err := execution.removeApplicationStateAfterRuntime(ctx); err != nil {
 		return err
 	}
 	if !execution.incompleteInventory && retireProviders {

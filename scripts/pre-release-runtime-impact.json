@@ -38,6 +38,12 @@
   ],
   "core": {
     "cmd/baha/application_artifact_resolution.go": ["atomic/docker/lifecycle", "atomic/podman/lifecycle"],
+    "cmd/baha/application_broker_retirement.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/full-destroy", "atomic/podman/full-destroy"],
+    "cmd/baha/application_exposure_retirement.go": [
+      "atomic/docker/guided", "atomic/podman/guided",
+      "atomic/docker/failure", "atomic/podman/failure",
+      "atomic/docker/full-destroy", "atomic/podman/full-destroy"
+    ],
     "cmd/baha/app_machine_adapters.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/app_machine_adapters_test.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/ci_integration_operator_enabled.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
@@ -54,6 +60,13 @@
     "cmd/baha/app_core_requirement.go": [
       "atomic/docker/guided", "atomic/podman/guided",
       "atomic/docker/data-capabilities", "atomic/podman/data-capabilities"
+    ],
+    "cmd/baha/application_management_dependency_native_test.go": [
+      "integration/docker/core-bootstrap", "integration/podman/core-bootstrap"
+    ],
+    "internal/runtime/resolver/resolver.go": [
+      "integration/docker/coreless-lifecycle", "integration/podman/coreless-lifecycle",
+      "atomic/docker/guided", "atomic/podman/guided"
     ],
     "cmd/baha/app_edit_apply_test.go": [],
     "cmd/baha/app_local_stdio_runtime_test.go": [
@@ -96,6 +109,14 @@
       "atomic/docker/identity", "atomic/podman/identity",
       "ha/docker/identity", "ha/podman/identity"
     ],
+    "internal/identityprovider/keycloak_driver.go": [
+      "atomic/docker/identity", "atomic/podman/identity",
+      "ha/docker/identity", "ha/podman/identity"
+    ],
+    "internal/identityprovider/keycloak_admin_login_test.go": [
+      "atomic/docker/identity", "atomic/podman/identity",
+      "ha/docker/identity", "ha/podman/identity"
+    ],
     "internal/identityprovider/keycloak_ha_runtime_integration_test.go": [],
     "internal/openbao/application_scope.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/backup-restore"],
     "internal/openbao/application_scope_ownership.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/backup-restore"],
@@ -106,6 +127,7 @@
     "internal/openbao/service_pki_test.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"]
   },
   "demo": {
+    "baseharbor-core.ref": ["journey/docker", "journey/podman"],
     "tests/test_fixture_consent.py": ["atomic/docker/policy", "atomic/podman/policy"],
     "tests/fixture-consent.py": ["atomic/docker/guided", "atomic/podman/guided", "atomic/docker/policy", "atomic/podman/policy", "atomic/docker/reconciliation", "atomic/podman/reconciliation"],
     "scripts/report.sh": [],
@@ -162,6 +184,27 @@
     "scripts/acceptance.sh"
   ],
   "release_core_routes": [
+    {
+      "paths": [
+        "internal/objectstorage/credential_rotation.go",
+        "internal/objectstorage/credential_rotation_test.go",
+        "internal/objectstorage/filer_metadata.go",
+        "internal/objectstorage/filer_metadata_test.go",
+        "internal/objectstorage/platform_bucket_rotation.go",
+        "internal/objectstorage/seaweedfs.go"
+      ],
+      "gates": [
+        "atomic/docker/data-capabilities", "atomic/podman/data-capabilities",
+        "ha/docker/data", "ha/podman/data"
+      ]
+    },
+    {
+      "paths": ["internal/application/runtime_environment.go"],
+      "gates": [
+        "atomic/docker/rabbitmq-runtime", "atomic/podman/rabbitmq-runtime",
+        "ha/docker/data", "ha/podman/data"
+      ]
+    },
     {
       "paths": ["cmd/baha/openbao_operations.go"],
       "gates": [
@@ -683,6 +726,210 @@
       ]
     }
   ],
+  "release_impact": {
+    "v0.4.29": {
+      "required_gates": [
+        "journey/docker",
+        "journey/podman",
+        "atomic/docker/lifecycle",
+        "atomic/podman/lifecycle"
+      ],
+      "required_platform_checks": [
+        "linux-arm64-runtime"
+      ],
+      "core_routes": [
+        {
+          "paths": [
+            "cmd/baha/app_backup_metadata.go",
+            "cmd/baha/app_recovery_metadata.go"
+          ],
+          "gates": [
+            "atomic/docker/backup-restore",
+            "atomic/podman/backup-restore"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "cmd/baha/app_up_lifecycle.go",
+            "cmd/baha/app_workload_apply.go"
+          ],
+          "gates": [
+            "atomic/docker/guided",
+            "atomic/docker/lifecycle",
+            "atomic/docker/data-capabilities",
+            "atomic/podman/guided",
+            "atomic/podman/lifecycle",
+            "atomic/podman/data-capabilities"
+          ]
+        },
+        {
+          "paths": [
+            "cmd/baha/machine_navigation.go",
+            "cmd/baha/operator_operations.go"
+          ],
+          "gates": [
+            "atomic/docker/guided",
+            "atomic/docker/identity",
+            "atomic/podman/guided",
+            "atomic/podman/identity",
+            "integration/docker/core-bootstrap",
+            "integration/podman/core-bootstrap"
+          ],
+          "platform_checks": [
+            "wsl2-dev-remote"
+          ]
+        },
+        {
+          "paths": [
+            "cmd/baha/path_prompt_context.go"
+          ],
+          "gates": [
+            "atomic/static/shell-ux"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "cmd/baha/path_prompt_linux.go"
+          ],
+          "gates": [
+            "atomic/static/shell-ux"
+          ]
+        },
+        {
+          "paths": [
+            "internal/diskstat/diskstat.go",
+            "internal/diskstat/diskstat_unix.go",
+            "internal/hostresource/capacity.go",
+            "internal/hostresource/memory.go"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance",
+            "wsl2-dev-local"
+          ]
+        },
+        {
+          "paths": [
+            "internal/diskstat/diskstat_windows.go"
+          ],
+          "platform_checks": [
+            "windows-boundary-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "internal/hostdarwin/browser_darwin.go",
+            "internal/hostdarwin/darwin_darwin.go",
+            "internal/hostdarwin/ephemeral_darwin.go",
+            "internal/hostdarwin/filesystem_darwin.go",
+            "internal/hostdarwin/hostdarwin.go",
+            "internal/hostdarwin/hostdarwin_portable.go",
+            "internal/hostdarwin/platform_darwin.go",
+            "internal/hostdarwin/terminal_darwin.go"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "internal/hostplatform/browser.go",
+            "internal/hostplatform/statepath.go"
+          ],
+          "gates": [
+            "atomic/static/shell-ux"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "internal/hostplatform/hostplatformtest/evidence.go"
+          ],
+          "platform_checks": [
+            "darwin-native-conformance",
+            "windows-boundary-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "internal/hostplatform/osfs.go",
+            "internal/hostplatform/wsl2.go"
+          ],
+          "platform_checks": [
+            "wsl2-dev-local",
+            "wsl2-dev-remote"
+          ]
+        },
+        {
+          "paths": [
+            "internal/hosttrust/hostboundary.go"
+          ],
+          "gates": [
+            "atomic/docker/data-capabilities",
+            "atomic/podman/data-capabilities"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance",
+            "host-trust-owned-e2e"
+          ]
+        },
+        {
+          "paths": [
+            "internal/objectstorage/seaweedfs.go"
+          ],
+          "gates": [
+            "atomic/docker/data-capabilities",
+            "atomic/podman/data-capabilities"
+          ]
+        },
+        {
+          "paths": [
+            "internal/workstationenrollment/http/device_revoke.go"
+          ],
+          "native_checks": [
+            "native/docker/onboarding",
+            "native/podman/workstation-onboarding"
+          ],
+          "platform_checks": [
+            "wsl2-dev-remote"
+          ]
+        },
+        {
+          "paths": [
+            "cmd/baha/application_broker_observation.go",
+            "cmd/baha/application_management_dependency.go"
+          ],
+          "gates": [
+            "integration/docker/coreless-lifecycle",
+            "integration/podman/coreless-lifecycle"
+          ]
+        },
+        {
+          "paths": [
+            "scripts/install.sh",
+            "cmd/baha/update.go",
+            ".goreleaser.yaml"
+          ],
+          "platform_checks": [
+            "darwin-candidate-archive-install-update"
+          ]
+        }
+      ]
+    }
+  },
   "reviewed_demo_changes": {
     "scripts/acceptance.sh": {
       "from_blob": "626aac60cbfc1347715e86efebc4f33afb6a4e79",
@@ -705,43 +952,6 @@
           "atomic/docker/lifecycle", "atomic/podman/lifecycle"
         ]
       }
-    ]
-  },
-  "ha_observability_inputs": {
-    "prometheus": [
-      "internal/metrics/prometheus_ha_runtime_integration_test.go",
-      "internal/metrics/prometheus.go",
-      "internal/metrics/prometheus_alert_rules.go",
-      "internal/metrics/prometheus_files.go",
-      "internal/metrics/prometheus_render.go",
-      "internal/metrics/prometheus_shared.go",
-      "internal/metrics/prometheus_verify.go",
-      "internal/metrics/realization.go",
-      "internal/testsupport/runtimeprovider/runtimeprovider.go"
-    ],
-    "loki": [
-      "internal/logs/loki_ha_runtime_integration_test.go",
-      "internal/logs/driver.go",
-      "internal/logs/credential_rotation.go",
-      "internal/logs/lifecycle.go",
-      "internal/logs/realization.go",
-      "internal/logs/registration.go",
-      "internal/logs/render.go",
-      "internal/logs/rolling_rotation.go",
-      "internal/testsupport/runtimeprovider/runtimeprovider.go"
-    ],
-    "tempo": [
-      "internal/traces/tempo.go",
-      "internal/traces/tempo_ha*.go",
-      "internal/traces/realization.go",
-      "internal/traces/credential_rotation.go",
-      "internal/testsupport/runtimeprovider/runtimeprovider.go"
-    ],
-    "otel": [
-      "internal/telemetry/otlp.go",
-      "internal/telemetry/otlp_ha_runtime_integration_test.go",
-      "internal/telemetry/realization.go",
-      "internal/testsupport/runtimeprovider/runtimeprovider.go"
     ]
   },
   "reviewed_core_gate_exclusions": {
@@ -788,6 +998,10 @@
       "internal/logs/registration.go",
       "internal/logs/render.go",
       "internal/logs/rolling_rotation.go",
+      "internal/objectstorage/credential_rotation.go",
+      "internal/objectstorage/filer_metadata.go",
+      "internal/objectstorage/platform_bucket_rotation.go",
+      "internal/objectstorage/seaweedfs.go",
       "internal/testsupport/runtimeprovider/runtimeprovider.go"
     ],
     "tempo": [
@@ -795,6 +1009,10 @@
       "internal/traces/tempo_ha*.go",
       "internal/traces/realization.go",
       "internal/traces/credential_rotation.go",
+      "internal/objectstorage/credential_rotation.go",
+      "internal/objectstorage/filer_metadata.go",
+      "internal/objectstorage/platform_bucket_rotation.go",
+      "internal/objectstorage/seaweedfs.go",
       "internal/testsupport/runtimeprovider/runtimeprovider.go"
     ],
     "otel": [

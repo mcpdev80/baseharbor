@@ -32,7 +32,8 @@ func (r *metadataReplicationRuntime) ExecProjectInput(_ context.Context, _, _, _
 		if member == r.incomplete && source == "seaweedfs-node-3" {
 			continue
 		}
-		fmt.Fprintf(&out, "{\"name\": \"%s\"}\n", source)
+		// 4.59 uses two spaces after the colon and appends a text summary.
+		fmt.Fprintf(&out, "{\n  \"name\":  \"%s\",\n  \"isDirectory\":  true\n}chunks 0 meta size: 75 gzip:100\n", source)
 	}
 	return out.String(), nil
 }

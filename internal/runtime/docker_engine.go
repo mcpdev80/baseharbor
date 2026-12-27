@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -34,13 +33,27 @@ type DockerEngineObservation struct {
 	SelectionOrigin string `json:"selection_origin"`
 	Verified        bool   `json:"verified"`
 	// DesktopVM carries the verified vm-isolation proof for an endpoint established by the Docker Desktop discovery/observation adapter. It is nil for a non-Desktop VM; only a discovered Desktop VM with a passing proof carries one.
-	DesktopVM *DockerDesktopVMIsolation `json:"-"`
+	DesktopVM            *DockerDesktopVMIsolation `json:"-"`
+	macOSDesktopEndpoint string
+	macOSDesktopBin      string
+}
+
+// VerifiedMacOSDesktopWorkstation reports whether the engine was resolved at
+// the native macOS user's Docker Desktop socket with a current VM proof.
+func (e DockerEngineObservation) VerifiedMacOSDesktopWorkstation() bool {
+	return e.Verified && e.Mode == "rootful" && e.macOSDesktopEndpoint != "" &&
+		e.Endpoint == e.macOSDesktopEndpoint &&
+		e.DesktopVM.VerifyDockerDesktopVMIsolation(e.DaemonID, DockerDesktopVMCapacityRequirement{}) == nil
 }
 
 // ResolveDockerEngine resolves once and probes that exact socket. It never probes another engine as a fallback after a failed selection.
 func ResolveDockerEngine(ctx context.Context, command string) (DockerEngineObservation, error) {
 	selection, _ := ctx.Value(dockerEngineSelectionKey{}).(DockerEngineSelection)
-	return resolveDockerEngine(ctx, command, selection, dockerEngineOutput, os.Getenv, os.Getuid(), NewDockerDesktopVMDiscovery(command))
+	engine, err := resolveDockerEngine(ctx, command, selection, dockerEngineOutput, os.Getenv, os.Getuid(), NewDockerDesktopVMDiscovery(command))
+	if err == nil && engine.VerifiedMacOSDesktopWorkstation() {
+		engine.macOSDesktopBin = dockerDesktopCredentialPath(ctx, command)
+	}
+	return engine, err
 }
 
 func dockerEngineOutput(ctx context.Context, command string, args []string, env []string) ([]byte, error) {
@@ -112,6 +125,10 @@ func resolveDockerEngine(ctx context.Context, command string, selection DockerEn
 	if selection.Endpoint != "" && selection.Context != "" {
 		return result, fmt.Errorf("select one Target Docker endpoint or context")
 	}
+	macOSDesktopEndpoint := ""
+	if !modeDeclared && desktopVM != nil && desktopVM.macOSWorkstationSocket != nil {
+		macOSDesktopEndpoint = desktopVM.macOSWorkstationSocket()
+	}
 	endpoint, selectedContext := strings.TrimSpace(selection.Endpoint), strings.TrimSpace(selection.Context)
 	// Precedence: explicit Target endpoint or context, DOCKER_CONTEXT, DOCKER_HOST, then the CLI's active context. Exactly one endpoint is probed below; a declared docker-mode is an intent the engine must satisfy.
 	switch {
@@ -136,9 +153,13 @@ func resolveDockerEngine(ctx context.Context, command string, selection DockerEn
 			return result, fmt.Errorf("active Docker context is empty")
 		}
 		if !modeDeclared {
-			// The active context decides the engine, not a hardcoded Rootless path; Rootless Docker wins where it can run, and "default" resolves from the host (a host denying those namespaces has System Docker as active daemon, on GitHub runners).
+			// The active context decides the engine. Resolve the implicit default
+			// using the native Desktop socket or the host's Linux Docker default.
 			if selectedContext == "default" {
-				endpoint = hostDefaultEndpoint(uid)
+				endpoint = macOSDesktopEndpoint
+				if endpoint == "" {
+					endpoint = hostDefaultEndpoint(uid)
+				}
 				selectedContext = ""
 				result.SelectionOrigin = "active-default"
 			}
@@ -175,11 +196,16 @@ func resolveDockerEngine(ctx context.Context, command string, selection DockerEn
 		}
 	}
 	result.DaemonID = info.ID
+	macOSDesktopCandidate := result.Mode == "rootful" && endpoint == macOSDesktopEndpoint
 	// A declared docker-mode is a Target intent that must match the single verified probe's real mode answer; a mismatch fails closed with no fallback or migration.
-	if result.Mode != mode && !(mode == "rootless" && !modeDeclared && result.SelectionOrigin == "active-default") {
+	modeMismatch := result.Mode != mode && !(mode == "rootless" && !modeDeclared && result.SelectionOrigin == "active-default")
+	if modeMismatch && !macOSDesktopCandidate {
 		return result, fmt.Errorf("Docker endpoint %s is %s, but Target requires %s; no engine fallback or automatic migration; explicitly configure docker-mode: rootful only to maintain an existing rootful installation", endpoint, result.Mode, mode)
 	}
 	result.Verified = true
+	if macOSDesktopCandidate {
+		result.macOSDesktopEndpoint = endpoint
+	}
 	// The verified probe answers exactly one question: is this the selected, reachable daemon, and its real mode?
 	// It never classifies vm-isolation from this JSON; docker info reports no VM owner, bind-mount/socket protection or capacity, and inferring isolation from context names, socket paths, host OS or physical RAM is forbidden (D1/D2).
 	// The vm-isolated classification comes only from the adapter below: a discovered Desktop VM carries a passing proof as a runtime-only fact, or resolution fails closed with a typed diagnosis and no fallback.
@@ -195,6 +221,12 @@ func resolveDockerEngine(ctx context.Context, command string, selection DockerEn
 			result.DesktopVM = observation.Proof
 		}
 	}
+	if macOSDesktopCandidate {
+		if !result.VerifiedMacOSDesktopWorkstation() {
+			result.Verified = false
+			return result, fmt.Errorf("Docker endpoint %s has no verified local Docker Desktop VM", endpoint)
+		}
+	}
 	return result, nil
 }
 
@@ -207,6 +239,20 @@ func dockerBoundEnvironment(env []string, endpoint string) []string {
 		}
 	}
 	return append(result, "DOCKER_HOST="+endpoint)
+}
+
+func (e DockerEngineObservation) boundCommandEnvironment(env []string) []string {
+	bound := dockerBoundEnvironment(env, e.Endpoint)
+	if e.macOSDesktopBin == "" || e.Endpoint != e.macOSDesktopEndpoint {
+		return bound
+	}
+	withHelper := make([]string, 0, len(bound)+1)
+	for _, entry := range bound {
+		if !strings.HasPrefix(entry, "PATH=") {
+			withHelper = append(withHelper, entry)
+		}
+	}
+	return append(withHelper, "PATH="+e.macOSDesktopBin)
 }
 
 func NewDockerCLIBackend(command string, engine DockerEngineObservation) Compose {
@@ -257,7 +303,7 @@ func (c Compose) commandEnvironment(overrides map[string]string) ([]string, erro
 		}
 		result = append(result, key+"="+value)
 	}
-	return dockerBoundEnvironment(result, c.dockerEngine.Endpoint), nil
+	return c.dockerEngine.boundCommandEnvironment(result), nil
 }
 
 // composeChildEnvironment is the fail-closed environment for the Docker Compose EXPANSION SINK: it keeps only BaseHarbor's own XDG isolation knobs and the documented, explicitly supported runtime inputs, dropping every other ambient variable instead of expanding it into a rendered Compose value.
@@ -292,7 +338,7 @@ func (c Compose) composeChildEnvironment(environment map[string]string) ([]strin
 	}
 	if c.dockerEngine != nil {
 		// Pin DOCKER_HOST to the verified endpoint and strip any inherited ambient DOCKER_HOST/DOCKER_CONTEXT, so the compose child can never fall back to another daemon.
-		return dockerBoundEnvironment(merged, c.dockerEngine.Endpoint), nil
+		return c.dockerEngine.boundCommandEnvironment(merged), nil
 	}
 	return merged, nil
 }
@@ -468,75 +514,6 @@ func (v *DockerDesktopVMIsolation) checkEffectiveCapacity(required DockerDesktop
 	return nil
 }
 
-// dockerDesktopVMProbes is the injectable Docker Desktop discovery/observation probe surface behind the host-platform boundary.
-type dockerDesktopVMProbes struct {
-	// desktopVMHostPaths resolves the Docker Desktop settings locations and the Desktop VM socket candidates, each in probe order.
-	desktopVMHostPaths func() (settings, sockets []string, err error)
-	// readFile reads a Docker Desktop settings file.
-	readFile func(path string) ([]byte, error)
-	// stat probes a host filesystem path, e.g. the Desktop VM's run socket.
-	stat func(path string) (hostplatform.FileInfo, error)
-	// evalSymlinks resolves the symlinks of a host filesystem path.
-	evalSymlinks func(path string) (string, error)
-	// runCLI probes the Docker CLI bound to the verified endpoint.
-	runCLI func(ctx context.Context, endpoint string, args []string) ([]byte, error)
-	// hostUser reports the host user whose Docker Desktop installation owns the Desktop sockets.
-	hostUser func() (string, error)
-	// now is the capacity freshness clock.
-	now func() time.Time
-}
-
-// DockerDesktopVMDiscovery is the Docker Desktop discovery/observation adapter: it discovers a Desktop VM behind the verified endpoint and yields the proof, or fails closed on any evidence gap.
-type DockerDesktopVMDiscovery struct {
-	probes dockerDesktopVMProbes
-}
-
-// NewDockerDesktopVMDiscovery wires the production probes: real filesystem access, the endpoint-bound CLI and the host user.
-func NewDockerDesktopVMDiscovery(command string) *DockerDesktopVMDiscovery {
-	probes := dockerDesktopVMProbes{
-		desktopVMHostPaths: desktopVMHostPaths,
-		readFile:           os.ReadFile,
-		stat:               hostplatform.NewOSFilesystem().Stat,
-		evalSymlinks:       filepath.EvalSymlinks,
-		hostUser:           hostDesktopVMUser,
-		now:                time.Now,
-	}
-	probes.runCLI = func(ctx context.Context, endpoint string, args []string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, command, args...)
-		// Bound to exactly one endpoint: an ambient DOCKER_HOST/DOCKER_CONTEXT must never drift it to another daemon.
-		cmd.Env = dockerBoundEnvironment(os.Environ(), endpoint)
-		return cmd.Output()
-	}
-	return &DockerDesktopVMDiscovery{probes: probes}
-}
-
-// hostDesktopVMUser reports the host user whose Docker Desktop installation owns the Desktop VM sockets.
-func hostDesktopVMUser() (string, error) {
-	account, err := user.Current()
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(account.Username), nil
-}
-
-// desktopVMHostPaths resolves the Docker Desktop settings locations and the Desktop VM socket candidates the discovery probes, each in probe order; socket symlinks are resolved on both sides at match time.
-func desktopVMHostPaths() (settings, sockets []string, err error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, nil, err
-	}
-	settings = []string{
-		filepath.Join(home, ".docker", "desktop", "settings-store.json"),
-		filepath.Join(home, "Library", "Group Containers", "group.com.docker", "settings.json"),
-	}
-	sockets = []string{
-		filepath.Join(home, ".docker", "desktop", "docker.sock"),
-		filepath.Join(home, ".docker", "run", "docker.sock"),
-		filepath.Join(home, "Library", "Containers", "com.docker.docker", "Data", "docker.sock"),
-	}
-	return settings, sockets, nil
-}
-
 // dockerDesktopVMInfo is the single docker info answer the adapter's endpoint probe collects: the daemon identity and Desktop classification the D1 state verifies, plus the memory and CPU evidence the capacity verifies.
 type dockerDesktopVMInfo struct {
 	ID              string
@@ -633,7 +610,7 @@ func (d *DockerDesktopVMDiscovery) Observe(ctx context.Context, engine DockerEng
 		EndpointID:         strings.TrimSpace(info.ID),
 		VMOwner:            strings.TrimSpace(owner),
 		IsDesktopVM:        info.OperatingSystem == "Docker Desktop",
-		BindMountProtected: filesharingConfined(store.FilesharingDirectories),
+		BindMountProtected: d.filesharingConfined(engine, store.FilesharingDirectories),
 		SocketProtected:    socketMatched,
 	}
 	capacity, err := desktopVMCapacity(info, store, d.probes.now())

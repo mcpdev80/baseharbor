@@ -160,7 +160,9 @@ func ensureDesiredRuntimeValues(values map[string]string, m Manifest) error {
 				if err != nil {
 					return err
 				}
-				values[cookieKey] = cookie
+				// Erlang peer discovery passes the cookie as a command argument.
+				// A letter prefix keeps Base64URL values from starting with a flag.
+				values[cookieKey] = "R" + cookie
 			}
 		}
 		if values[portKey] == "" {

@@ -19,7 +19,11 @@ import (
 var ErrRuntimeNotFound = bhruntime.ErrRuntimeNotFound
 var ErrResourceOwnership = bhruntime.ErrResourceOwnership
 
-type Provider struct{ bhruntime.Compose }
+type Provider struct {
+	bhruntime.Compose
+	machine  *localMachine
+	executor Executor
+}
 type PodmanProvider = Provider
 
 type ProjectResource = runtimecontract.ProjectResource
@@ -47,6 +51,17 @@ func New(ctx context.Context) (*Provider, error) {
 	path, err := exec.LookPath("podman")
 	if err != nil {
 		return nil, ErrRuntimeNotFound
+	}
+	if localMachinePlatform {
+		machine, err := discoverLocalMachine(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		executor := machine.executor()
+		if _, err := executor.QuadletGeneratorPath(ctx); err != nil {
+			return nil, err
+		}
+		return &Provider{Compose: bhruntime.NewCLIBackendWithEngineArgs(path, []string{"--url", "unix://" + machine.Socket}, "compose"), machine: &machine, executor: executor}, nil
 	}
 	if !QuadletAvailable(ctx) {
 		return nil, ErrRuntimeNotFound
@@ -239,3 +254,29 @@ func parsePodmanPublishedPorts(out string) ([]bhruntime.PublishedPort, error) {
 }
 
 var _ runtimecontract.RuntimeProvider = (*Provider)(nil)
+
+type machineRuntimeContextKey struct{}
+
+func (p Provider) quadletContext(ctx context.Context) context.Context {
+	if p.machine == nil {
+		return ctx
+	}
+	if current, _ := ctx.Value(machineRuntimeContextKey{}).(*Provider); current != nil && current.machine == p.machine {
+		return ctx
+	}
+	return context.WithValue(ctx, machineRuntimeContextKey{}, &p)
+}
+
+func quadletExecutor(ctx context.Context) Executor {
+	if p, _ := ctx.Value(machineRuntimeContextKey{}).(*Provider); p != nil {
+		return p.executor
+	}
+	return packageExecutor
+}
+
+func podmanRuntimeCommand(ctx context.Context, runtimeCommand string, args ...string) *exec.Cmd {
+	if p, _ := ctx.Value(machineRuntimeContextKey{}).(*Provider); p != nil {
+		return exec.CommandContext(ctx, p.CommandPath(), append([]string{"--url", "unix://" + p.machine.Socket}, args...)...)
+	}
+	return exec.CommandContext(ctx, runtimeCommand, args...)
+}

@@ -5105,6 +5105,16 @@
         "source.gate.atomic.static.ci.fast.check"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.internal.logs.lifecycle.registration.test.go",
+      "path": "internal/logs/lifecycle_registration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "gate.loki-runtime",
+        "source.gate.atomic.docker.backup.restore",
+        "source.gate.atomic.podman.backup.restore"
+      ]
     }
   ],
   "gates": [

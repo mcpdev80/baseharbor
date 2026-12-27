@@ -1,28 +1,20 @@
 # Platform support
 
-Support applies to a specific runtime, operating system and architecture.
-A published binary, container image or cross-build is not a runtime acceptance
-result. This table records the v0.4.29 qualification of frozen candidate
-[`0e8e1d7896017f2761071ae6151d2cfa7e88d2d1`](https://github.com/mcpdev80/baseharbor/commit/0e8e1d7896017f2761071ae6151d2cfa7e88d2d1)
-on `develop` (2026-12-23). Every label follows exact-source evidence from the
-existing GitHub Actions lanes; the [v0.4.29 qualification record](#v0429-qualification-record)
-binds each claim to its exact candidate, OS, architecture, engine, runner,
-job URL and elapsed time. A real smoke qualifies only its exercised subset; a
-build, mock or cross-build never earns TESTED or SUPPORTED.
+Support applies to a specific runtime, operating system and architecture. Historical development runs are listed below the matrix. The [v0.4.29 release qualification record](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/t-20261017-release-0-4-29-qualify.md) binds each required release result to the final source and matching Demo pin.
 
 | Host / execution context | Runtime | amd64 | arm64 | Evidence / limitation |
 | --- | --- | --- | --- | --- |
 | Native Linux | Docker / Compose | TESTED (runtime) | Build/published artifact; runtime unproven | [Candidate runtime acceptance](https://github.com/mcpdev80/baseharbor/actions/runs/51461412758/job/159027585586): ubuntu-latest, Docker engine, 9m39s, success; plus the broad Linux unit suite (record row 3) |
 | Native Linux, user systemd | Rootless Podman / Quadlet | TESTED (runtime) | Build/published artifact; runtime unproven | [Candidate runtime acceptance](https://github.com/mcpdev80/baseharbor/actions/runs/51461413224/job/159027592997): ubuntu-latest, rootless Podman + Quadlet, 9m42s, success; user systemd is required |
-| WSL2 Linux guest | Prepared TLS/mTLS target (Dev Remote; no container-engine claim) | TESTED (exercised subset) | Unproven | [Genuine WSL2 remote journey](https://github.com/mcpdev80/baseharbor/actions/runs/51454249359/job/159003377763): windows-2025 with a genuine imported WSL2 guest, GOOS=linux amd64 inside the guest, 2m35s, success. Dev Local remains a guide plus a fail-closed real-host binding; see the [WSL2 Dev Local guide](../how-to/wsl2-dev-local.md). A Linux binary does not prove WSL service/network/terminal behavior |
+| WSL2 Linux guest | Prepared TLS/mTLS target (Dev Remote; no container-engine claim) | TESTED (exercised subset) | Unproven | [Genuine WSL2 remote journey](https://github.com/mcpdev80/baseharbor/actions/runs/51454249359/job/159003377763): windows-2025 with a genuine imported WSL2 guest, GOOS=linux amd64 inside the guest, 2m35s, success. |
+| WSL2 Linux guest | Rootless Docker / Compose (Dev Local) | Qualified route | Unproven | [WSL2 setup](../how-to/wsl2-dev-local.md) and [release qualification](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/t-20261017-release-0-4-29-qualify.md) |
 | Native Windows | Any | Unsupported release binary/runtime | Unsupported | No native Windows Core artifact or live lifecycle qualification. The Doctor fails closed on native Windows toward a WSL2 Linux guest |
-| Native macOS | Remote/VM Target client | Published binary; cross-build/vet and packaging verified; no native run | Published binary; PORTABILITY-VERIFIED (native conformance, installer and updater on macos-15 arm64) | Hosted Darwin lanes (record rows 5–10). Core runtime on macOS is NOT RUN / deferred under [core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md); macOS Docker Desktop and Podman Machine runtime evidence is neither TESTED nor SUPPORTED |
+| Native macOS | Darwin CLI | Published Intel archive with cross-build and packaging verification | Published arm64 archive with native portability, installer and updater verification | Hosted Darwin lanes (record rows 5–10) |
+| Native macOS | Docker Desktop and rootless Podman Machine (Dev Local) | Runtime unproven | Qualified route on Apple Silicon | [Dev Local setup](../how-to/macos-dev-local.md) and [native runtime qualification](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md) |
 | Linux | Kubernetes / K3s | Architecture/adoption proof only | Unproven | Kubernetes source/adoption tests do not deliver a supported Runtime Provider |
 | Linux | OpenShift / OKD | Planned | Unproven | Later runtime implementation; no support from namespace design alone |
-| Linux remote node | [Node Connector](https://github.com/mcpdev80/baseharbor-node-connector) -> Docker / Podman | Integration pending | Unproven | Public package tests/CI prove Connector-local boundaries; full pinned Core -> Connector -> remote runtime lifecycle evidence is still required |
-| Browser | [Console](https://github.com/mcpdev80/baseharbor-console) -> HTTPS Core | Partial live qualification | Host-independent UI; architecture-specific browser evidence | Native evidence proves authenticated admission, runtime list/inspect/metrics, terminal and log streaming; complete application mutation/rotation/final release pinning remains pending |
 
-Linux amd64/arm64 release artifacts are configured by `.goreleaser.yaml`.
+The Linux and Darwin amd64/arm64 release artifacts are configured in `.goreleaser.yaml`.
 Runtime acceptance must retain its original runner/host identity and input
 references. New architectures and hosts become supported only after their own
 lifecycle, security, ownership, recovery and cleanup evidence passes. Browser
@@ -33,9 +25,9 @@ On other platforms, the probe is built on demand and requires Go on `PATH`
 in the environment running `baha`. Lifecycle commands that need the probe
 stop if it cannot be built or run.
 
-## v0.4.29 qualification record
+## December 23, 2026 development evidence
 
-One frozen candidate qualifies this matrix:
+The development snapshot was
 `0e8e1d7896017f2761071ae6151d2cfa7e88d2d1` (`develop`, 2026-12-23), which
 contains every merged platform lane. The dependency lanes ran on their exact
 PR heads, which this repository squash-merges into that candidate; each row
@@ -61,34 +53,20 @@ subjects (merged as
 The Release Source Preflight flow verifies the release snapshot, asserting
 both Darwin archives and their checksums on release-source qualification;
 published Darwin artifact verification follows the authorized v0.4.29
-publication. macOS Docker Desktop and Podman Machine runtime evidence is
-NOT RUN and deferred under core-884; neither a mock nor a build earns TESTED
-or SUPPORTED there.
+publication.
 
-## macOS and Docker Desktop
+## macOS Dev Local
 
-Hosted macOS CI qualifies the Darwin Docker Desktop adapter without starting
-a runtime VM: Darwin-side command selection, endpoint parsing, fail-closed
-endpoint ownership and unavailable/insufficient VM diagnostics run against
-deterministic injected fixtures (record row 8). This is adapter-behavior
-proof only. It is not an end-to-end startup claim, it does not establish Dev
-Local runtime support, and the live engine smoke plus actual HTTPS and
-owned-cleanup verification are deferred to the separate real Mac runner
-qualification
-([core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md)).
-Native macOS remains an unsupported Core release runtime.
+Hosted macOS CI verifies the Docker Desktop adapter with controlled fixtures
+and exercises native Darwin portability and packaging. Dev Local lifecycle
+qualification uses the native Apple Silicon CLI and each real local engine.
+The [Mac qualification card](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md) records the engine evidence and the
+[release qualification record](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/t-20261017-release-0-4-29-qualify.md) binds it to the frozen candidate.
 
 ## Doctor support claims
 
-The Doctor reports its host-OS claim from this same matrix: Linux is the
-supported runtime host; Darwin is a published, portability-verified client
-host; native Windows and other unpublished platforms fail closed toward a
-WSL2 Linux guest instead of claiming support.
+The Doctor reports the workstation OS and checks the selected runtime separately.
+Follow the setup guide for the verified local engine. On native Windows, the
+Doctor directs users to a WSL2 Linux guest.
 
-Companion repositories are public, but they remain optional implementations
-behind Core-owned contracts. The Console never talks directly to a runtime or
-Node Connector. The Node Connector transports bounded operations selected and
-authorized by Core; it does not own desired state, authorization, placement or
-reconciliation. Their own CI is necessary but not sufficient for BaseHarbor
-release support: the current release line requires exact-ref
-cross-repository evidence through the release requirements.
+Console and Node Connector are archived companion repositories. BaseHarbor and the reference Demo make up the active release scope.

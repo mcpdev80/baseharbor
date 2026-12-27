@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"sort"
 	"strings"
 )
@@ -27,7 +26,7 @@ func quadletLogs(ctx context.Context, runtimeCommand string, project QuadletProj
 		if !ok {
 			return "", fmt.Errorf("Quadlet service %q is not part of project %s", service, project.Project)
 		}
-		cmd := exec.CommandContext(ctx, runtimeCommand, "logs", "--tail", "120", container)
+		cmd := podmanRuntimeCommand(ctx, runtimeCommand, "logs", "--tail", "120", container)
 		cmd.Env = runtimeCommandEnv(runtimeCommand)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
@@ -65,7 +64,7 @@ func quadletLogsBestEffort(ctx context.Context, runtimeCommand string, project Q
 			fmt.Fprintf(&result, "==> %s <==\nERROR: service %q is not part of project %q", service, service, project.Project)
 			continue
 		}
-		cmd := exec.CommandContext(ctx, runtimeCommand, "logs", "--tail", "120", container)
+		cmd := podmanRuntimeCommand(ctx, runtimeCommand, "logs", "--tail", "120", container)
 		cmd.Env = runtimeCommandEnv(runtimeCommand)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout

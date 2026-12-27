@@ -30,6 +30,29 @@ func TestReadLinuxUsesMemAvailableAndPressure(t *testing.T) {
 	}
 }
 
+func TestParseLinuxMemoryProbeDistinguishesCapacityAndAvailable(t *testing.T) {
+	const separator = "\n---baseharbor-memory-pressure---\n"
+	const sample = "MemTotal: 8192 kB\nMemAvailable: 32 kB\nSwapTotal: 16 kB\nSwapFree: 1 kB"
+	evidence, err := ParseLinuxMemoryProbe([]byte(sample + separator + "some avg10=0.00 avg60=0.20 avg300=1.25 total=1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence.TotalBytes != 8192*1024 || evidence.AvailableBytes != 32*1024 ||
+		evidence.SwapFreeBytes != 1024 || !evidence.Pressure.Available || evidence.Pressure.SomeAvg300 != 1.25 {
+		t.Fatalf("unexpected guest evidence: %#v", evidence)
+	}
+	for _, invalid := range []string{
+		sample,
+		"MemTotal: 8192 kB" + separator,
+		"MemTotal: 8192 kB\nMemAvailable: 8193 kB" + separator,
+		sample + separator + "some avg300=invalid total=1\n",
+	} {
+		if got, err := ParseLinuxMemoryProbe([]byte(invalid)); err == nil {
+			t.Errorf("incomplete or invalid sample passed: %#v", got)
+		}
+	}
+}
+
 func TestEvaluateUnsafeRequiresReliableMinimum(t *testing.T) {
 	e := MemoryEvidence{AvailableBytes: mib(512)}
 	estimate := MemoryEstimate{MinimumBytes: mib(768), EstimatedBytes: mib(1024), Confidence: ConfidenceKnownBaseline}

@@ -8,6 +8,13 @@
 // only the capabilities they need without inheriting full platform stacks.
 package hostplatform
 
+import "runtime"
+
+// IsDarwin reports whether the CLI is running on a native macOS host.
+func IsDarwin() bool {
+	return runtime.GOOS == "darwin"
+}
+
 // PlatformIdentity represents a unique host platform identifier.
 //
 // This is used to distinguish between different runtime environments

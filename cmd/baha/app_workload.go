@@ -687,7 +687,7 @@ func destroyRepositoryWorkloadRuntime(ctx context.Context, compose bhruntime.Run
 		return false, nil
 	}
 	project := application.WorkloadProjectNameForRuntime(resolved.Manifest, files)
-	resources, err := compose.ListOwnedProjectResources(ctx, project)
+	resources, err := listProjectResourcesForDestroy(ctx, compose, project)
 	if err != nil {
 		return false, fmt.Errorf("inventory application workload runtime resources: %w", err)
 	}
@@ -706,6 +706,18 @@ func destroyRepositoryWorkloadRuntime(ctx context.Context, compose bhruntime.Run
 		return false, err
 	}
 	return true, nil
+}
+
+func (e *applicationDestroyExecution) removeApplicationStateAfterRuntime(ctx context.Context) error {
+	if units, ok := e.compose.(interface {
+		RemoveAbsentOwnedProjectUnitFiles(context.Context, string) error
+	}); ok {
+		project := application.WorkloadProjectNameForRuntime(e.manifest, e.files)
+		if err := units.RemoveAbsentOwnedProjectUnitFiles(ctx, project); err != nil {
+			return fmt.Errorf("verify application boot definition cleanup: %w", err)
+		}
+	}
+	return e.removeApplicationState()
 }
 
 func verifyRepositoryWorkloadCleanup(remaining []bhruntime.ProjectResource) error {

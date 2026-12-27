@@ -4,14 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mcpdev80/baseharbor/internal/application"
-	"github.com/mcpdev80/baseharbor/internal/capability"
-	"github.com/mcpdev80/baseharbor/internal/observability"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/observability"
 )
 
 func providerLogSources(p Placement, registrations []Registration, requestedEnvironment string) ([]observability.SignalSource, error) {
@@ -41,7 +43,7 @@ func reconcileRegistration(path string, m application.Manifest, present bool) ([
 	return reconcileRegistrationAt(path, m, "", present)
 }
 
-func reconcileRegistrationAt(path string, m application.Manifest, namespace string, present bool) ([]Registration, error) {
+func reconcileRegistrationAt(path string, m application.Manifest, namespace string, present bool, reservedPorts ...int) ([]Registration, error) {
 	registrations, err := readRegistrations(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -61,15 +63,17 @@ func reconcileRegistrationAt(path string, m application.Manifest, namespace stri
 		if existing != nil {
 			r.SyslogPort = existing.SyslogPort
 			r.ProviderSyslogPort = existing.ProviderSyslogPort
+		} else {
+			reservedPorts = append(syslogPorts(result), reservedPorts...)
 		}
 		if r.SyslogPort == 0 {
-			r.SyslogPort, err = allocatePort("udp")
+			r.SyslogPort, err = allocateLoopbackTCPPort(reservedPorts...)
 			if err != nil {
 				return nil, err
 			}
 		}
 		if r.ProviderSyslogPort == 0 {
-			r.ProviderSyslogPort, err = allocatePort("udp")
+			r.ProviderSyslogPort, err = allocateLoopbackTCPPort(append(reservedPorts, r.SyslogPort)...)
 			if err != nil {
 				return nil, err
 			}
@@ -124,6 +128,14 @@ func hasPlatformProviderLogs(sources []observability.SignalSource) bool {
 	return false
 }
 
+func syslogPorts(registrations []Registration) []int {
+	ports := make([]int, 0, len(registrations)*2)
+	for _, registration := range registrations {
+		ports = append(ports, registration.SyslogPort, registration.ProviderSyslogPort)
+	}
+	return ports
+}
+
 func persistedPort(path, key string) (int, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -142,7 +154,7 @@ func persistedPort(path, key string) (int, error) {
 	return 0, fmt.Errorf("%s is not materialized", key)
 }
 
-func persistedOrAllocatedUDPPort(path, key string) (int, error) {
+func persistedOrAllocatedPort(path, key string, reservedPorts ...int) (int, error) {
 	if data, err := os.ReadFile(path); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
@@ -156,42 +168,23 @@ func persistedOrAllocatedUDPPort(path, key string) (int, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return 0, err
 	}
-	return allocatePort("udp")
+	return allocateLoopbackTCPPort(reservedPorts...)
 }
 
-func persistedOrAllocatedPort(path, key string) (int, error) {
-	if data, err := os.ReadFile(path); err == nil {
-		for _, line := range strings.Split(string(data), "\n") {
-			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-			if ok && k == key {
-				port, err := strconv.Atoi(strings.TrimSpace(v))
-				if err == nil && port > 0 && port <= 65535 {
-					return port, nil
-				}
-			}
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return 0, err
-	}
-	return allocatePort("tcp")
-}
-
-func allocatePort(network string) (int, error) {
-	if network == "tcp" {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
+// Alloy publishes its listeners on IPv4 loopback over TCP. An available UDP
+// endpoint does not imply the same TCP address is available to the runtime.
+func allocateLoopbackTCPPort(reservedPorts ...int) (int, error) {
+	for {
+		listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 		if err != nil {
 			return 0, err
 		}
+		// Hold skipped listeners until selection finishes so the kernel cannot
+		// choose the same reserved port again.
 		defer listener.Close()
-		return listener.Addr().(*net.TCPAddr).Port, nil
-	}
-	if network == "udp" {
-		listener, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
-		if err != nil {
-			return 0, err
+		port := listener.Addr().(*net.TCPAddr).Port
+		if !slices.Contains(reservedPorts, port) {
+			return port, nil
 		}
-		defer listener.Close()
-		return listener.LocalAddr().(*net.UDPAddr).Port, nil
 	}
-	return 0, fmt.Errorf("unsupported port allocation network %q", network)
 }

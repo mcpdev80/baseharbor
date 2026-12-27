@@ -42,6 +42,16 @@ class V0427GateCatalogTests(unittest.TestCase):
         self.assertIn('v0.4.27', self.inventory['releases'])
         self.assertEqual('baseharbor.pr-gate-map/v1', self.mapping['schema'])
 
+    def test_v0429_explicit_pr_catalog_matches_inherited_release_catalog(self):
+        planner = load('pre-release-check-plan')
+        explicit = [row['id'] for row in self.inventory['gates']
+                    if 'v0.4.29' in row['required_for']]
+        expected = planner.available_gates(self.inventory, 'v0.4.28')
+        self.assertEqual(sorted(expected), sorted(explicit))
+        self.assertEqual(expected, planner.available_gates(self.inventory, 'v0.4.29'))
+        selected = planner.select(self.inventory, 'v0.4.29', ','.join(explicit))
+        self.assertEqual(len(expected), sum(map(len, selected.values())))
+
     def test_v0427_requires_every_active_scope_gate(self):
         archived_consumer_gates = {
             'integration/docker/remote-target',
@@ -89,7 +99,7 @@ class V0427GateCatalogTests(unittest.TestCase):
     def test_v0427_release_catalog_feeds_pr_gate_planner_catalog(self):
         # The PR planner rejects any release absent from the catalog; v0.4.27
         # must now be a valid mapping target with a non-empty catalog.
-        for release in ('v0.4.26', 'v0.4.27'):
+        for release in ('v0.4.26', 'v0.4.27', 'v0.4.29'):
             with self.subTest(release=release):
                 mapping = dict(self.mapping, release=release)
                 catalog = [g['id'] for g in self.inventory['gates']
