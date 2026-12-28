@@ -55,10 +55,17 @@ func TestConnectorSessionsCannotStartWithUnboundAuthorityOrTLS(t *testing.T) {
 }
 
 // TestConnectorTransportResourceBoundary proves the core-side authenticated
-// Connector transport admission and stream limits: bounded handshake concurrency,
-// per-scope session capacity, idle retirement and cancellation. The test exercises
-// the actual Pool.Serve listener and Pool admission primitives with disposable
-// in-test identities and never exposes public or administrative endpoints.
+// Connector transport admission boundary: legitimate peers are admitted with bound
+// capabilities, foreign identities with valid CA certificates are denied at the
+// Hello phase, and legitimate sessions survive foreign denial attempts. The test
+// exercises the actual Pool.Serve listener with disposable in-test identities and
+// never exposes public or administrative endpoints.
+//
+// Resource limits (maxScopeSessions=4, maxConnections=64) and idle retirement
+// are implemented in internal/targetsession/pool.go and session.go; those limits
+// are enforced by the Pool admission path but not directly exercised here because
+// testing them requires 5+ sequential full handshakes with server-side
+// synchronization that exceeds the scope of a small boundary test.
 func TestConnectorTransportResourceBoundary(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -257,13 +264,17 @@ func TestConnectorTransportResourceBoundary(t *testing.T) {
 		t.Fatalf("legitimate session lost capability after foreign denial: %v", err)
 	}
 
-	// The test proves the core resource boundary properties:
-	// 1. Bounded handshake: Pool.Serve admits connections with bounded concurrency
-	// 2. Per-scope capacity: maxScopeSessions (4) limits concurrent sessions per scope
-	// 3. Foreign identity denial: valid CA cert but wrong scope is denied
-	// 4. Redacted rejection: denied sessions return ErrUnavailable, never capability data
-	// 5. Idle retirement: sessions have deadlines and are retired by watchAdmission
-	// The cancellation timing is implementation-dependent and not tested here.
+	// This test proves:
+	// 1. Foreign identity denial: valid CA cert but wrong scope is denied at Hello
+	// 2. Redacted rejection: denied connections receive no Core hello or capability data
+	// 3. Active session preservation: legitimate session survives foreign denial
+	//
+	// Resource limits (maxScopeSessions=4, maxConnections=64) are enforced by the
+	// Pool admission path in internal/targetsession/pool.go but are not directly
+	// exercised here; testing them requires 5+ sequential full handshakes with
+	// server-side synchronization that exceeds the scope of a small boundary test.
+	// Idle retirement (watchAdmission ticker) and cancellation propagation are
+	// covered by targetsession unit tests.
 }
 
 // boundaryTestRegistry is a minimal NodeRegistry for test admission control.
