@@ -582,13 +582,13 @@ func TestEmbeddedComposeUsesStablePatroniMemberIdentitiesAcrossRecreate(t *testi
 
 func TestSinglePostgresInitConnectsDirectlyToMemberWithTLS(t *testing.T) {
 	text := string(composeSingleYAML)
-	
+
 	// Verify postgres-init depends directly on postgres-member-1 (not on postgres proxy)
 	initStart := strings.Index(text, "  postgres-init:\n")
 	if initStart < 0 {
 		t.Fatal("postgres-init service missing from single-node compose")
 	}
-	
+
 	// Extract the postgres-init service block
 	var initLines []string
 	for i, line := range strings.Split(text[initStart:], "\n") {
@@ -598,37 +598,37 @@ func TestSinglePostgresInitConnectsDirectlyToMemberWithTLS(t *testing.T) {
 		initLines = append(initLines, line)
 	}
 	initBlock := strings.Join(initLines, "\n")
-	
+
 	// Verify direct dependency on postgres-member-1
 	if !strings.Contains(initBlock, "depends_on:\n      postgres-member-1:\n        condition: service_started") {
 		t.Fatal("postgres-init must depend directly on postgres-member-1, not through HAProxy")
 	}
-	
+
 	// Verify PGHOST points directly to postgres-member-1
 	if !strings.Contains(initBlock, "PGHOST: postgres-member-1") {
 		t.Fatal("postgres-init must connect directly to postgres-member-1 via PGHOST")
 	}
-	
+
 	// Verify TLS verification is enabled with verify-full mode
 	if !strings.Contains(initBlock, "PGSSLMODE: verify-full") {
 		t.Fatal("postgres-init must use PGSSLMODE verify-full for strict TLS verification")
 	}
-	
+
 	// Verify CA certificate binding for TLS
 	if !strings.Contains(initBlock, "PGSSLROOTCERT: /run/baseharbor/postgres-ca/ca.pem") {
 		t.Fatal("postgres-init must bind CA certificate via PGSSLROOTCERT")
 	}
-	
+
 	// Verify CA volume mount is present
 	if !strings.Contains(initBlock, "./providers/postgresql/runtime/ca.pem:/run/baseharbor/postgres-ca/ca.pem:ro") {
 		t.Fatal("postgres-init must mount CA certificate volume")
 	}
-	
+
 	// Verify connection timeout is set
 	if !strings.Contains(initBlock, "PGCONNECT_TIMEOUT: '1'") {
 		t.Fatal("postgres-init must set connection timeout")
 	}
-	
+
 	// Verify port configuration
 	if !strings.Contains(initBlock, "PGPORT: '5432'") {
 		t.Fatal("postgres-init must set PostgreSQL port")
