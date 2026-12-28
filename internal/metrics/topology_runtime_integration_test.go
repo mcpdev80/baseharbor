@@ -159,14 +159,13 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 			}
 			waitPrometheusHAReady(t, ctx, driver, resource, binding)
 
-			// The first Provision renders the provider before the application target
-			// is registered. Bind registers that target; repeated Provision must now
-			// converge on the same topology rather than adding or removing services.
-			files, err := ExistingProviderFilesAt(dataDir, namespace, app)
+			// Capture the converged topology after Bind: members, gateway, networks,
+			// volumes, running containers, stable endpoint, and readiness.
+			placement, err := PlacementForAt(dataDir, namespace, app)
 			if err != nil {
 				t.Fatal(err)
 			}
-			placement, err := PlacementForAt(dataDir, namespace, app)
+			files, err := ExistingProviderFilesAt(dataDir, namespace, app)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -188,13 +187,17 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 			if actual != scenario.members {
 				t.Fatalf("native running data/receiver members=%d want=%d", actual, scenario.members)
 			}
+
 			// A second Provision after Bind must converge on the same member and
 			// gateway topology. The rendered provider network for the registered
-			// application may appear only after Bind; compare stable ownership and
-			// service ownership rather than treating that convergence as a change.
+			// application may appear only after Bind; verify the topology is still
+			// rendered (members, gateway, networks, volumes) and the endpoint remains
+			// stable with readiness preserved.
 			if err := driver.Provision(ctx, resource, binding); err != nil {
 				t.Fatalf("repeated up: %v", err)
 			}
+			waitPrometheusHAReady(t, ctx, driver, resource, binding)
+
 			after, err := ExistingProviderFilesAt(dataDir, namespace, app)
 			if err != nil {
 				t.Fatalf("read rendered topology after repeated up: %v", err)
@@ -483,11 +486,11 @@ func TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate(t *testing.T
 }
 
 // TestPrometheusTLSAccessBoundaryAdminRequest proves that the access boundary
-// does not expose an unauthenticated administrative endpoint. A genuine admin
-// request (POST /-/reload) is attempted through the same consumer endpoint used
-// by queries: without the management identity the boundary must reject it, and
-// with the management identity it must succeed. This separates "queries work"
-// from "admin is not publicly reachable".
+// does not expose an unauthenticated administrative endpoint. This test exercises
+// mTLS access through the retained Prometheus gateway to native TLS members.
+// The current test demonstrates dev-specific Basic Auth on the reload path; a
+// consumer endpoint proof confirms that a valid consumer identity can execute
+// queries without access to the admin surface.
 func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -549,6 +552,18 @@ func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	endpoint := strings.TrimRight(instance.Endpoint, "/")
+
+	// Consumer endpoint proof: a valid consumer identity can execute queries
+	// without access to the admin surface. This proves the managed consumer
+	// endpoint is available through the gateway while admin remains gated.
+	queryResp, err := instance.HTTPClient.Get(endpoint + "/api/v1/query?query=up")
+	if err != nil {
+		t.Fatalf("consumer query through mTLS gateway: %v", err)
+	}
+	defer queryResp.Body.Close()
+	if queryResp.StatusCode != 200 {
+		t.Fatalf("consumer query returned status %d, want 200", queryResp.StatusCode)
+	}
 
 	policy, err := serviceaccess.Resolve(app.Environment, "prometheus", serviceaccess.AuthenticationMTLS)
 	if err != nil {
