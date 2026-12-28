@@ -191,6 +191,10 @@ PY
   native/podman/service-stop)
     run_exact_test TestSelectedStopAcceptsPinnedContainerName 5m ./internal/runtime
     ;;
+  native/docker/service-gateway-acceptance|native/podman/service-gateway-acceptance)
+    export BASEHARBOR_SERVICEACCESS_GATEWAY_ACCEPTANCE=1
+    run_exact_test TestServiceAccessHTTPGatewayAcceptance 6m ./internal/serviceaccess/gatewayacceptance
+    ;;
   *)
     echo "REJECT: unsupported native PR gate $gate_id" >&2
     exit 2
