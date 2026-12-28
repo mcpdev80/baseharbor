@@ -25,11 +25,24 @@ BASEHARBOR_API_OIDC_AUDIENCES
 BASEHARBOR_API_TLS_CERT_FILE
 BASEHARBOR_API_TLS_KEY_FILE
 BASEHARBOR_API_LISTEN_ADDR
+BASEHARBOR_MAX_REQUEST_BODY_BYTES
+BASEHARBOR_MAX_CONCURRENT_REQUESTS
+BASEHARBOR_REQUEST_TIMEOUT
 ```
 
 `BASEHARBOR_API_OIDC_AUDIENCES ` ist eine Komma-getrennte Liste.`BASEHARBOR_API_LISTEN_ADDR ` Standardwerte für`127.0.0.1:8443` wenn sie weggelassen werden.
 
 Geheime Datenbank-URLs müssen durch die Laufzeitumgebung oder eine andere vertrauenswürdige Prozessgrenze injiziert werden und dürfen nicht zur Quellkontrolle verpflichtet werden.
+
+### Ressourcengrenzen
+
+Optionale Umgebungsvariablen schränken die Control-Plane-Anfragebehandlung ein, ohne Authentifizierung oder TLS zu schwächen:
+
+- `BASEHARBOR_MAX_REQUEST_BODY_BYTES` – maximale Anforderungs-Größe in Bytes (Ganzzahl). Wenn weggelassen oder null, gelten handler-spezifische Standardwerte. Negative Werte werden beim Start abgelehnt.
+- `BASEHARBOR_MAX_CONCURRENT_REQUESTS` – maximale Anzahl gleichzeitig laufender Anfragen (Ganzzahl). Wenn weggelassen oder null, gibt es keine explizite Grenze. Negative Werte werden beim Start abgelehnt.
+- `BASEHARBOR_REQUEST_TIMEOUT` – Zeitlimit pro Anfrage als Go-Dauer-String (z. B. `30s`, `2m`). Wenn weggelassen oder null, gelten server-interne Zeitlimits. Negative Werte werden beim Start abgelehnt.
+
+Ungültige Werte (Nicht-Ganzzahl, negativ) führen dazu, dass `baha platform local serve` vor dem Öffnen des Listeners fehlschlägt. Diese Grenzen gelten nach der obligatorischen Sicherheitskette: TLS, Token-Verifizierung, RBAC und Applikations-Eigentumsprüfung bleiben unverändert.
 
 ## HTTP-Grenzen
 
