@@ -5199,6 +5199,22 @@
         "source.gate.atomic.docker.backup.restore",
         "source.gate.atomic.podman.backup.restore"
       ]
+    },
+    {
+      "id": "source.internal_serviceaccess_http_gateway_go",
+      "path": "internal/serviceaccess/http_gateway.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_serviceaccess_http_gateway_test_go",
+      "path": "internal/serviceaccess/http_gateway_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ],
   "gates": [
@@ -5495,7 +5511,10 @@
       "source_components": [
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.internal_serviceaccess_http_gateway_go",
+        "source.internal_serviceaccess_http_gateway_test_go",
+        "source.internal_serviceaccess_gatewayacceptance_gateway_acceptance_test_go"
       ]
     },
     {
@@ -5948,7 +5967,10 @@
       "source_components": [
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.internal_serviceaccess_http_gateway_go",
+        "source.internal_serviceaccess_http_gateway_test_go",
+        "source.internal_serviceaccess_gatewayacceptance_gateway_acceptance_test_go"
       ]
     },
     {
