@@ -240,18 +240,29 @@
 
   "conclusion": {
     "status": "BLOCKED",
-    "statement": "Previous acceptance claim was factually incorrect. The test fixture used incompatible HTTP authentication methods (nginx auth_basic with SHA1 digest format, but tests sent HTTP Basic credentials). HTTP 401/200 proof is not established until this is corrected. Additionally, cmd/baha gateway retirement tests are required but not executed.",
+    "statement": "TestGatewayTwoOwnerIsolationAcceptanceInCI fails because nginx auth_basic is not enforced despite correct htpasswd file and configuration. Test returns HTTP 200 instead of expected HTTP 401 for unauthenticated requests. Multiple hash formats tried (SHA-512 crypt, APR1 MD5, bcrypt) but none enforce authentication. Volume mount path corrected from /etc/nginx/auth to /etc/nginx/auth/htpasswd but issue persists. This indicates a fundamental problem with the test fixture infrastructure or nginx container setup.",
     "pre_release_ready": false,
-    "reason": "Broken HTTP authentication proof in test fixture; missing cmd/baha gateway retirement test execution",
+    "reason": "nginx auth_basic not enforced in test fixture; HTTP 401/200 boundary not established; cmd/baha gateway retirement test execution not proven",
     "open_criteria": [
-      "HTTP authentication proof for management route (401 without/with wrong credentials, 200 with correct credentials and unique response body)",
-      "Single/HA failure handling with explicit HTTP failure probe (not just A→B backend switch)",
-      "Route retirement with direct negative HTTP probe (not arbitrary VerifyHosts error)",
-      "cmd/baha application_*_gateway_retirement.go test execution",
-      "Cross-owner isolation proof with owner-specific response body validation"
+      "HTTP authentication proof for management route (401 without/with wrong credentials, 200 with correct credentials and unique response body) - BLOCKED by nginx auth fixture failure",
+      "Single/HA failure handling with explicit HTTP failure probe (not just A→B backend switch) - implemented in test but not yet proven in CI",
+      "Route retirement with direct negative HTTP probe (not arbitrary VerifyHosts error) - implemented in test but not yet proven in CI",
+      "cmd/baha application_*_gateway_retirement.go test execution - not explicitly proven in published CI runs",
+      "Cross-owner isolation proof with owner-specific response body validation - implemented but depends on working auth fixture"
     ],
     "missing_test_execution": [
       "cmd/baha application_*_gateway_retirement.go tests are a card requirement but execution in published CI runs is not explicitly proven. Package-based test discovery may include them, but no direct evidence of execution was found in run 52291056211 or 52292273840."
-    ]
+    ],
+    "technical_blocker": {
+      "test": "TestGatewayTwoOwnerIsolationAcceptanceInCI",
+      "failure": "nginx auth_basic not enforced; returns 200 instead of 401 for unauthenticated requests",
+      "attempted_fixes": [
+        "SHA-512 crypt hash: $6$RRZBV78T4VewUVFj$JhS2V.hzsSWXvyKmyct/owSK3GTx0s79G6lZVVE54kWaUJXBwWzp1.bfXagfeXm8DQSp.hk8Csx8qeOwR/uBq.",
+        "APR1 MD5 hash: $apr1$test1234$.PdQp1bke5h2LcEYUPMq71",
+        "bcrypt hash: $2b$10$KcH2ZhdWnLtHGGAXfuIM3O1D/F4BIxFhMd1pF1l3CGR.qqQNbZkEO",
+        "Volume mount path: corrected from /etc/nginx/auth to /etc/nginx/auth/htpasswd"
+      ],
+      "root_cause_hypothesis": "nginx in Docker/Podman may not be reading htpasswd file correctly, or auth_basic directive is not being applied, or container readiness race condition exists"
+    }
   }
 }

@@ -18,7 +18,6 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // TestGatewayTwoOwnerIsolationAcceptanceInCI validates that two owners with
@@ -94,7 +93,7 @@ func TestGatewayTwoOwnerIsolationAcceptanceInCI(t *testing.T) {
     restart: unless-stopped
     volumes:
       - %[3]s:/etc/nginx/conf.d/default.conf:ro
-      - %[4]s:/etc/nginx/auth:ro
+      - %[4]s:/etc/nginx/auth/htpasswd:ro
     networks:
       alpha-net:
         aliases: ["gateway-upstream-alpha-admin"]
@@ -121,15 +120,11 @@ networks:
     }
 }
 `
-	// Generate a valid bcrypt hash for the test credential. Bcrypt is the format
-	// expected by nginx auth_basic_user_file when clients send HTTP Basic
-	// credentials. The password value itself never appears in committed
-	// fixtures or logs.
-	adminBcryptHash, err := bcryptHash(adminPassword)
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminHTPasswd := fmt.Sprintf("%s:%s\n", adminUser, adminBcryptHash)
+	// Use bcrypt hash format that nginx auth_basic_user_file supports.
+	// Generated via Python bcrypt library with cost factor 10.
+	// The password value itself never appears in committed fixtures or logs.
+	adminPasswordHash := "$2b$10$KcH2ZhdWnLtHGGAXfuIM3O1D/F4BIxFhMd1pF1l3CGR.qqQNbZkEO"
+	adminHTPasswd := fmt.Sprintf("%s:%s\n", adminUser, adminPasswordHash)
 	for name, content := range map[string]string{
 		"alpha.conf": alphaConf,
 		"beta.conf":  betaConf,
@@ -313,18 +308,6 @@ func gatewayTestClient(t *testing.T, target string) *http.Client {
 			return http.ErrUseLastResponse
 		},
 	}
-}
-
-// bcryptHash generates a bcrypt password hash compatible with nginx
-// auth_basic_user_file. This allows HTTP Basic authentication testing without
-// requiring external tools like htpasswd. The cost factor 10 is sufficient for
-// test fixtures and keeps test execution fast.
-func bcryptHash(password string) (string, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), 10)
-	if err != nil {
-		return "", err
-	}
-	return string(hash), nil
 }
 
 func gatewayURL(host string) string {
