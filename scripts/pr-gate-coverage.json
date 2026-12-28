@@ -6686,6 +6686,8 @@
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
         "source.canonical-cli.cmd.baha.target.definition.native.test",
         "source.internal_application_assets_valkey-image_dockerfile",
+        "source.internal_application_backend_tls_go",
+        "source.internal_application_valkey_ha_go",
         "source.internal_application_management_ui_go",
         "source.internal_providerui_application_go"
       ],
@@ -6775,6 +6777,8 @@
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
         "source.canonical-cli.cmd.baha.target.definition.native.test",
         "source.internal_application_assets_valkey-image_dockerfile",
+        "source.internal_application_backend_tls_go",
+        "source.internal_application_valkey_ha_go",
         "source.internal_application_management_ui_go",
         "source.internal_providerui_application_go"
       ],
