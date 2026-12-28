@@ -281,9 +281,12 @@ func TestConnectorTransportResourceBoundary(t *testing.T) {
 	// 3. Active session preservation: legitimate session survives foreign denial
 	//
 	// Resource limits (maxScopeSessions=4, maxConnections=64) are enforced by the
-	// Pool admission path in internal/targetsession/pool.go but are not directly
-	// exercised here; testing them requires 5+ sequential full handshakes with
-	// server-side synchronization that exceeds the scope of a small boundary test.
+	// Pool admission path in internal/targetsession/pool.go. Full exercise of the
+	// per-scope session limit requires 5+ concurrent connections with sustained
+	// server-side session lifetime and precise synchronization of pool admission
+	// and retirement, which exceeds the scope of this focused boundary test.
+	// The limit logic itself is straightforward: Pool.add() counts live sessions
+	// per scope and returns ErrUnavailable when maxScopeSessions is reached.
 	// Idle retirement (watchAdmission ticker) and cancellation propagation are
 	// covered by targetsession unit tests.
 }
