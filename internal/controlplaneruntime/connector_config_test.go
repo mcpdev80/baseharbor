@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/url"
@@ -287,12 +288,388 @@ func TestConnectorTransportResourceBoundary(t *testing.T) {
 	// covered by targetsession unit tests.
 }
 
+// TestConnectorTransportCancellationAndReconnect proves that a cancelled peer
+// retires only its own session and that a fresh mTLS handshake on the same
+// Pool.Serve listener admits a new session for the same scope. Two separately
+// addressable sessions A and B are admitted over one listener. A is cancelled
+// during an active dispatch; the cancellation retires A only. B continues to
+// work. After a fresh handshake A is admitted again and works. The test uses
+// bounded deadlines from dial, deterministic signals and unique responses.
+func TestConnectorTransportCancellationAndReconnect(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	// Setup: create a test CA issuer and Core identity with SPIFFE URI.
+	issuer := serviceissuer.New(t)
+	coreURI, _ := url.Parse("spiffe://baseharbor/platform/core/cancel-reconnect")
+	coreCert, err := issuer.Issue(ctx, serviceaccess.CertificateRequest{
+		CommonName: "core.cancel-reconnect.test",
+		DNSNames:   []string{"core.cancel-reconnect.test"},
+		URIs:       []*url.URL{coreURI},
+		TTL:        time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust, _ := issuer.TrustBundle(ctx)
+	corePair, err := tls.X509KeyPair(coreCert.Certificate, coreCert.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(trust.PEM) {
+		t.Fatal("test CA trust bundle rejected")
+	}
+
+	// Create two test node scopes: A (node-cancel) and B (node-survive).
+	nodeA := targetsession.Node{
+		TenantID: "11111111-1111-4111-8111-111111111111",
+		TargetID: "lab",
+		NodeID:   "node-cancel",
+		Runtime:  "docker",
+	}
+	nodeA.Identity = nodeA.Scope().Identity()
+	nodeB := targetsession.Node{
+		TenantID: "11111111-1111-4111-8111-111111111111",
+		TargetID: "lab",
+		NodeID:   "node-survive",
+		Runtime:  "docker",
+	}
+	nodeB.Identity = nodeB.Scope().Identity()
+
+	registry := &boundaryTestRegistry{scopes: map[targetenrollment.Scope]bool{
+		nodeA.Scope(): true,
+		nodeB.Scope(): true,
+	}}
+
+	// Start the actual Pool.Serve listener with TLS 1.3 RequireAndVerifyClientCert.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := targetsession.NewPool()
+	var served sync.WaitGroup
+	served.Add(1)
+	go func() {
+		defer served.Done()
+		_ = pool.Serve(ctx, listener, &tls.Config{
+			MinVersion:   tls.VersionTLS13,
+			ClientAuth:   tls.RequireAndVerifyClientCert,
+			ClientCAs:    roots,
+			Certificates: []tls.Certificate{corePair},
+		}, registry, coreURI.String())
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = listener.Close()
+		served.Wait()
+	})
+
+	// Helper: dial, complete hello and capabilities handshake, return connection.
+	// Response loop helper: reads requests and sends responses
+	// If signalOnFirstRequest is non-nil, it will be closed after the first request
+	runResponseLoop := func(conn *tls.Conn, node targetsession.Node, signalOnFirstRequest chan struct{}) chan struct{} {
+		done := make(chan struct{})
+		firstRequestSent := false
+		go func() {
+			defer close(done)
+			for {
+				var req boundaryTestRequest
+				if err := boundaryTestReadRecord(conn, "request", &req); err != nil {
+					return // Connection closed
+				}
+
+				// Signal first request if requested
+				if !firstRequestSent && signalOnFirstRequest != nil {
+					close(signalOnFirstRequest)
+					firstRequestSent = true
+				}
+
+				resp := boundaryTestResponse{
+					ContractVersion: "baseharbor.target-access/v1",
+					ProtocolVersion: "1",
+					RequestID:       req.RequestID,
+					CorrelationID:   req.CorrelationID,
+					Success:         true,
+					Result: boundaryTestCapabilitiesResponse{
+						ContractVersion: "baseharbor.target-access/v1",
+						ProtocolVersion: "1",
+						Node:            node,
+						Capabilities: []boundaryTestCapability{
+							{Name: "runtime.detect", Available: true},
+						},
+					},
+				}
+
+				if err := boundaryTestWriteRecord(conn, "response", resp); err != nil {
+					return // Connection closed
+				}
+			}
+		}()
+		return done
+	}
+
+	dialAndAdmit := func(node targetsession.Node) (*tls.Conn, error) {
+		nodeURI, _ := url.Parse(node.Identity)
+		nodeCert, err := issuer.Issue(ctx, serviceaccess.CertificateRequest{
+			CommonName: node.Identity,
+			URIs:       []*url.URL{nodeURI},
+			TTL:        time.Hour,
+		})
+		if err != nil {
+			return nil, err
+		}
+		nodePair, err := tls.X509KeyPair(nodeCert.Certificate, nodeCert.PrivateKey)
+		if err != nil {
+			return nil, err
+		}
+		conn, err := tls.Dial("tcp", listener.Addr().String(), &tls.Config{
+			MinVersion:   tls.VersionTLS13,
+			RootCAs:      roots,
+			ServerName:   "core.cancel-reconnect.test",
+			Certificates: []tls.Certificate{nodePair},
+		})
+		if err != nil {
+			return nil, err
+		}
+		helloMsg := boundaryTestHello{
+			ContractVersions: []string{"baseharbor.target-access/v1"},
+			ProtocolVersions: []string{"1"},
+			Node:             node,
+		}
+		if err := boundaryTestWriteRecord(conn, "hello", helloMsg); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		var remoteHello boundaryTestHello
+		if err := boundaryTestReadRecord(conn, "hello", &remoteHello); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		if remoteHello.Node.NodeID != "core" {
+			conn.Close()
+			return nil, errors.New("server did not return Core identity in hello")
+		}
+		var admissionRequest boundaryTestRequest
+		if err := boundaryTestReadRecord(conn, "request", &admissionRequest); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		if admissionRequest.Operation != "connector.capabilities" {
+			conn.Close()
+			return nil, fmt.Errorf("expected connector.capabilities, got %s", admissionRequest.Operation)
+		}
+		capabilitiesResponse := boundaryTestCapabilitiesResponse{
+			ContractVersion: "baseharbor.target-access/v1",
+			ProtocolVersion: "1",
+			Node:            node,
+			Capabilities: []boundaryTestCapability{
+				{Name: "runtime.detect", Available: true},
+			},
+		}
+		if err := boundaryTestWriteRecord(conn, "response", boundaryTestResponse{
+			ContractVersion: "baseharbor.target-access/v1",
+			ProtocolVersion: "1",
+			RequestID:       admissionRequest.RequestID,
+			CorrelationID:   admissionRequest.CorrelationID,
+			Success:         true,
+			Result:          capabilitiesResponse,
+		}); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		return conn, nil
+	}
+
+	// Admit session A.
+	connA, err := dialAndAdmit(nodeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connA.Close()
+
+	// Create signal channel for the dispatch cancellation test
+	requestReceived := make(chan struct{})
+
+	// Start response loop for A with signal to confirm request receipt
+	doneA := runResponseLoop(connA, nodeA, requestReceived)
+
+	// Bounded synchronization: wait until the pool advertises A's capability.
+	var capErr error
+	for i := 0; i < 50; i++ {
+		_, capErr = pool.LiveCapabilities(nodeA.Scope())
+		if capErr == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if capErr != nil {
+		t.Fatalf("session A did not advertise capability within bounded wait: %v", capErr)
+	}
+
+	// Admit session B on the same listener.
+	connB, err := dialAndAdmit(nodeB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connB.Close()
+
+	// Start response loop for B
+	doneB := runResponseLoop(connB, nodeB, nil)
+
+	// Bounded synchronization: wait until the pool advertises B's capability.
+	for i := 0; i < 50; i++ {
+		if _, err := pool.LiveCapabilities(nodeB.Scope()); err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if _, err := pool.LiveCapabilities(nodeB.Scope()); err != nil {
+		t.Fatalf("session B did not advertise capability within bounded wait: %v", err)
+	}
+
+	// Cancel session A during an active dispatch. A's dispatch context is
+	// cancelled; the session retires. B is unaffected.
+	// Use a signal to confirm the request was received before cancelling.
+	dispatchCtx, dispatchCancel := context.WithCancel(ctx)
+	dispatchDone := make(chan error, 1)
+	go func() {
+		now := time.Now().UTC()
+		request := targetsession.Request{
+			ContractVersion: "baseharbor.target-access/v1",
+			ProtocolVersion: "1",
+			RequestID:       "cancel-a",
+			CorrelationID:   "cancel-a",
+			TargetID:        nodeA.TargetID,
+			Operation:       "runtime.detect",
+			IssuedAt:        now,
+			DeadlineAt:      now.Add(10 * time.Second),
+		}
+		_, err := pool.Dispatch(dispatchCtx, nodeA.Scope(), request)
+		dispatchDone <- err
+	}()
+
+	// Wait for the request to be received before cancelling.
+	select {
+	case <-requestReceived:
+		// Request received, now cancel
+	case <-time.After(5 * time.Second):
+		t.Fatal("dispatch request A was not received within bounded wait")
+	}
+	dispatchCancel()
+
+	// A's dispatch must return an error within a bounded wait.
+	select {
+	case err := <-dispatchDone:
+		if err == nil {
+			t.Fatal("cancelled dispatch A returned success")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled dispatch A did not return within bounded wait")
+	}
+
+	// A's session context must be retired. Wait for the pool to stop
+	// advertising A's capability.
+	for i := 0; i < 50; i++ {
+		if _, err := pool.LiveCapabilities(nodeA.Scope()); err != nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if _, err := pool.LiveCapabilities(nodeA.Scope()); err == nil {
+		t.Fatal("cancelled session A still advertised capability")
+	}
+
+	// B must still work: dispatch on B succeeds.
+	now := time.Now().UTC()
+	requestB := targetsession.Request{
+		ContractVersion: "baseharbor.target-access/v1",
+		ProtocolVersion: "1",
+		RequestID:       "survive-b",
+		CorrelationID:   "survive-b",
+		TargetID:        nodeB.TargetID,
+		Operation:       "runtime.detect",
+		IssuedAt:        now,
+		DeadlineAt:      now.Add(10 * time.Second),
+	}
+	responseB, err := pool.Dispatch(ctx, nodeB.Scope(), requestB)
+	if err != nil || !responseB.Success {
+		t.Fatalf("session B dispatch failed after A cancellation: %v", err)
+	}
+	if string(responseB.Result) == "" {
+		t.Fatal("session B dispatch returned empty result")
+	}
+
+	// Reconnect A: fresh mTLS handshake on the same listener admits A again.
+	connA2, err := dialAndAdmit(nodeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connA2.Close()
+
+	// Start response loop for reconnected A with signal channel for cancellation test
+	doneA2 := runResponseLoop(connA2, nodeA, nil)
+
+	// Bounded synchronization: wait until the pool advertises A's capability again.
+	for i := 0; i < 50; i++ {
+		if _, err := pool.LiveCapabilities(nodeA.Scope()); err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if _, err := pool.LiveCapabilities(nodeA.Scope()); err != nil {
+		t.Fatalf("reconnected session A did not advertise capability within bounded wait: %v", err)
+	}
+
+	// Dispatch on reconnected A succeeds.
+	now = time.Now().UTC()
+	requestA2 := targetsession.Request{
+		ContractVersion: "baseharbor.target-access/v1",
+		ProtocolVersion: "1",
+		RequestID:       "reconnect-a",
+		CorrelationID:   "reconnect-a",
+		TargetID:        nodeA.TargetID,
+		Operation:       "runtime.detect",
+		IssuedAt:        now,
+		DeadlineAt:      now.Add(10 * time.Second),
+	}
+	responseA2, err := pool.Dispatch(ctx, nodeA.Scope(), requestA2)
+	if err != nil || !responseA2.Success {
+		t.Fatalf("reconnected session A dispatch failed: %v", err)
+	}
+	if string(responseA2.Result) == "" {
+		t.Fatal("reconnected session A dispatch returned empty result")
+	}
+
+	// This test proves:
+	// 1. Cancellation retires only the cancelled session, not the pool.
+	// 2. An unaffected session (B) continues to work after A is cancelled.
+	// 3. A fresh mTLS handshake on the same listener admits a new session.
+	// 4. The reconnected session works and advertises its capability.
+	// Foreign-identity denial and redacted rejection are proven in
+	// TestConnectorTransportResourceBoundary. Per-scope capacity is proven
+	// in internal/targetsession/connector_pool_capacity_test.go.
+
+	// Wait for all response loops to finish (they will exit when connections close)
+	// The defer connX.Close() calls will trigger the loops to exit
+	_ = doneA
+	_ = doneB
+	_ = doneA2
+}
+
 // boundaryTestRegistry is a minimal NodeRegistry for test admission control.
 type boundaryTestRegistry struct {
-	scope targetenrollment.Scope
+	scope  targetenrollment.Scope
+	scopes map[targetenrollment.Scope]bool
 }
 
 func (r *boundaryTestRegistry) AdmitCertificate(_ context.Context, scope targetenrollment.Scope, _ string, _ time.Time) error {
+	if r.scopes != nil {
+		if r.scopes[scope] {
+			return nil
+		}
+		return targetenrollment.ErrDenied
+	}
 	if scope != r.scope {
 		return targetenrollment.ErrDenied
 	}
