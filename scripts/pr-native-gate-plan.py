@@ -37,51 +37,23 @@ def resolve_matrix(changed_paths: list[str], coverage: dict) -> dict:
 
 def trusted_package_fallback_paths(changed_paths: list[str], trusted_plan: dict,
                                   *, target_base_sha: str,
-                                  head_sha: str, integration_sha: str,
-                                  candidate_coverage: dict | None = None) -> set[str]:
+                                  head_sha: str, integration_sha: str) -> set[str]:
     """Return only paths classified by the exact trusted main planner.
 
     The native planner must not maintain a second package-source policy. It
     accepts package-only routing only from the same-run trusted plan, bound to
-    the target base, PR head and integration commit. An unresolved trusted plan
-    is acceptable only when the candidate coverage resolves every unresolved
-    source; candidate coverage cannot populate the package-fallback set itself.
+    the target base, PR head and integration commit. Unknown or stale plans
+    fail closed; candidate coverage cannot populate this set and can never
+    resolve an unresolved trusted plan, replace a missing base classification
+    or manufacture green base evidence (card 0430-019).
     """
     if (not isinstance(trusted_plan, dict) or
             trusted_plan.get('target_base_sha') != target_base_sha or
             trusted_plan.get('head_sha') != head_sha or
-            trusted_plan.get('integration_sha') != integration_sha):
-        raise ValueError('trusted planner artifact is stale or unresolved')
-    if (trusted_plan.get('coverage_status') != 'resolved' or
+            trusted_plan.get('integration_sha') != integration_sha or
+            trusted_plan.get('coverage_status') != 'resolved' or
             trusted_plan.get('broad_required') is not False):
-        if candidate_coverage is None:
-            raise ValueError('trusted planner artifact is stale or unresolved')
-        # Verify that the candidate coverage resolves every source the trusted
-        # plan left unresolved.  We use the same validator that the trusted plan
-        # uses, so the resolution criteria are identical.
-        validator = load_validator()
-        unresolved = trusted_plan.get('unresolved_coverage', [])
-        # Extract bare paths from "unknown impact for <path>" entries.
-        import re as _re
-        unresolved_paths = set()
-        for entry in unresolved:
-            m = _re.match(r'unknown impact for (.+)', entry)
-            if m:
-                unresolved_paths.add(m.group(1))
-            else:
-                unresolved_paths.add(entry)
-        # An unresolved plan with no listed reasons cannot be resolved by
-        # candidate coverage alone — fail closed.
-        if not unresolved_paths:
-            raise ValueError('trusted planner artifact is unresolved without listed reasons')
-        # Check that every unresolved path is now covered by the candidate.
-        _, still_unowned = validator.resolve_covered_gates(
-            sorted(unresolved_paths), candidate_coverage, {})
-        remaining = validator.runtime_unowned(still_unowned)
-        if remaining:
-            raise ValueError(
-                'trusted planner artifact is unresolved and candidate coverage '
-                'does not resolve: ' + ', '.join(sorted(remaining)))
+        raise ValueError('trusted planner artifact is stale or unresolved')
     sources = trusted_plan.get('trusted_package_fallback_sources')
     if (not isinstance(sources, list) or
             any(not isinstance(path, str) or not path for path in sources) or
@@ -210,8 +182,7 @@ def main() -> int:
                 changed_paths, trusted_plan,
                 target_base_sha=args.target_base_sha,
                 head_sha=args.head_sha,
-                integration_sha=args.integration_sha,
-                candidate_coverage=candidate)
+                integration_sha=args.integration_sha)
             selected = trusted_plan.get('selected_gates', [])
             if not isinstance(selected, list) or not all(isinstance(gate, str) for gate in selected):
                 raise ValueError('trusted planner artifact has invalid runtime gates')

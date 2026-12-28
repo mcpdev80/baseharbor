@@ -533,23 +533,24 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin "$HEAD_SHA"
           git diff --name-only --diff-filter=ACDMRT "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths"
-          # Use the PR head script when it contains native gate planner fixes
-          # (card 0430-019: the PR must be able to validate its own planner
-          # changes; the base may lack the fix for a new path it introduces).
-          if git cat-file -e "$HEAD_SHA:scripts/pr-native-gate-plan.py" 2>/dev/null; then
-            git show "$HEAD_SHA:scripts/pr-native-gate-plan.py" > "$RUNNER_TEMP/pr-native-gate-plan.py"
-            git show "$HEAD_SHA:scripts/validate-pr-gate-coverage.py" > "$RUNNER_TEMP/validate-pr-gate-coverage.py"
-          elif git cat-file -e "$BASE_SHA:scripts/pr-native-gate-plan.py" 2>/dev/null; then
+          # Load the native gate planner, validator, coverage catalog and
+          # requirements from the trusted base SHA. The PR head must never
+          # influence these authoritative policy inputs. Candidate coverage
+          # may only add explicitly candidate-marked bounded checks; it may
+          # not resolve unresolved trusted coverage or replace base minima.
+          if git cat-file -e "$BASE_SHA:scripts/pr-native-gate-plan.py" 2>/dev/null; then
             git show "$BASE_SHA:scripts/pr-native-gate-plan.py" > "$RUNNER_TEMP/pr-native-gate-plan.py"
             git show "$BASE_SHA:scripts/validate-pr-gate-coverage.py" > "$RUNNER_TEMP/validate-pr-gate-coverage.py"
-          fi
-          if [ -f "$RUNNER_TEMP/pr-native-gate-plan.py" ]; then
             git show "$BASE_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-gate-coverage.json"
             git show "$BASE_SHA:scripts/release-requirements.json" > "$RUNNER_TEMP/release-requirements.json"
             if git cat-file -e "$BASE_SHA:scripts/pr-native-source-minima.json" 2>/dev/null; then
               git show "$BASE_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima.json"
             fi
             native_candidate_args=()
+            # Candidate coverage may only add explicitly candidate-marked,
+            # bounded checks. It is never passed to a planner that could let
+            # it resolve unresolved trusted coverage, replace a missing base
+            # classification or manufacture green base evidence.
             if python3 "$RUNNER_TEMP/pr-native-gate-plan.py" --help | grep -q -- --candidate-coverage; then
               git show "$HEAD_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-native-candidate-coverage.json"
               native_candidate_args=(--candidate-coverage "$RUNNER_TEMP/pr-native-candidate-coverage.json")
