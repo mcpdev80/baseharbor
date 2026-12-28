@@ -858,152 +858,186 @@ networks:
 	})
 
 	t.Run("backend connection caps enforced under saturation", func(t *testing.T) {
-		// max_conns_per_host is 64. This subtest proves that the gateway
-		// enforces the backend connection cap. The previous proof measured the
-		// extra request only after the shared WaitGroup had drained, so its
-		// reported duration included the remaining slow requests and looked
-		// enforced even when no cap existed. The corrected proof:
-		// 1. launches 64 slow requests that hold backend connections
-		// 2. confirms upstream-confirmed saturation: all 64 must be actively
-		//    holding a slot before the extra request is launched
-		// 3. launches 1 additional request and records its OWN completion time
-		//    inside the request, independent of the slow requests
-		// 4. requires the extra request to wait for a free slot; an immediate
-		//    response is a definite failure (no cap enforced)
-		// 5. verifies successful release and recovery after saturation clears
-		//
-		// CRITICAL: This subtest MUST FAIL if max_conns_per_host is not enforced,
-		// because the additional request would complete immediately without waiting.
-
-		// The cap is part of the rendered gateway contract; keep this witness
-		// bound to the actual rendered value.
-		const cap = 64
-		parsedCap, err := strconv.Atoi(serviceaccess.GatewayTransportMaxConnsPerHost)
-		if err != nil || parsedCap != cap {
-			t.Fatalf("rendered max_conns_per_host = %q, want %d", serviceaccess.GatewayTransportMaxConnsPerHost, cap)
+		// max_conns_per_host is 64. The prior proof routed its occupancy probe
+		// through the same gateway it measured, so the probe competed for the
+		// very backend slots it intended to count. This test observes the
+		// upstream in-process occupancy directly through the runtime CLI and
+		// uses a dedicated client for the measured request.
+		const maxConns = 64
+		if parsedCap, err := strconv.Atoi(serviceaccess.GatewayTransportMaxConnsPerHost); err != nil || parsedCap != maxConns {
+			t.Fatalf("rendered max_conns_per_host = %q, want %d", serviceaccess.GatewayTransportMaxConnsPerHost, maxConns)
 		}
 
-		// The saturation witness runs on its own client: the shared client's
-		// transport pool would otherwise mix its idle connections into the
-		// measured state.
-		satClient := gatewayClient(t, files.Material, true)
+		fixtureCtx, fixtureCancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer fixtureCancel()
+		runtimeName := string(compose.Kind())
+		cli := newRuntimeCLI(t, runtimeName, compose)
+		upstreamContainer := containerFor(t, fixtureCtx, cli, upstreamProject, "upstream")
 
-		// Phase 1: launch exactly 64 slow requests to fill all backend slots.
-		// Each holds one backend connection for 8s; 8s > 2x5s keeps every
-		// request alive well beyond the measurement window.
-		const holdDuration = 8 * time.Second
-		var slowWG sync.WaitGroup
-		satErrChan := make(chan error, cap)
-		for i := 0; i < cap; i++ {
-			slowWG.Add(1)
+		satClient := gatewayClient(t, files.Material, true)
+		// Holders intentionally outlive the helper's ordinary ten-second client
+		// timeout. Disable only that client-wide timeout; each holder still has
+		// an explicit bounded context below.
+		satClient.Timeout = 0
+		const holderHold = 20 * time.Second
+		var holderWG sync.WaitGroup
+		holderErrors := make(chan error, maxConns)
+		for i := 0; i < maxConns; i++ {
+			holderWG.Add(1)
 			go func() {
-				defer slowWG.Done()
-				resp, err := satClient.Get(gatewayURL + "slow?d=" + holdDuration.String())
+				defer holderWG.Done()
+				holderCtx, holderCancel := context.WithTimeout(fixtureCtx, 25*time.Second)
+				defer holderCancel()
+				req, err := http.NewRequestWithContext(holderCtx, http.MethodGet, gatewayURL+"slow?d="+holderHold.String(), nil)
 				if err != nil {
-					satErrChan <- fmt.Errorf("saturation request: %w", err)
+					holderErrors <- fmt.Errorf("gateway saturation holder request: %w", err)
 					return
 				}
-				resp.Body.Close()
+				resp, err := satClient.Do(req)
+				if err != nil {
+					holderErrors <- fmt.Errorf("gateway saturation holder: %w", err)
+					return
+				}
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				_ = resp.Body.Close()
 				if resp.StatusCode != http.StatusOK {
-					satErrChan <- fmt.Errorf("saturation status = %d, want 200", resp.StatusCode)
+					holderErrors <- fmt.Errorf("gateway saturation holder status = %d, want 200", resp.StatusCode)
 				}
 			}()
 		}
 
-		// Phase 2: wait for upstream-confirmed saturation. The upstream counts
-		// actively in-flight /slow requests; all 64 must be holding a slot
-		// before the extra request is launched. No fixed pause is assumed.
-		deadline := time.Now().Add(10 * time.Second)
-		confirmed := false
-		var confirmErr error
-		for time.Now().Before(deadline) {
-			resp, err := satClient.Get(gatewayURL + "active")
-			if err == nil {
-				body, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
-				resp.Body.Close()
-				if active, perr := strconv.Atoi(strings.TrimSpace(string(body))); perr == nil && active >= cap {
-					confirmed = true
-					break
-				}
-			} else {
-				confirmErr = err
-			}
-			select {
-			case err := <-satErrChan:
-				t.Fatalf("saturation request failed before full saturation: %v", err)
-			case <-time.After(50 * time.Millisecond):
-			}
+		if active := waitBudgetUpstreamActive(t, fixtureCtx, cli, upstreamContainer, maxConns); active < maxConns {
+			t.Fatalf("upstream confirmed only %d/%d active holders through the real gateway", active, maxConns)
 		}
-		if !confirmed {
-			t.Fatalf("upstream did not confirm %d active slow requests within the deadline (last probe error: %v); "+
-				"cannot prove saturation, so the cap enforcement proof is not possible", cap, confirmErr)
-		}
-		t.Logf("upstream-confirmed saturation: %d/%d slow requests actively holding backend slots", cap, cap)
 
-		// Phase 3: launch 1 additional request. The extra request MUST wait for
-		// a free backend slot because all 64 slots are held. Its OWN completion
-		// time is recorded inside the request goroutine, before the shared
-		// WaitGroup can drain; the measured duration therefore describes only
-		// the extra request.
-		type extraResult struct {
-			elapsed time.Duration
-			status  int
-			err     error
-		}
-		extraChan := make(chan extraResult, 1)
+		extraDone := make(chan error, 1)
 		go func() {
-			start := time.Now()
 			resp, err := satClient.Get(gatewayURL + "ok")
 			if err != nil {
-				extraChan <- extraResult{elapsed: time.Since(start), err: err}
+				extraDone <- err
 				return
 			}
-			elapsed := time.Since(start)
-			status := resp.StatusCode
-			resp.Body.Close()
-			extraChan <- extraResult{elapsed: elapsed, status: status}
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				extraDone <- fmt.Errorf("gateway extra status = %d, want 200", resp.StatusCode)
+				return
+			}
+			extraDone <- nil
 		}()
-		extra := <-extraChan
 
-		// Phase 4: the corrected saturation assertion. With max_conns_per_host=64
-		// enforced and all 64 slots held, the extra request cannot proceed until
-		// a slot frees; measured waits are multiples of the 8s hold. Without the
-		// cap the extra request completes immediately (sub-second), which is a
-		// definite failure.
-		if extra.err != nil {
-			t.Fatalf("extra request transport error: %v", extra.err)
-		}
-		if extra.status != http.StatusOK {
-			t.Fatalf("extra request status = %d, want 200", extra.status)
-		}
-		t.Logf("extra request waited %v for a free backend slot (all %d slots held for %v)", extra.elapsed, cap, holdDuration)
-		if extra.elapsed < 3*time.Second {
-			t.Errorf("extra request completed in %v (< 3s) although upstream confirmed %d/%d active slow "+
-				"requests; max_conns_per_host=%s is NOT enforced "+
-				"(the request did not wait for a free backend slot)", extra.elapsed, cap, cap, serviceaccess.GatewayTransportMaxConnsPerHost)
-		} else {
-			t.Logf("PROOF OF CAP ENFORCEMENT: extra request waited %v for a free backend slot "+
-				"(max_conns_per_host=%s is enforced)", extra.elapsed, serviceaccess.GatewayTransportMaxConnsPerHost)
+		// Give the gateway a bounded opportunity to forward the request. If it
+		// reaches the upstream, occupancy crosses 64 and the cap proof fails.
+		blockedCtx, blockedCancel := context.WithTimeout(fixtureCtx, 5*time.Second)
+		activeWhileBlocked := waitBudgetUpstreamActiveAllowError(t, blockedCtx, cli, upstreamContainer, maxConns+1)
+		blockedCancel()
+		if activeWhileBlocked >= maxConns+1 {
+			t.Fatalf("capacity proof failed: the 65th request reached the upstream while all %d backend slots were held; max_conns_per_host=%s is not enforced", maxConns, serviceaccess.GatewayTransportMaxConnsPerHost)
 		}
 
-		// Phase 5: release the remaining slow requests and verify the gateway
-		// recovers: a new request must succeed after the saturation clears.
-		slowWG.Wait()
-		close(satErrChan)
-		for err := range satErrChan {
-			t.Errorf("saturation request failed: %v", err)
+		releaseCtx, releaseCancel := context.WithTimeout(fixtureCtx, 5*time.Second)
+		if _, err := cli.run(releaseCtx, "exec", upstreamContainer, "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9443/release-one"); err != nil {
+			releaseCancel()
+			t.Fatalf("release one upstream holder: %v", err)
 		}
+		releaseCancel()
+		if err := waitForBudgetResult(fixtureCtx, extraDone, "capped gateway extra request"); err != nil {
+			t.Fatalf("capped gateway queued request failed after a slot was released: %v", err)
+		}
+
+		holderWG.Wait()
+		close(holderErrors)
+		for err := range holderErrors {
+			t.Errorf("gateway saturation holder failed: %v", err)
+		}
+		if active := waitBudgetUpstreamActive(t, fixtureCtx, cli, upstreamContainer, 0); active != 0 {
+			t.Fatalf("upstream still reports %d active requests after recovery", active)
+		}
+
 		recoveryStart := time.Now()
 		resp, err := satClient.Get(gatewayURL + "ok")
 		if err != nil {
 			t.Fatalf("recovery after saturation: %v", err)
 		}
-		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("recovery status = %d, want 200", resp.StatusCode)
 		}
-		t.Logf("gateway recovered successfully after saturation cleared (recovery request in %v)", time.Since(recoveryStart))
+		if elapsed := time.Since(recoveryStart); elapsed > 2*time.Second {
+			t.Errorf("recovery request took %v after saturation cleared, want < 2s", elapsed)
+		}
+		t.Logf("capacity proof passed: the 65th request stayed at the gateway until one of %d active upstream holders was released; recovery request completed in %v", maxConns, time.Since(recoveryStart))
 	})
+
+}
+
+// waitBudgetUpstreamActive polls the upstream's in-process occupancy counter
+// through the runtime CLI. It deliberately does not use the gateway route:
+// a gateway request could itself consume a backend slot and make the
+// saturation witness self-blocking.
+func waitBudgetUpstreamActive(t *testing.T, ctx context.Context, cli runtimeCLI, container string, want int) int {
+	t.Helper()
+	return waitBudgetUpstreamActiveMode(t, ctx, cli, container, want, false)
+}
+
+// waitBudgetUpstreamActiveAllowError is the observation-only variant used to
+// prove that a queued gateway request has not reached the upstream. It still
+// fails on malformed output, but returns the last observed value if probing
+// is temporarily unavailable.
+func waitBudgetUpstreamActiveAllowError(t *testing.T, ctx context.Context, cli runtimeCLI, container string, want int) int {
+	t.Helper()
+	return waitBudgetUpstreamActiveMode(t, ctx, cli, container, want, true)
+}
+
+func waitBudgetUpstreamActiveMode(t *testing.T, ctx context.Context, cli runtimeCLI, container string, want int, allowError bool) int {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	last := 0
+	var lastErr error
+	for time.Now().Before(deadline) {
+		output, err := cli.run(ctx, "exec", container, "wget", "-q", "-O", "-", "http://127.0.0.1:9443/active")
+		if err == nil {
+			lastErr = nil
+			last, err = strconv.Atoi(strings.TrimSpace(output))
+			if err == nil {
+				if want == 0 {
+					if last == 0 {
+						return last
+					}
+				} else if last >= want {
+					return last
+				}
+			}
+		} else {
+			lastErr = err
+		}
+		select {
+		case <-ctx.Done():
+			if allowError {
+				return last
+			}
+			t.Fatalf("wait for %d active upstream requests: %v (last value %d, last error %v)", want, ctx.Err(), last, lastErr)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	if allowError {
+		return last
+	}
+	t.Fatalf("upstream did not reach %d active requests within the deadline (last value %d, last error %v)", want, last, lastErr)
+	return last
+}
+
+// waitForBudgetResult waits for one bounded worker result. The caller supplies
+// the outer context; callers that need a shorter observation window create a
+// derived context before calling this helper.
+func waitForBudgetResult(ctx context.Context, done <-chan error, name string) error {
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("%s did not complete before its bounded deadline: %w", name, ctx.Err())
+	}
 }
 
 // containerFor resolves the running container of a Compose service through
@@ -1286,6 +1320,11 @@ import (
 // saturation witness of the budget enforcement acceptance test.
 var active atomic.Int64
 
+// releaseOne cancels the oldest held /slow response so a controlled capacity
+// witness can free exactly one backend slot without waiting for its full
+// safety deadline.
+var releaseOne = make(chan struct{}, 1)
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -1297,6 +1336,13 @@ func main() {
 			fmt.Fprint(w, "upstream-ok")
 		case "/active":
 			fmt.Fprintf(w, "%d", active.Load())
+		case "/release-one":
+			select {
+			case releaseOne <- struct{}{}:
+				fmt.Fprint(w, "released")
+			default:
+				http.Error(w, "no holder is waiting for release", http.StatusConflict)
+			}
 		case "/slow":
 			d := 8 * time.Second
 			if v := r.URL.Query().Get("d"); v != "" {
@@ -1305,7 +1351,12 @@ func main() {
 				}
 			}
 			active.Add(1)
-			time.Sleep(d)
+			timer := time.NewTimer(d)
+			select {
+			case <-timer.C:
+			case <-releaseOne:
+				timer.Stop()
+			}
 			active.Add(-1)
 			fmt.Fprint(w, "slow-done")
 		case "/stream":
