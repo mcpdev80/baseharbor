@@ -428,11 +428,17 @@ func EnsureProviderFilesWithTraceBackendForEnvironmentAt(ctx context.Context, is
 	if err := os.WriteFile(files.Env, []byte("BASEHARBOR_OTLP_PORT="+port+"\n"), 0o600); err != nil {
 		return ProviderFiles{}, err
 	}
-	accessPolicy, err := serviceaccess.Resolve(environment, "opentelemetry-collector", serviceaccess.AuthenticationMTLS)
+	// The managed Collector always verifies producers and always terminates TLS
+	// itself, so one explicit member policy is the single source for both the
+	// rendered receiver posture and the minted identity. The environment stays
+	// the environment: it is what the shared service-access contract is keyed
+	// by, and the posture below is a statement about the managed Collector,
+	// not an override of that contract.
+	memberPolicy, err := managedOTLSPolicy(environment)
 	if err != nil {
 		return ProviderFiles{}, err
 	}
-	requireClientCertificate := accessPolicy.AuthenticationRequired && accessPolicy.Authentication == serviceaccess.AuthenticationMTLS
+	requireClientCertificate := memberPolicy.AuthenticationRequired && memberPolicy.Authentication == serviceaccess.AuthenticationMTLS
 	if err := os.WriteFile(files.Config, []byte(collectorConfigWithTraceBackendAccess(traceEndpoint, requireClientCertificate)), 0o644); err != nil {
 		return ProviderFiles{}, err
 	}
@@ -442,13 +448,12 @@ func EnsureProviderFilesWithTraceBackendForEnvironmentAt(ctx context.Context, is
 	if err := os.Chmod(files.Config, 0o644); err != nil {
 		return ProviderFiles{}, err
 	}
-	// Native TLS: OTel Collector terminates TLS directly with producer authentication.
-	// Each collector member uses its own identity; no gateway proxy is needed.
-	accessPolicy.ServerName = "otel-collector"
-	memberPolicy := accessPolicy
-	memberPolicy.AuthenticationRequired = true
-	memberPolicy.Authentication = serviceaccess.AuthenticationMTLS
-	memberTLS, err := serviceaccess.EnsureNativeTLS(ctx, issuer, memberPolicy, filepath.Join(files.Dir, "members"), append([]string{"otel-collector"}, providertopology.Names("otel-collector", members)...)...)
+	// Native TLS: the Collector terminates TLS itself and every member presents
+	// one shared member identity, so no gateway proxy is needed. The identity is
+	// minted ONCE here and is the single authority for the projection the Compose
+	// file mounts and for every reader that must trust the same ingress; the
+	// member names are declared as additional SANs of that one identity.
+	memberTLS, err := serviceaccess.EnsureNativeTLS(ctx, issuer, memberPolicy, ManagedOTLPMembersDir(files.Dir), managedOTLPCertificateNames(members)...)
 	if err != nil {
 		return ProviderFiles{}, err
 	}
@@ -703,47 +708,12 @@ func providerEndpoint(files ProviderFiles) (string, error) {
 	return "", errors.New("OpenTelemetry Collector port is not materialized")
 }
 
-func managedOTLPHTTPClient(environment string, files ProviderFiles) (*http.Client, error) {
-	policy, err := serviceaccess.Resolve(environment, "opentelemetry-collector", serviceaccess.AuthenticationMTLS)
-	if err != nil {
-		return nil, err
-	}
-	policy.ServerName = "otel-collector"
-	material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(files.Dir, "service-access", "pki"))
-	if err != nil {
-		return nil, fmt.Errorf("load OpenTelemetry Collector service access identity: %w", err)
-	}
-	client, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
-	if err != nil {
-		return nil, err
-	}
-	return withOTelHostHeader(client, policy.ServerName), nil
-}
-
-type otelHostHeaderTransport struct {
-	base http.RoundTripper
-	host string
-}
-
-func (t otelHostHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
-	clone.Host = t.host
-	return t.base.RoundTrip(clone)
-}
-
-func withOTelHostHeader(client *http.Client, host string) *http.Client {
-	if client == nil || strings.TrimSpace(host) == "" {
-		return client
-	}
-	base := client.Transport
-	if base == nil {
-		base = http.DefaultTransport
-	}
-	copyClient := *client
-	copyClient.Transport = otelHostHeaderTransport{base: base, host: host}
-	return &copyClient
-}
-
+// managedOTLSTLSMaterial resolves the shared member identity from the SAME
+// projection Ensure reconciled. Every reader of the managed OTLP trust goes
+// through this one function so the write path and the read path cannot name
+// different directories again. The environment is the one input the reader must
+// carry, because it is what the shared policy is keyed by; the managed
+// Collector's own posture is fixed inside managedOTLSPolicy, so it cannot drift.
 func waitOTLP(ctx context.Context, client *http.Client, endpoint string) error {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()

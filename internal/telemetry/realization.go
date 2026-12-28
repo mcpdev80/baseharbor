@@ -136,13 +136,13 @@ func (r *runtimeOTLPRealization) instance(files ProviderFiles) (OTLPInstance, er
 	if err != nil {
 		return OTLPInstance{}, err
 	}
-	policy, err := serviceaccess.Resolve(r.app.Environment, "opentelemetry-collector", serviceaccess.AuthenticationMTLS)
+	// The reader and the instance contract resolve the SAME reconciled identity:
+	// the shared member PKI under the member state tree, through the one policy
+	// the writer used. A second Resolve here could only disagree with the
+	// writer about the server name or the client duty.
+	_, material, err := managedOTLSTLSMaterial(r.app.Environment, files)
 	if err != nil {
 		return OTLPInstance{}, err
-	}
-	material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(files.Dir, "service-access", "pki"))
-	if err != nil {
-		return OTLPInstance{}, fmt.Errorf("load managed OTLP TLS material: %w", err)
 	}
 	read := func(path string) ([]byte, error) {
 		path = strings.TrimSpace(path)
@@ -163,10 +163,10 @@ func (r *runtimeOTLPRealization) instance(files ProviderFiles) (OTLPInstance, er
 	if err != nil {
 		return OTLPInstance{}, err
 	}
-	containerHost := "otel-collector"
-	if policy.PKISource != serviceaccess.PKIManagedLocal && strings.TrimSpace(policy.ServerName) != "" {
-		containerHost = strings.TrimSpace(policy.ServerName)
-	}
+	// The workload-visible identity is the stable service name the shared
+	// certificate carries. It is the name the Collector presents and the name
+	// the reader verifies, so one value describes both endpoints.
+	containerHost := ManagedOTLSServerName
 	return OTLPInstance{
 		HostEndpoint:      hostEndpoint,
 		WorkloadEndpoint:  "https://" + containerHost + ":4318",
@@ -252,25 +252,16 @@ func (d *Driver) RotatePKI(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("reconcile replacement OTLP PKI with overlap: %w", err)
 	}
-	accessPolicy, err := serviceaccess.Resolve(d.app.Environment, "opentelemetry-collector", serviceaccess.AuthenticationMTLS)
+	// Native TLS leaves exactly ONE managed identity to retire: the shared
+	// member identity. There is no gateway identity to retire beside it, so the
+	// overlap check names the member tree only — the same tree Ensure wrote and
+	// the reader resolves.
+	memberPolicy, err := managedOTLSPolicy(d.app.Environment)
 	if err != nil {
 		return err
 	}
-	accessPolicy.ServerName = "otel-collector"
-	memberPolicy := accessPolicy
-	memberPolicy.AuthenticationRequired = true
-	memberPolicy.Authentication = serviceaccess.AuthenticationMTLS
-	for _, item := range []struct {
-		name   string
-		policy serviceaccess.Policy
-		dir    string
-	}{
-		{name: "frontend", policy: accessPolicy, dir: filepath.Join(files.Dir, "service-access", "pki")},
-		{name: "members", policy: memberPolicy, dir: filepath.Join(files.Dir, "members", "service-access", "pki")},
-	} {
-		if err := serviceaccess.RetireTLSOverlap(ctx, d.issuer, item.policy, item.dir); err != nil {
-			return fmt.Errorf("retire previous OTLP %s CA: %w", item.name, err)
-		}
+	if err := serviceaccess.RetireTLSOverlap(ctx, d.issuer, memberPolicy, managedOTLPPKIDir(files.Dir)); err != nil {
+		return fmt.Errorf("retire previous OTLP members CA: %w", err)
 	}
 	if _, err := reconcile(); err != nil {
 		return fmt.Errorf("reconcile OTLP after CA retirement: %w", err)
