@@ -161,6 +161,8 @@ PY
     else
       recovery_engine=podman
     fi
+    export BASEHARBOR_CI_RUNTIME_INTEGRATION=1
+    run_exact_test TestAppLocalValkeyNativeTLSEndToEnd 15m ./internal/application
     run_exact_test TestDestroyRealRecoveryVolumes 5m ./cmd/baha \
       "BASEHARBOR_REAL_VOLUME_REGRESSION=$recovery_engine"
     ;;
