@@ -5567,7 +5567,13 @@
       "source_components": [
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.internal_application_provider_pki_rotation_runtime_go",
+        "source.internal_application_runtime_backend_probe_go",
+        "source.internal_application_runtime_lifecycle_go",
+        "source.internal_application_valkey_credential_rotation_go",
+        "source.internal_application_valkey_credential_rotation_helpers_go",
+        "source.internal_application_valkey_credential_rotation_runtime_go"
       ]
     },
     {
@@ -6020,7 +6026,13 @@
       "source_components": [
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.internal_application_provider_pki_rotation_runtime_go",
+        "source.internal_application_runtime_backend_probe_go",
+        "source.internal_application_runtime_lifecycle_go",
+        "source.internal_application_valkey_credential_rotation_go",
+        "source.internal_application_valkey_credential_rotation_helpers_go",
+        "source.internal_application_valkey_credential_rotation_runtime_go"
       ]
     },
     {
