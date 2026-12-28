@@ -2,6 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"strings"
 	"testing"
@@ -203,6 +210,14 @@ exec psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -At
 
 // verifyTLSConnectionWithForeignCA attempts a connection with a genuinely foreign CA file.
 // This triggers certificate validation failure with a real CA mismatch, not just a missing file.
+//
+// The foreign CA is minted here, in Go, and handed to the service over stdin.
+// The postgres-admin service runs the pinned postgres:18-alpine image, which
+// ships neither openssl nor any other certificate tool, so generating the CA
+// inside the container is not an option this test can rely on. Minting it here
+// keeps the negative genuine: the trust store genuinely contains an unrelated
+// certificate authority, so libpq rejects the server chain instead of the test
+// merely observing a missing file.
 func verifyTLSConnectionWithForeignCA(
 	t *testing.T,
 	rt bhruntime.RuntimeProvider,
@@ -211,28 +226,29 @@ func verifyTLSConnectionWithForeignCA(
 ) tlsTestResult {
 	t.Helper()
 
-	// Build script that generates a disposable self-signed CA and uses it to trigger validation error.
-	// This ensures we test actual certificate validation, not file existence.
+	foreignCA, err := generateForeignCAForTLSNegative(t)
+	if err != nil {
+		return tlsTestResult{error: err.Error()}
+	}
+
+	// The service reads the password and then the foreign CA, both over stdin.
 	const script = `IFS= read -r PGPASSWORD
+FOREIGN_CA=""
+while IFS= read -r line; do FOREIGN_CA="${FOREIGN_CA}${line}
+"; done
 export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full
 
-# Generate a disposable self-signed CA certificate for this test
-openssl req -x509 -newkey rsa:2048 -keyout /tmp/test-ca-key.pem -out /tmp/test-foreign-ca.pem \
-  -days 1 -nodes -subj "/CN=baseharbor-test-foreign-ca" 2>/dev/null || \
-  { echo "Failed to generate test CA" >&2; exit 1; }
-
-# Use the foreign CA to attempt connection
+printf '%s' "$FOREIGN_CA" > /tmp/test-foreign-ca.pem
 export PGSSLROOTCERT=/tmp/test-foreign-ca.pem
 psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc 'SELECT 1'
 EXIT_CODE=$?
 
 # Cleanup
-rm -f /tmp/test-foreign-ca.pem /tmp/test-ca-key.pem
+rm -f /tmp/test-foreign-ca.pem
 
 exit $EXIT_CODE`
 
-	// Pass password via stdin (safe pattern).
-	stdinContent := credentials.PostgresPassword + "\n"
+	stdinContent := credentials.PostgresPassword + "\n" + string(foreignCA)
 
 	output, err := rt.ExecProjectInput(
 		context.Background(),
@@ -312,4 +328,34 @@ psql --no-psqlrc -h wrong-hostname-not-in-cert -p 5432 -U "$1" -d postgres -v ON
 	}
 
 	return result
+}
+
+// generateForeignCAForTLSNegative mints a short-lived self-signed certificate
+// authority that signs nothing the control plane trusts. It exists because the
+// postgres-admin service image carries no certificate tooling, so the foreign
+// trust store has to be produced by the test itself.
+func generateForeignCAForTLSNegative(t *testing.T) ([]byte, error) {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(430011),
+		Subject:               pkix.Name{CommonName: "baseharbor-test-foreign-ca"},
+		NotBefore:             time.Now().UTC().Add(-time.Minute),
+		NotAfter:              time.Now().UTC().Add(24 * time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return nil, err
+	}
+
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }
