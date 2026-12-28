@@ -2,6 +2,8 @@ package controlplaneruntime
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +12,11 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/controlplaneapi"
+	"github.com/mcpdev80/baseharbor/internal/httpsecurity"
+	"github.com/mcpdev80/baseharbor/internal/identity"
+	"github.com/mcpdev80/baseharbor/internal/tenancy"
 )
 
 // TestResourceBoundsAuthenticationOrderProductionWiring verifies the actual
@@ -406,4 +413,88 @@ func writeUnauthorizedProbe(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusUnauthorized)
 	_, _ = w.Write([]byte("{\"code\":\"unauthorized\",\"message\":\"authentication required\"}\n"))
+}
+
+type resourceBoundsVerifier func(context.Context, string) (*identity.Principal, error)
+
+func (f resourceBoundsVerifier) Verify(ctx context.Context, token string) (*identity.Principal, error) {
+	return f(ctx, token)
+}
+
+type resourceBoundsTenantResolver func(context.Context, *identity.Principal) (*tenancy.Context, error)
+
+func (f resourceBoundsTenantResolver) ResolveTenant(ctx context.Context, principal *identity.Principal) (*tenancy.Context, error) {
+	return f(ctx, principal)
+}
+
+// TestResourceBoundsAuthenticatedOversizeBoundaryEnforcement proves that the
+// production bounds wrapper is active for an already authenticated request:
+// the wrapper must reject the oversize body at the request boundary, and the
+// same verified identity must then be able to use a small request. Removing the
+// production wrapper makes the oversize request reach the protected handler and
+// fail this boundary assertion.
+func TestResourceBoundsAuthenticatedOversizeBoundaryEnforcement(t *testing.T) {
+	const maxBody = 64
+	const token = "verified-boundary-token"
+
+	cfg := Config{MaxRequestBodyBytes: maxBody}
+	principal := &identity.Principal{Issuer: "https://issuer.example", Subject: "boundary-subject"}
+	tenant := &tenancy.Context{
+		TenantID:           "11111111-1111-4111-8111-111111111111",
+		ExternalIdentityID: "33333333-3333-4333-8333-333333333333",
+		Roles:              []string{"operator"},
+	}
+
+	verifier := resourceBoundsVerifier(func(_ context.Context, got string) (*identity.Principal, error) {
+		if got != token {
+			return nil, fmt.Errorf("unexpected bearer token")
+		}
+		return principal, nil
+	})
+	tenants := resourceBoundsTenantResolver(func(context.Context, *identity.Principal) (*tenancy.Context, error) {
+		return tenant, nil
+	})
+	security, err := httpsecurity.New(verifier, tenants)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				http.Error(w, `{"error":"resource_body_limit"}`, http.StatusRequestEntityTooLarge)
+				return
+			}
+			http.Error(w, `{"error":"read_failed"}`, http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	prepared, err := controlplaneapi.New(security, protected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newResourceBoundsMiddleware(cfg).Wrap(prepared)
+
+	post := func(body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/apps/demo/requests", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+
+	oversized := post(bytes.Repeat([]byte("x"), maxBody+1))
+	if oversized.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("authenticated oversize status = %d, want 413 from the active bounds wrapper", oversized.Code)
+	}
+	if !strings.Contains(oversized.Body.String(), "resource_body_limit") {
+		t.Fatalf("authenticated oversize response = %q, want the bounds body-limit response", oversized.Body.String())
+	}
+
+	small := post(bytes.Repeat([]byte("x"), maxBody))
+	if small.Code != http.StatusNoContent {
+		t.Fatalf("subsequent small authenticated request status = %d, want 204", small.Code)
+	}
 }
