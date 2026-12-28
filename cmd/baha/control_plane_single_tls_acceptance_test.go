@@ -81,12 +81,12 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 		t.Logf("✓ Negative case 1: Connection with invalid CA rejected: %s", result.error)
 	})
 
-	// Negative case 2: Hostname/SAN mismatch (connecting to a hostname not in the certificate SAN).
-	// Use a hostname that is definitely not in the certificate (postgres-member-999).
-	// This should trigger a hostname verification failure with verify-full mode.
+	// Negative case 2: Hostname/SAN mismatch (connecting to a real host with a wrong libpq hostname).
+	// Use hostaddr (the real IP) and host (a wrong name) to trigger hostname verification failure.
+	// This tests that verify-full checks the certificate SAN against the provided hostname, not the IP.
 	t.Run("reject_connection_with_wrong_hostname", func(t *testing.T) {
-		// Use verify-full with a hostname that is not in the server certificate SAN.
-		result := verifyTLSConnection(t, rt, files, credentials, "postgres-member-999", true, true, true)
+		// Use verify-full with a wrong hostname but real IP address via hostaddr.
+		result := verifyTLSConnectionWithWrongHostname(t, rt, files, credentials)
 		if result.success {
 			t.Fatalf("expected connection to fail with wrong hostname, but it succeeded: %s", result.output)
 		}
@@ -94,7 +94,8 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 		errLower := strings.ToLower(result.error)
 		if !strings.Contains(errLower, "hostname") &&
 			!strings.Contains(errLower, "subject alternative name") &&
-			!strings.Contains(errLower, "certificate is not valid for") {
+			!strings.Contains(errLower, "certificate is not valid for") &&
+			!strings.Contains(errLower, "x509: certificate is valid for") {
 			t.Fatalf("expected hostname/SAN verification error, got: %s", result.error)
 		}
 		t.Logf("✓ Negative case 2: Connection with wrong hostname rejected: %s", result.error)
@@ -233,6 +234,56 @@ exec psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -At
 		"-ec",
 		script,
 		"--", "postgres-member-1", credentials.PostgresUser,
+	)
+
+	result := tlsTestResult{
+		success: err == nil,
+		output:  output,
+	}
+	if err != nil {
+		result.error = err.Error()
+	}
+
+	return result
+}
+
+// verifyTLSConnectionWithWrongHostname attempts a connection with a wrong hostname but real IP.
+// This triggers hostname/SAN verification failure in verify-full mode.
+func verifyTLSConnectionWithWrongHostname(
+	t *testing.T,
+	rt bhruntime.RuntimeProvider,
+	files bhruntime.Files,
+	credentials bhruntime.ControlPlaneCredentials,
+) tlsTestResult {
+	t.Helper()
+
+	// Build script that uses hostaddr (real IP) and host (wrong name) to trigger SAN mismatch.
+	// The script first resolves postgres-member-1 to get its IP, then connects with a wrong hostname.
+	const script = `IFS= read -r PGPASSWORD
+export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem
+# Resolve the real IP of postgres-member-1
+REAL_IP=$(getent hosts postgres-member-1 | awk '{print $1}' | head -1)
+if [ -z "$REAL_IP" ]; then
+  echo "Failed to resolve postgres-member-1" >&2
+  exit 1
+fi
+# Connect with wrong hostname but real IP address
+exec psql --no-psqlrc -h wrong-hostname-not-in-cert -p 5432 -U "$1" -d postgres -v ON_ERROR_STOP=1 -Atqc 'SELECT 1' hostaddr="$REAL_IP"`
+
+	// Pass password via stdin (safe pattern).
+	stdinContent := credentials.PostgresPassword + "\n"
+
+	output, err := rt.ExecProjectInput(
+		context.Background(),
+		files.Project,
+		files.Compose,
+		files.Env,
+		[]byte(stdinContent),
+		"postgres-admin",
+		"sh",
+		"-ec",
+		script,
+		"--", credentials.PostgresUser,
 	)
 
 	result := tlsTestResult{
