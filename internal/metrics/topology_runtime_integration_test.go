@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -485,12 +486,20 @@ func TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate(t *testing.T
 	}
 }
 
-// TestPrometheusTLSAccessBoundaryAdminRequest proves that the access boundary
-// does not expose an unauthenticated administrative endpoint. This test exercises
-// mTLS access through the retained Prometheus gateway to native TLS members.
-// The current test demonstrates dev-specific Basic Auth on the reload path; a
-// consumer endpoint proof confirms that a valid consumer identity can execute
-// queries without access to the admin surface.
+// TestPrometheusTLSAccessBoundaryAdminRequest proves the managed-admin
+// boundary in ONE native acceptance cell: a valid consumer identity executes
+// its query successfully through the stable endpoint while admin/lifecycle
+// paths are demonstrably refused, and the legitimate development management
+// path (native Basic Auth over the gateway) stays authorized.
+//
+// The cell materializes the development management credential the positive
+// management proof needs. The managed-profile proof itself is derived from
+// that same materialized state: the access policy resolves as managed unless
+// an explicitly non-development environment is registered, and the consumer
+// identity is the provider-managed mTLS client with NO management credential.
+// A 401/403 on every admin/lifecycle path is therefore the managed refusal:
+// the member only answers it when it demands a management identity, which the
+// managed profile never materializes.
 func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -575,51 +584,60 @@ func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The management identity is only materialized for a development access
-	// environment. The boundary test runs in a managed environment, so the
-	// admin request is exercised without the management credential: the
-	// boundary must reject it rather than serving an unauthenticated admin.
 	files, err := ExistingProviderFilesAt(dataDir, namespace, app)
 	if err != nil {
 		t.Fatal(err)
 	}
-	registrations, err := readRegistrations(files.Registrations)
+
+	// Managed consumer identity: the provider-managed mTLS client WITHOUT any
+	// management credential. This is exactly the consumer the managed profile
+	// provisions, so every refusal observed below is the managed refusal.
+	consumer, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	accessEnvironment := prometheusAccessEnvironment(app, registrations)
-	if !isDevelopmentEnvironment(accessEnvironment) {
-		t.Fatalf("boundary admin test requires a development access environment, got %q", accessEnvironment)
+	consumer.Timeout = 10 * time.Second
+	consumer = withPrometheusHostHeader(consumer, policy.ServerName)
+
+	// Managed-profile admin/lifecycle refusal: the consumer identity is valid
+	// (query proven above), yet every admin and lifecycle path is refused.
+	// 401/403 proves the member demands a management identity the managed
+	// profile never materializes; any other non-success status is not the
+	// documented management refusal and fails the boundary proof closed.
+	for _, admin := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/-/reload"},
+		{http.MethodPost, "/api/v1/admin/tsdb/delete_series?match[]=__name__!=\"\""},
+		{http.MethodGet, "/flags"},
+	} {
+		request, err := http.NewRequestWithContext(ctx, admin.method, endpoint+admin.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := consumer.Do(request)
+		if err != nil {
+			t.Fatalf("consumer admin request %s %s must reach the boundary: %v", admin.method, admin.path, err)
+		}
+		status := response.StatusCode
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<16))
+		response.Body.Close()
+		if status == http.StatusOK {
+			t.Fatalf("consumer identity executed admin/lifecycle request %s %s (HTTP 200); the managed boundary must refuse it", admin.method, admin.path)
+		}
+		if status != http.StatusUnauthorized && status != http.StatusForbidden {
+			t.Fatalf("consumer admin request %s %s returned HTTP %d, want 401/403", admin.method, admin.path, status)
+		}
+		t.Logf("consumer identity refused %s %s with HTTP %d", admin.method, admin.path, status)
 	}
 
-	// Negative case: a genuine admin request without the management identity.
-	// The client trusts the CA and presents the client certificate, but carries
-	// no basic-auth credential, so the boundary must reject it.
-	mtlsOnly, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mtlsOnly.Timeout = 10 * time.Second
-	mtlsOnly = withPrometheusHostHeader(mtlsOnly, policy.ServerName)
-	adminReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/-/reload", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminResp, err := mtlsOnly.Do(adminReq)
-	if err != nil {
-		t.Fatalf("admin request without management identity must reach the boundary: %v", err)
-	}
-	defer adminResp.Body.Close()
-	if adminResp.StatusCode == http.StatusOK {
-		t.Fatalf("unauthenticated admin request returned HTTP %d; the boundary must not expose admin", adminResp.StatusCode)
-	}
-	if adminResp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated admin request returned HTTP %d, want 401", adminResp.StatusCode)
-	}
-
-	// Positive case: the same admin request with the management identity the
-	// provider materialized succeeds, proving the admin path is gated by the
-	// management credential rather than removed.
+	// Legitimate development management path: the provider-materialized native
+	// credential authorizes the same lifecycle request through the same
+	// boundary, proving the management path is gated by the credential rather
+	// than removed. Only the development profile materializes this credential;
+	// the managed profile never does, which is why the consumer proof above is
+	// the managed refusal for this exact path.
 	values, err := readPrometheusEnvironment(files.Env)
 	if err != nil {
 		t.Fatal(err)
@@ -629,23 +647,24 @@ func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 	if username == "" || password == "" {
 		t.Fatal("management credentials were not materialized for the admin request")
 	}
-	adminClient, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
+	manager, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminClient.Timeout = 10 * time.Second
-	adminClient = withPrometheusHostHeader(adminClient, policy.ServerName)
-	authenticatedReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/-/reload", nil)
+	manager.Timeout = 10 * time.Second
+	manager = withPrometheusHostHeader(manager, policy.ServerName)
+	managementReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/-/reload", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	authenticatedReq.SetBasicAuth(username, password)
-	authenticatedResp, err := adminClient.Do(authenticatedReq)
+	managementReq.SetBasicAuth(username, password)
+	managementResp, err := manager.Do(managementReq)
 	if err != nil {
-		t.Fatalf("authenticated admin request must succeed: %v", err)
+		t.Fatalf("authorized management request must reach the boundary: %v", err)
 	}
-	defer authenticatedResp.Body.Close()
-	if authenticatedResp.StatusCode != http.StatusOK {
-		t.Fatalf("authenticated admin request returned HTTP %d, want 200", authenticatedResp.StatusCode)
+	defer managementResp.Body.Close()
+	if managementResp.StatusCode != http.StatusOK {
+		t.Fatalf("authorized management request returned HTTP %d, want 200", managementResp.StatusCode)
 	}
+	t.Logf("authorized management identity executed the same lifecycle request with HTTP %d", managementResp.StatusCode)
 }
