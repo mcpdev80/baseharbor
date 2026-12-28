@@ -428,9 +428,6 @@ func EnsureProviderFilesWithTraceBackendForEnvironmentAt(ctx context.Context, is
 	if err := os.WriteFile(files.Env, []byte("BASEHARBOR_OTLP_PORT="+port+"\n"), 0o600); err != nil {
 		return ProviderFiles{}, err
 	}
-	// The managed Collector always verifies producers and terminates TLS itself.
-	// One explicit member policy is the single source for both the rendered
-	// receiver posture and the minted identity.
 	memberPolicy, err := managedOTLSPolicy(environment)
 	if err != nil {
 		return ProviderFiles{}, err
@@ -439,11 +436,9 @@ func EnsureProviderFilesWithTraceBackendForEnvironmentAt(ctx context.Context, is
 	if err := os.WriteFile(files.Config, []byte(collectorConfigWithTraceBackendAccess(traceEndpoint, requireClientCertificate)), 0o644); err != nil {
 		return ProviderFiles{}, err
 	}
-	// The Collector image runs as a non-root user; config must be readable via read-only bind mount.
 	if err := os.Chmod(files.Config, 0o644); err != nil {
 		return ProviderFiles{}, err
 	}
-	// Native TLS: mint one shared identity for all members.
 	memberTLS, err := serviceaccess.EnsureNativeTLS(ctx, issuer, memberPolicy, ManagedOTLPMembersDir(files.Dir), managedOTLPCertificateNames(members)...)
 	if err != nil {
 		return ProviderFiles{}, err
@@ -653,12 +648,14 @@ func providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway(traceNetwork stri
 	}
 	b.WriteString(serviceaccess.HTTPGatewayComposeService(gatewayFiles, serviceaccess.HTTPGatewaySpec{
 		ServiceName:               "otel-collector-access",
+		Upstreams:                 collectorUpstreams(members),
 		PublishedPortEnv:          "BASEHARBOR_OTLP_PORT",
 		ContainerPort:             4318,
 		Networks:                  []string{"telemetry"},
 		NetworkAliases:            []string{ManagedOTLSServerName},
 		RequireClient:             requireClientCertificate,
 		UpstreamTrustFile:         "./members/service-access/runtime/ca.pem",
+		UpstreamServerName:        ManagedOTLSServerName,
 		UpstreamClientCertificate: "./members/service-access/runtime/client-cert.pem",
 		UpstreamClientKey:         "./members/service-access/runtime/client-key.pem",
 	}))
