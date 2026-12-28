@@ -94,6 +94,7 @@ func TestGatewayTwoOwnerIsolationAcceptanceInCI(t *testing.T) {
     volumes:
       - %[3]s:/etc/nginx/conf.d/default.conf:ro
       - %[4]s:/etc/nginx/auth/htpasswd:ro
+      - %[7]s:/usr/share/nginx/html/admin.txt:ro
     networks:
       alpha-net:
         aliases: ["gateway-upstream-alpha-admin"]
@@ -107,34 +108,48 @@ networks:
 		filepath.Join(upstreamDir, "beta.conf"),
 		filepath.Join(upstreamDir, "admin.conf"),
 		filepath.Join(upstreamDir, "admin.htpasswd"),
-		networkAlpha, networkBeta)
+		networkAlpha, networkBeta,
+		filepath.Join(upstreamDir, "admin-content.txt"))
 	alphaConf := "server {\n    listen 80;\n    location / {\n        default_type text/plain;\n        return 200 'owner-alpha public\\n';\n    }\n}\n"
 	betaConf := "server {\n    listen 80;\n    location / {\n        default_type text/plain;\n        return 200 'owner-beta public\\n';\n    }\n}\n"
+	// The admin fixture serves its marker as a static file in the content phase,
+	// not via return in the rewrite phase. This ensures auth_basic in the access
+	// phase actually runs before content is served.
+	// Mount the static file directly at /usr/share/nginx/html/admin.txt.
 	adminConf := `server {
     listen 80;
     location / {
         auth_basic "owner-alpha administration";
         auth_basic_user_file /etc/nginx/auth/htpasswd;
-        default_type text/plain;
-        return 200 "owner-alpha administration\n";
+        root /usr/share/nginx/html;
+        try_files /admin.txt =404;
     }
 }
 `
+	adminContent := "owner-alpha administration\n"
 	// Use bcrypt hash format that nginx auth_basic_user_file supports.
 	// Generated via Python bcrypt library with cost factor 10.
 	// The password value itself never appears in committed fixtures or logs.
 	adminPasswordHash := "$2b$10$KcH2ZhdWnLtHGGAXfuIM3O1D/F4BIxFhMd1pF1l3CGR.qqQNbZkEO"
 	adminHTPasswd := fmt.Sprintf("%s:%s\n", adminUser, adminPasswordHash)
 	for name, content := range map[string]string{
-		"alpha.conf": alphaConf,
-		"beta.conf":  betaConf,
-		"admin.conf": adminConf,
+		"alpha.conf":        alphaConf,
+		"beta.conf":         betaConf,
+		"admin.conf":        adminConf,
+		"admin-content.txt": adminContent,
 	} {
-		if err := os.WriteFile(filepath.Join(upstreamDir, name), []byte(content), 0o600); err != nil {
+		// Use 0o644 for static content file so nginx worker can read it.
+		// Other config files remain 0o600 as they are read by root.
+		mode := os.FileMode(0o600)
+		if name == "admin-content.txt" {
+			mode = 0o644
+		}
+		if err := os.WriteFile(filepath.Join(upstreamDir, name), []byte(content), mode); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(upstreamDir, "admin.htpasswd"), []byte(adminHTPasswd), 0o600); err != nil {
+	// Use 0o644 for htpasswd so nginx worker can read it (runs as non-root).
+	if err := os.WriteFile(filepath.Join(upstreamDir, "admin.htpasswd"), []byte(adminHTPasswd), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(composePath, []byte(compose), 0o600); err != nil {
@@ -182,7 +197,8 @@ networks:
 	if err := ReplaceOwnerRoutes(ctx, runtime, issuer, target, "owner-alpha", alphaRoutes); err != nil {
 		t.Fatalf("start owner-alpha routes: %v", err)
 	}
-	waitForGatewayHosts(t, ctx, target, []string{hostAlpha, adminHostAlpha}, "initial owner-alpha routes")
+	// Wait for alpha main route only; admin route expects 401 and is checked separately.
+	waitForGatewayHosts(t, ctx, target, []string{hostAlpha}, "initial owner-alpha main route")
 
 	// Owner Beta: separate route on separate network
 	betaRoutes := []Route{
@@ -199,17 +215,36 @@ networks:
 	}
 	waitForGatewayHosts(t, ctx, target, []string{hostBeta}, "initial owner-beta route")
 
-	// Verify both owners' routes are reachable. These are real HTTPS requests
+	// Verify both owners' public routes are reachable. These are real HTTPS requests
 	// through the stable hostname listener, not merely Caddy host metadata.
 	waitForGatewayHosts(t, ctx, target, []string{hostAlpha, hostBeta}, "both owners reachable")
 	gatewayHTTP := gatewayTestClient(t, target)
 	requireGatewayStatus(t, ctx, gatewayHTTP, hostAlpha, http.StatusOK, "alpha public route", "owner-alpha public")
 	requireGatewayStatus(t, ctx, gatewayHTTP, hostBeta, http.StatusOK, "beta public route", "owner-beta public")
 
-	// The management route has a real upstream auth boundary. A missing and an
-	// incorrect credential must both fail closed before the protected content.
+	// The management route has a real upstream auth boundary. Wait bounded for
+	// 401 with correct test login and exact alpha admin marker.
+	t.Log("waiting for admin route to become ready with 401")
+	deadline := time.Now().Add(30 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		status, body := gatewayRequestStatus(t, ctx, gatewayHTTP, adminHostAlpha, adminUser, adminPassword)
+		if status == http.StatusOK && strings.Contains(body, "owner-alpha administration") {
+			break
+		}
+		lastErr = fmt.Errorf("admin route not ready: got HTTP %d body=%s", status, body)
+		time.Sleep(500 * time.Millisecond)
+	}
+	if lastErr != nil {
+		t.Fatalf("admin route did not become ready: %v", lastErr)
+	}
+
+	// Now verify the three auth boundary conditions explicitly.
+	t.Log("testing admin auth: missing credentials should yield 401")
 	requireGatewayStatus(t, ctx, gatewayHTTP, adminHostAlpha, http.StatusUnauthorized, "unauthenticated admin route", "")
+	t.Log("testing admin auth: incorrect password should yield 401")
 	requireGatewayAuthorization(t, ctx, gatewayHTTP, adminHostAlpha, adminUser, "incorrect-admin-password", http.StatusUnauthorized, "incorrect admin credential", "")
+	t.Log("testing admin auth: correct credentials should yield 200 with marker")
 	requireGatewayAuthorization(t, ctx, gatewayHTTP, adminHostAlpha, adminUser, adminPassword, http.StatusOK, "authorized admin credential", "owner-alpha administration")
 
 	// A non-sharing-eligible protected service remains at its separate owner
