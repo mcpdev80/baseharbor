@@ -2164,11 +2164,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
               path.startswith('baseharbor-plan/evidence/')):
             area = 'ci-executor'
             require(CI_CHECKS)
-        elif path == '.gitignore':
-            # .gitignore is a CI/repository metadata file, not product code.
-            # It affects only CI execution context, never runtime behaviour.
-            area = 'ci-executor'
-            require(CI_CHECKS)
         else:
             area = 'unresolved'
             unresolved.append('unknown impact for ' + path)
