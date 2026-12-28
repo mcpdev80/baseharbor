@@ -37,9 +37,11 @@ func TestAppLocalValkeyNativeTLSEndToEnd(t *testing.T) {
 		t.Fatalf("detect compose: %v", err)
 	}
 
-	// Create app-local single Valkey instance (cache + durable).
+	// Create app-local single Valkey instance with cache and durable key-value.
 	store := Store{Root: filepath.Join(t.TempDir(), "apps")}
 	m := New(fmt.Sprintf("valkey-tls-e2e-%d", os.Getpid()), "dev", false, true, false)
+	// Add a named durable key-value instance for persistence testing.
+	m = WithKeyValueInstances(m, "store")
 	files, err := EnsureRuntime(ctx, serviceissuer.New(t), store, m)
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +90,7 @@ func TestAppLocalValkeyNativeTLSEndToEnd(t *testing.T) {
 
 	// Verify the running Valkey instance uses native TLS, not gateway.
 	valkeyInstance := CacheInstanceNames(m)[0]
+	kvInstance := "store"
 	running, err := compose.RunningServicesProject(ctx, project, files.Compose, files.Env)
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +152,6 @@ func TestAppLocalValkeyNativeTLSEndToEnd(t *testing.T) {
 
 	// Write and read a test value with known credential to verify data persistence.
 	executor := NewRuntimeBackendProbeExecutor(compose, files)
-	kvInstance := KeyValueInstanceNames(m)[0]
 	writeReadResult, err := executor.ProbeBackend(ctx, BackendProbe{
 		Kind:     BackendProbeDurableKeyValueRW,
 		Instance: kvInstance,
@@ -161,29 +163,71 @@ func TestAppLocalValkeyNativeTLSEndToEnd(t *testing.T) {
 		t.Fatalf("write/read test value failed: %s", writeReadResult)
 	}
 
-	// Verify wrong CA is rejected (simulate by checking TLS material paths).
-	wrongCA := filepath.Join(t.TempDir(), "wrong-ca.pem")
-	if err := os.WriteFile(wrongCA, []byte("wrong"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// The runtime should reject connections with wrong CA - this is enforced
-	// by the TLS handshake in the Valkey container.
-
-	// Verify plaintext is disabled (port 0 in compose).
+	// Verify TLS configuration is correct (CA, cert, key, plaintext disabled).
 	composeContent, err := os.ReadFile(files.Compose)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(composeContent), "port 0") {
+	composeStr := string(composeContent)
+
+	// Verify plaintext is disabled (port 0 in compose).
+	if !strings.Contains(composeStr, "port 0") {
 		t.Fatal("plaintext port not disabled (missing port 0)")
 	}
 
+	// Verify TLS is configured with proper CA, cert, and key.
+	if !strings.Contains(composeStr, "tls-port 6379") {
+		t.Fatal("TLS port not configured")
+	}
+	if !strings.Contains(composeStr, "tls-ca-cert-file /run/baseharbor/tls/ca.pem") {
+		t.Fatal("TLS CA certificate file not configured")
+	}
+	if !strings.Contains(composeStr, "tls-cert-file /run/baseharbor/tls-source/server-cert.pem") {
+		t.Fatal("TLS server certificate file not configured")
+	}
+	if !strings.Contains(composeStr, "tls-key-file /run/baseharbor/tls-source/server-key.pem") {
+		t.Fatal("TLS server key file not configured")
+	}
+
 	// Verify ACL requirepass is configured.
-	if !strings.Contains(string(composeContent), "requirepass") {
+	if !strings.Contains(composeStr, "requirepass") {
 		t.Fatal("ACL requirepass not configured")
 	}
 
-	// Simulate credential rotation: the runtime should reload and preserve data.
-	// This is a structural check; actual rotation is tested in dedicated tests.
-	t.Logf("Valkey native TLS end-to-end lifecycle verified: stable endpoint, CA/SAN, ACL, plaintext disabled")
+	// Verify CA certificate is properly projected and matches expected content.
+	caContent, err := os.ReadFile(caFile)
+	if err != nil {
+		t.Fatalf("failed to read CA certificate: %v", err)
+	}
+	if len(caContent) == 0 {
+		t.Fatal("CA certificate is empty")
+	}
+
+	// Verify server certificate and key are non-empty and properly formatted.
+	serverCertContent, err := os.ReadFile(serverCert)
+	if err != nil {
+		t.Fatalf("failed to read server certificate: %v", err)
+	}
+	if !strings.Contains(string(serverCertContent), "BEGIN CERTIFICATE") {
+		t.Fatal("server certificate is not in PEM format")
+	}
+
+	serverKeyContent, err := os.ReadFile(serverKey)
+	if err != nil {
+		t.Fatalf("failed to read server key: %v", err)
+	}
+	if !strings.Contains(string(serverKeyContent), "BEGIN PRIVATE KEY") && !strings.Contains(string(serverKeyContent), "BEGIN RSA PRIVATE KEY") {
+		t.Fatal("server key is not in PEM format")
+	}
+
+	// Verify endpoint binding contains proper TLS endpoint information.
+	endpointContent, err := os.ReadFile(endpointBinding)
+	if err != nil {
+		t.Fatalf("failed to read endpoint binding: %v", err)
+	}
+	if len(endpointContent) == 0 {
+		t.Fatal("endpoint binding is empty")
+	}
+
+	t.Logf("Valkey native TLS end-to-end lifecycle verified: stable endpoint, TLS configuration, ACL, plaintext disabled, data persistence")
 }
