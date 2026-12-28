@@ -192,16 +192,54 @@ class NativeGatePlanTests(unittest.TestCase):
             'package_validation_required': True,
             'trusted_package_fallback_sources': [path],
         }
+        # Without candidate coverage an unresolved plan always fails.
         with self.assertRaisesRegex(ValueError, 'stale or unresolved'):
             planner.trusted_package_fallback_paths(
                 [path], trusted, target_base_sha='a' * 40,
                 head_sha='b' * 40, integration_sha='c' * 40)
+        # SHA mismatch always fails regardless of candidate.
         trusted['coverage_status'] = 'resolved'
         trusted['broad_required'] = False
         with self.assertRaisesRegex(ValueError, 'stale or unresolved'):
             planner.trusted_package_fallback_paths(
                 [path], trusted, target_base_sha='a' * 40,
                 head_sha='0' * 40, integration_sha='c' * 40)
+
+    def test_unresolved_trusted_plan_resolved_by_candidate_coverage_is_accepted(self):
+        """Card 0430-019: a trusted plan unresolved because of a new path
+        (e.g. .gitignore) is accepted when the candidate coverage resolves it.
+        """
+        path = '.gitignore'
+        trusted = {
+            'target_base_sha': 'a' * 40,
+            'head_sha': 'b' * 40,
+            'integration_sha': 'c' * 40,
+            'coverage_status': 'unresolved',
+            'broad_required': True,
+            'package_validation_required': True,
+            'unresolved_coverage': ['unknown impact for .gitignore'],
+            'trusted_package_fallback_sources': [],
+        }
+        # Candidate coverage that includes .gitignore as a ci-executor source.
+        candidate = {
+            'schema': coverage['schema'],
+            'release': coverage['release'],
+            'components': [{
+                'id': 'source..gitignore',
+                'path': path,
+                'surfaces': [
+                    'source.gate.atomic.docker.data.capabilities',
+                    'source.gate.atomic.podman.data.capabilities',
+                ],
+            }],
+            'native_checks': [],
+        }
+        # Must not raise — the candidate resolves the unresolved source.
+        result = planner.trusted_package_fallback_paths(
+            [path], trusted, target_base_sha='a' * 40,
+            head_sha='b' * 40, integration_sha='c' * 40,
+            candidate_coverage=candidate)
+        self.assertEqual(set(), result)
 
     def test_package_fallback_requires_the_trusted_package_check(self):
         path = 'cmd/baha/app_remote_lifecycle.go'
