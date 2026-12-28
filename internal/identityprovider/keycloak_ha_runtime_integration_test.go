@@ -75,12 +75,48 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 		Resource: resource,
 		Identity: &capability.IdentityBinding{Scopes: []string{"openid", "profile", "email"}},
 	}
+	// Ableite die erwarteten Projektpfade vorab für die Fehlerdiagnostik,
+	// damit beim Fehler in Provision (z.B. HTTP 500 beim Client-POST) bereits
+	// begrenzte, bereinigte Serverlogs verfügbar sind.
+	expectedDir := filepath.Join(root, "providers", "keycloak", "applications", app.Name, app.Environment)
+	expectedProject := bhruntime.ApplicationProjectName(namespace, app.Name+"-identity", app.Environment)
+	expectedCompose := filepath.Join(expectedDir, "compose.yaml")
+	expectedEnv := filepath.Join(expectedDir, "runtime.env")
+
 	if err := driver.Preflight(ctx, resource, binding); err != nil {
 		t.Fatal(err)
 	}
-	if err := driver.Provision(ctx, resource, binding); err != nil {
-		t.Fatal(err)
+
+	// Verschiebe die Fehlerdiagnostik vor Provision, damit beim Fehler im
+	// Provision-Schritt (z.B. HTTP 500 beim Client-POST) die Serverlogs erfasst
+	// werden können. Die Diagnostik ist begrenzt und gibt keine Zugangsdaten oder
+	// Rohantworten aus.
+	provisionErr := driver.Provision(ctx, resource, binding)
+	if provisionErr != nil {
+		// Versuche, begrenzte Diagnostik zu erfassen, falls die Instanz angelegt wurde
+		diagnosticCtx, diagnosticCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer diagnosticCancel()
+
+		// Prüfe, ob die erwarteten Pfade existieren (Instanz wurde angelegt)
+		if _, statErr := os.Stat(expectedCompose); statErr == nil {
+			if _, statErr := os.Stat(expectedEnv); statErr == nil {
+				// Erfasse begrenzte, bereinigte Logs nur für Keycloak- und PostgreSQL-Dienste
+				if logs, logErr := runtimeProvider.LogsProject(diagnosticCtx, expectedProject, expectedCompose, expectedEnv, "keycloak-1", "keycloak-2", "keycloak-3", "keycloak-db-member-1", "keycloak-db-member-2", "keycloak-db-member-3"); logErr == nil {
+					t.Logf("Keycloak HA project logs (diagnostics before cleanup):\n%s", logs)
+				} else {
+					t.Logf("Keycloak HA project log capture failed (diagnostics before cleanup): %v", logErr)
+				}
+			}
+		}
+
+		// Bedingte Bereinigung vor dem Fehler-Exit
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cleanupCancel()
+		_ = runtimeProvider.DestroyProject(cleanupCtx, expectedProject, expectedCompose, expectedEnv)
+
+		t.Fatalf("Provision failed: %v", provisionErr)
 	}
+
 	files, err := ExistingKeycloakFilesAt(app, root, namespace)
 	if err != nil {
 		t.Fatal(err)
