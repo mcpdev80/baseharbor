@@ -700,4 +700,26 @@ func runHAOpenBaoUpgradeRecovery(t *testing.T, ctx context.Context, ops *coreNat
 		t.Fatal(err)
 	}
 	t.Log("HA OpenBao failure recovery restored original pinned image on all three members, SQL-backed KV state and real application access")
+
+	// Retry after verified recovery: prove the productive update path can resume
+	// and complete the upgrade to the target version using the same transaction API.
+	// This demonstrates journaled execution continuity without clearing recovery state.
+	retryJournal := filepath.Join(t.TempDir(), "ha-openbao-retry")
+	if err := os.MkdirAll(retryJournal, 0700); err != nil {
+		t.Fatalf("HA OpenBao retry journal directory: %v", err)
+	}
+	// Reuse the same bound transaction hooks to resume from the recovered 2.7.1 state.
+	// The journal tracks this as a fresh execution attempt that must complete.
+	if err := coreupdate.ExecuteJournaled(ctx, plan, retryJournal, hooks); err != nil {
+		t.Fatalf("HA OpenBao productive retry after recovery: %v", err)
+	}
+	// Verify all members are now on the target 2.7.3 version with digests intact.
+	for _, member := range ops.core.OpenBaoMembers() {
+		if err := ops.waitOpenBaoRollingMember(ctx, member, d.Desired.Version, d.Desired.Digest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Application assertions confirm SQL and AppRole/KV markers survived the retry.
+	checkApplication()
+	t.Log("HA OpenBao productive retry completed successful 2.7.3 upgrade on all three members after verified recovery; SQL, AppRole/KV markers and fixture cleanup intact")
 }
