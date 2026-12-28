@@ -858,97 +858,143 @@ networks:
 	})
 
 	t.Run("backend connection caps enforced under saturation", func(t *testing.T) {
-		// max_conns_per_host is 64. This test proves that the gateway enforces
-		// the connection cap by:
-		// 1. Launching 64 slow requests that hold backend connections for 5s each
-		// 2. Waiting for them to establish backend connections
-		// 3. Launching 1 additional request that MUST wait for a free slot
-		// 4. Verifying the additional request experiences measurable delay
-		// 5. Verifying recovery after all slots are released
+		// max_conns_per_host is 64. This subtest proves that the gateway
+		// enforces the backend connection cap. The previous proof measured the
+		// extra request only after the shared WaitGroup had drained, so its
+		// reported duration included the remaining slow requests and looked
+		// enforced even when no cap existed. The corrected proof:
+		// 1. launches 64 slow requests that hold backend connections
+		// 2. confirms upstream-confirmed saturation: all 64 must be actively
+		//    holding a slot before the extra request is launched
+		// 3. launches 1 additional request and records its OWN completion time
+		//    inside the request, independent of the slow requests
+		// 4. requires the extra request to wait for a free slot; an immediate
+		//    response is a definite failure (no cap enforced)
+		// 5. verifies successful release and recovery after saturation clears
 		//
-		// CRITICAL: This test MUST FAIL if max_conns_per_host is not enforced,
+		// CRITICAL: This subtest MUST FAIL if max_conns_per_host is not enforced,
 		// because the additional request would complete immediately without waiting.
 
-		const saturationConcurrency = 64 // exactly at the cap
-		var wg sync.WaitGroup
-		errChan := make(chan error, saturationConcurrency+1)
+		// The cap is part of the rendered gateway contract; keep this witness
+		// bound to the actual rendered value.
+		const cap = 64
+		parsedCap, err := strconv.Atoi(serviceaccess.GatewayTransportMaxConnsPerHost)
+		if err != nil || parsedCap != cap {
+			t.Fatalf("rendered max_conns_per_host = %q, want %d", serviceaccess.GatewayTransportMaxConnsPerHost, cap)
+		}
 
-		// Phase 1: launch exactly 64 slow requests to fill all backend slots
-		saturationStart := time.Now()
-		for i := 0; i < saturationConcurrency; i++ {
-			wg.Add(1)
+		// The saturation witness runs on its own client: the shared client's
+		// transport pool would otherwise mix its idle connections into the
+		// measured state.
+		satClient := gatewayClient(t, files.Material, true)
+
+		// Phase 1: launch exactly 64 slow requests to fill all backend slots.
+		// Each holds one backend connection for 8s; 8s > 2x5s keeps every
+		// request alive well beyond the measurement window.
+		const holdDuration = 8 * time.Second
+		var slowWG sync.WaitGroup
+		satErrChan := make(chan error, cap)
+		for i := 0; i < cap; i++ {
+			slowWG.Add(1)
 			go func() {
-				defer wg.Done()
-				resp, err := validClient.Get(gatewayURL + "slow?d=5s")
+				defer slowWG.Done()
+				resp, err := satClient.Get(gatewayURL + "slow?d=" + holdDuration.String())
 				if err != nil {
-					errChan <- fmt.Errorf("saturation request: %w", err)
+					satErrChan <- fmt.Errorf("saturation request: %w", err)
 					return
 				}
 				resp.Body.Close()
 				if resp.StatusCode != http.StatusOK {
-					errChan <- fmt.Errorf("saturation status = %d, want 200", resp.StatusCode)
+					satErrChan <- fmt.Errorf("saturation status = %d, want 200", resp.StatusCode)
 				}
 			}()
 		}
 
-		// Phase 2: wait for backend connections to be established
-		// Give them time to connect and start holding the backend slots
-		time.Sleep(1500 * time.Millisecond)
+		// Phase 2: wait for upstream-confirmed saturation. The upstream counts
+		// actively in-flight /slow requests; all 64 must be holding a slot
+		// before the extra request is launched. No fixed pause is assumed.
+		deadline := time.Now().Add(10 * time.Second)
+		confirmed := false
+		var confirmErr error
+		for time.Now().Before(deadline) {
+			resp, err := satClient.Get(gatewayURL + "active")
+			if err == nil {
+				body, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
+				resp.Body.Close()
+				if active, perr := strconv.Atoi(strings.TrimSpace(string(body))); perr == nil && active >= cap {
+					confirmed = true
+					break
+				}
+			} else {
+				confirmErr = err
+			}
+			select {
+			case err := <-satErrChan:
+				t.Fatalf("saturation request failed before full saturation: %v", err)
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		if !confirmed {
+			t.Fatalf("upstream did not confirm %d active slow requests within the deadline (last probe error: %v); "+
+				"cannot prove saturation, so the cap enforcement proof is not possible", cap, confirmErr)
+		}
+		t.Logf("upstream-confirmed saturation: %d/%d slow requests actively holding backend slots", cap, cap)
 
-		// Phase 3: launch 1 additional request that MUST wait for a free slot
-		// With max_conns_per_host=64 enforced, this request cannot proceed until
-		// one of the 64 slow requests completes (after ~5s total)
-		extraStart := time.Now()
-		extraErrChan := make(chan error, 1)
-		wg.Add(1)
+		// Phase 3: launch 1 additional request. The extra request MUST wait for
+		// a free backend slot because all 64 slots are held. Its OWN completion
+		// time is recorded inside the request goroutine, before the shared
+		// WaitGroup can drain; the measured duration therefore describes only
+		// the extra request.
+		type extraResult struct {
+			elapsed time.Duration
+			status  int
+			err     error
+		}
+		extraChan := make(chan extraResult, 1)
 		go func() {
-			defer wg.Done()
-			resp, err := validClient.Get(gatewayURL + "ok")
+			start := time.Now()
+			resp, err := satClient.Get(gatewayURL + "ok")
 			if err != nil {
-				extraErrChan <- fmt.Errorf("extra request: %w", err)
+				extraChan <- extraResult{elapsed: time.Since(start), err: err}
 				return
 			}
+			elapsed := time.Since(start)
+			status := resp.StatusCode
 			resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				extraErrChan <- fmt.Errorf("extra status = %d, want 200", resp.StatusCode)
-			}
+			extraChan <- extraResult{elapsed: elapsed, status: status}
 		}()
+		extra := <-extraChan
 
-		// Phase 4: wait for all requests to complete
-		wg.Wait()
-		close(errChan)
-		close(extraErrChan)
-
-		saturationElapsed := time.Since(saturationStart)
-		extraElapsed := time.Since(extraStart)
-		t.Logf("saturation phase completed in %v (%d slow requests + 1 extra request)", saturationElapsed, saturationConcurrency)
-		t.Logf("extra request completed in %v after saturation started", extraElapsed)
-
-		// All requests should eventually succeed (queueing, not rejection)
-		for err := range errChan {
-			t.Errorf("saturation request failed: %v", err)
+		// Phase 4: the corrected saturation assertion. With max_conns_per_host=64
+		// enforced and all 64 slots held, the extra request cannot proceed until
+		// a slot frees; measured waits are multiples of the 8s hold. Without the
+		// cap the extra request completes immediately (sub-second), which is a
+		// definite failure.
+		if extra.err != nil {
+			t.Fatalf("extra request transport error: %v", extra.err)
 		}
-		for err := range extraErrChan {
-			t.Errorf("extra request failed: %v", err)
+		if extra.status != http.StatusOK {
+			t.Fatalf("extra request status = %d, want 200", extra.status)
 		}
-
-		// CRITICAL ASSERTION: The extra request must have waited for a backend slot.
-		// If max_conns_per_host is NOT enforced, the extra request would complete
-		// immediately (in < 1s), proving the cap is not working.
-		// If max_conns_per_host IS enforced, the extra request must wait ~3.5s
-		// (5s total hold time - 1.5s initial wait = 3.5s remaining hold time)
-		minExpectedExtraTime := 2500 * time.Millisecond // conservative: at least 2.5s wait
-		if extraElapsed < minExpectedExtraTime {
-			t.Errorf("extra request completed in %v (< %v), proving max_conns_per_host is NOT enforced "+
-				"(the request did not wait for a free backend slot)", extraElapsed, minExpectedExtraTime)
+		t.Logf("extra request waited %v for a free backend slot (all %d slots held for %v)", extra.elapsed, cap, holdDuration)
+		if extra.elapsed < 3*time.Second {
+			t.Errorf("extra request completed in %v (< 3s) although upstream confirmed %d/%d active slow "+
+				"requests; max_conns_per_host=%s is NOT enforced "+
+				"(the request did not wait for a free backend slot)", extra.elapsed, cap, cap, serviceaccess.GatewayTransportMaxConnsPerHost)
 		} else {
 			t.Logf("PROOF OF CAP ENFORCEMENT: extra request waited %v for a free backend slot "+
-				"(max_conns_per_host=%s is enforced)", extraElapsed, serviceaccess.GatewayTransportMaxConnsPerHost)
+				"(max_conns_per_host=%s is enforced)", extra.elapsed, serviceaccess.GatewayTransportMaxConnsPerHost)
 		}
 
-		// Phase 5: verify recovery after saturation clears
-		time.Sleep(1 * time.Second)
-		resp, err := validClient.Get(gatewayURL + "ok")
+		// Phase 5: release the remaining slow requests and verify the gateway
+		// recovers: a new request must succeed after the saturation clears.
+		slowWG.Wait()
+		close(satErrChan)
+		for err := range satErrChan {
+			t.Errorf("saturation request failed: %v", err)
+		}
+		recoveryStart := time.Now()
+		resp, err := satClient.Get(gatewayURL + "ok")
 		if err != nil {
 			t.Fatalf("recovery after saturation: %v", err)
 		}
@@ -956,7 +1002,7 @@ networks:
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("recovery status = %d, want 200", resp.StatusCode)
 		}
-		t.Log("gateway recovered successfully after saturation cleared")
+		t.Logf("gateway recovered successfully after saturation cleared (recovery request in %v)", time.Since(recoveryStart))
 	})
 }
 
@@ -1232,8 +1278,13 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+// active counts /slow requests that are currently in flight. It backs the
+// saturation witness of the budget enforcement acceptance test.
+var active atomic.Int64
 
 func main() {
 	mux := http.NewServeMux()
@@ -1244,6 +1295,8 @@ func main() {
 			fmt.Fprintf(w, "echoed %d", n)
 		case "/ok":
 			fmt.Fprint(w, "upstream-ok")
+		case "/active":
+			fmt.Fprintf(w, "%d", active.Load())
 		case "/slow":
 			d := 8 * time.Second
 			if v := r.URL.Query().Get("d"); v != "" {
@@ -1251,7 +1304,9 @@ func main() {
 					d = parsed
 				}
 			}
+			active.Add(1)
 			time.Sleep(d)
+			active.Add(-1)
 			fmt.Fprint(w, "slow-done")
 		case "/stream":
 			flusher, ok := w.(http.Flusher)
