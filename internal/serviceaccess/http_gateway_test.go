@@ -329,12 +329,20 @@ func TestGatewayComposeRejectsRootUser(t *testing.T) {
 // upload ceiling stays far above a normal upload, and streaming/websocket
 // consumers keep unbuffered response flushing.
 func TestServiceHTTPGatewayFiniteLimits(t *testing.T) {
-	budgets := []string{
+	transportBudgets := []string{
 		"dial_timeout " + GatewayTransportDialTimeout,
 		"response_header_timeout " + GatewayResponseHeaderTimeout,
 		"expect_continue_timeout " + GatewayTransportExpectContinueTimeout,
 		"read_timeout " + GatewayTransportReadTimeout,
 		"write_timeout " + GatewayTransportWriteTimeout,
+		"max_conns_per_host " + GatewayTransportMaxConnsPerHost,
+		"keepalive_idle_conns_per_host " + GatewayTransportKeepaliveIdleConnsPerHost,
+	}
+	serverBudgets := []string{
+		"read_header " + GatewayReadHeaderTimeout,
+		"read_body " + GatewayReadBodyTimeout,
+		"idle " + GatewayIdleTimeout,
+		"max_header_size " + GatewayMaxHeaderSize,
 	}
 	routes := map[string]string{
 		"plain single upstream": caddyfile("http://prometheus:9090", 8443, AuthenticationNone, "", ""),
@@ -348,10 +356,26 @@ func TestServiceHTTPGatewayFiniteLimits(t *testing.T) {
 			"http://prometheus:9090", 8443, AuthenticationMTLS, "", ""),
 	}
 	for name, got := range routes {
-		for _, want := range budgets {
+		// Server-level budgets must be present on every route.
+		for _, want := range serverBudgets {
 			if !strings.Contains(got, want) {
-				t.Fatalf("%s route is missing the finite budget %q:\n%s", name, want, got)
+				t.Fatalf("%s route is missing the server budget %q:\n%s", name, want, got)
 			}
+		}
+		// Transport-level budgets must be present on every route.
+		for _, want := range transportBudgets {
+			if !strings.Contains(got, want) {
+				t.Fatalf("%s route is missing the transport budget %q:\n%s", name, want, got)
+			}
+		}
+		// TLS handshake timeout must be present only on HTTPS upstream routes.
+		isHTTPSUpstream := strings.Contains(got, "reverse_proxy https://")
+		hasTLSHandshake := strings.Contains(got, "tls_timeout "+GatewayTransportTLSHandshakeTimeout)
+		if isHTTPSUpstream && !hasTLSHandshake {
+			t.Fatalf("%s route (HTTPS upstream) is missing tls_timeout:\n%s", name, got)
+		}
+		if !isHTTPSUpstream && hasTLSHandshake {
+			t.Fatalf("%s route (HTTP upstream) must not have tls_timeout:\n%s", name, got)
 		}
 		// Exactly one transport block: a repeated one is silently dropped by
 		// Caddy, which would leave this route without its backend budgets.
