@@ -554,6 +554,33 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 	checkApplication()
 	checkIdentity()
 	t.Log("Single PostgreSQL failure recovery restored verified original volume, image/version and backup-time data; native backing roles and application access retained")
+
+	// Retry after verified recovery: prove the productive update path can resume
+	// and complete the upgrade to the target version using the same transaction API.
+	// This demonstrates journaled execution continuity without clearing recovery state
+	// and ensures the Compose file is in the canonical state expected by teardown.
+	retryJournal := filepath.Join(t.TempDir(), "single-provider-retry")
+	if err := os.MkdirAll(retryJournal, 0700); err != nil {
+		t.Fatalf("Single provider retry journal directory: %v", err)
+	}
+	// Reuse the same bound transaction hooks to resume from the recovered 2.7.1 state.
+	// The journal tracks this as a fresh execution attempt that must complete.
+	if err := coreupdate.ExecuteJournaled(ctx, plan, retryJournal, hooks); err != nil {
+		t.Fatalf("Single provider productive retry after recovery: %v", err)
+	}
+	// Verify all providers are now on the target versions with digests intact.
+	for _, kind := range []coreupdate.ProviderKind{coreupdate.SQL, coreupdate.Secrets, coreupdate.Identity} {
+		d, err := providerDelta(plan, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ops.verifyImage(ctx, d, true); err != nil {
+			t.Fatalf("provider %s did not reach target version after retry: %v", kind, err)
+		}
+	}
+	checkApplication()
+	checkIdentity()
+	t.Log("Single provider productive retry completed successful upgrade on all members after verified recovery; SQL, AppRole/KV markers and fixture cleanup intact")
 	t.Log("Real provider upgrades and controlled failure recovery passed; no production resources used")
 }
 
