@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -129,9 +128,14 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 `
 			network := application.MetricsProviderNetworkNameForNamespace(app, namespace)
-			cmd := exec.CommandContext(
+			// Use metricsFixtureCommand to ensure the scrape fixture uses the same
+			// storage and session as the provider, especially for rootless Podman.
+			// Raw exec.CommandContext would inherit the isolated XDG_CONFIG_HOME/XDG_DATA_HOME
+			// from the fullstack step and fail with "network not found" because Podman
+			// would look in the wrong rootless storage.
+			cmd := metricsFixtureCommand(
 				ctx,
-				string(runtime.Kind()), "run", "-d", "--rm",
+				runtime.Kind(), "run", "-d", "--rm",
 				"--name", containerName,
 				"--network", network,
 				"--network-alias", application.MetricsTargetAlias(app, "api"),
@@ -144,7 +148,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 			defer func() {
 				cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cleanupCancel()
-				_ = exec.CommandContext(cleanupCtx, string(runtime.Kind()), "rm", "-f", containerName).Run()
+				_ = metricsFixtureCommand(cleanupCtx, runtime.Kind(), "rm", "-f", containerName).Run()
 			}()
 
 			if err := driver.Bind(ctx, resource, binding); err != nil {
