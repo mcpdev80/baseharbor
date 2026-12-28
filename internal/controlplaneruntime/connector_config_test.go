@@ -58,12 +58,11 @@ func TestConnectorSessionsCannotStartWithUnboundAuthorityOrTLS(t *testing.T) {
 // Connector transport admission boundary: legitimate peers are admitted with bound
 // capabilities, foreign identities with valid CA certificates are denied at the
 // Hello phase, and legitimate sessions survive foreign denial attempts. The test
-// exercises the actual Pool.Serve listener with disposable in-test identities,
-// proves bounded concurrent capacity (maxScopeSessions=4), redacted rejection of
-// overflow sessions, legitimate dispatch over the admitted connection, and
-// successful reconnection after admission is freed. Bounded I/O deadlines and
-// existing fixtures prevent unbounded waits. The test never exposes public or
-// administrative endpoints.
+// exercises the actual Pool.Serve listener with disposable in-test identities.
+// Per-scope session capacity (maxScopeSessions=4) and redacted overflow rejection
+// are verified deterministically in internal/targetsession/connector_pool_capacity_test.go
+// using in-memory verified sessions. Bounded I/O deadlines and existing fixtures
+// prevent unbounded waits. The test never exposes public or administrative endpoints.
 func TestConnectorTransportResourceBoundary(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -280,12 +279,9 @@ func TestConnectorTransportResourceBoundary(t *testing.T) {
 	// 2. Redacted rejection: denied connections receive no Core hello or capability data
 	// 3. Active session preservation: legitimate session survives foreign denial
 	//
-	// Resource limits (maxScopeSessions=4, maxConnections=64) are enforced by the
-	// Pool admission path in internal/targetsession/pool.go. Full exercise of the
-	// per-scope session limit requires 5+ concurrent connections with sustained
-	// server-side session lifetime and precise synchronization of pool admission
-	// and retirement, which exceeds the scope of this focused boundary test.
-	// The limit logic itself is straightforward: Pool.add() counts live sessions
+	// Per-scope session capacity (maxScopeSessions=4) and redacted overflow rejection
+	// are verified deterministically in internal/targetsession/connector_pool_capacity_test.go
+	// using in-memory verified sessions. The Pool.add() primitive counts live sessions
 	// per scope and returns ErrUnavailable when maxScopeSessions is reached.
 	// Idle retirement (watchAdmission ticker) and cancellation propagation are
 	// covered by targetsession unit tests.
