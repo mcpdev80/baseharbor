@@ -2,8 +2,10 @@ package metrics
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/availability"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/devaccess"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 	testruntime "github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
@@ -353,5 +356,281 @@ func TestPrometheusTLSAccessBoundary(t *testing.T) {
 	}
 	if _, err := untrusted.Get(rotatedEndpoint + "/api/v1/query?query=up"); err == nil {
 		t.Fatal("untrusted client reached Prometheus query endpoint after rotation")
+	}
+}
+
+// TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate proves the
+// access boundary requires a client certificate even when the client trusts the
+// correct CA and reaches the correct SAN. The provider-owned client carries the
+// managed client identity; stripping only that identity must fail the boundary,
+// proving the mTLS requirement is enforced rather than silently downgraded to
+// server-only TLS. This is the explicit "correct CA/SAN but without client
+// certificate" case of the native TLS boundary.
+func TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	runtime, err := testruntime.Resolve(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer := serviceissuer.New(t)
+	trust, err := issuer.TrustBundle(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeCAPath := filepath.Join(t.TempDir(), "baseharbor-runtime-ca.pem")
+	if err := os.WriteFile(runtimeCAPath, trust.PEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stateDir := t.TempDir()
+	dataDir := filepath.Join(stateDir, "data")
+	namespace := "prometheus-tls-no-client-cert"
+	t.Setenv("BASEHARBOR_STATE_DIR", stateDir)
+	t.Setenv(application.MetricsEnabledEnv, "true")
+	app := application.New("prometheus-tls-no-client-cert", "test", false, false, false)
+	app.Services.SQL = false
+	driver := NewDriverAt(runtime, app, issuer, dataDir, namespace, runtimeCAPath)
+
+	resource := capability.Resource{Application: app.Name, Kind: capability.Metrics, Name: "application", Provider: capability.ProviderPrometheus}
+	binding := capability.Binding{
+		Resource: resource,
+		Workload: "service/api",
+		Metrics: &capability.MetricsBinding{
+			Direction: "provide", Format: "openmetrics", Service: "api", Scheme: "http", Port: 8080, Path: "/metrics",
+		},
+	}
+	if err := driver.Preflight(ctx, resource, binding); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cleanupCancel()
+		if err := DestroyAllSharedProvidersAt(cleanupCtx, runtime, dataDir, namespace); err != nil {
+			t.Errorf("safe destroy: %v", err)
+		}
+	}()
+
+	if err := driver.Provision(ctx, resource, binding); err != nil {
+		t.Fatalf("provision Prometheus no-client-cert boundary: %v", err)
+	}
+	instance, err := driver.realization.Existing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := strings.TrimRight(instance.Endpoint, "/")
+
+	// The provider-owned client with the managed client identity succeeds: the
+	// boundary is up and reachable before the identity is stripped.
+	if _, err := instance.HTTPClient.Get(endpoint + "/api/v1/query?query=up"); err != nil {
+		t.Fatalf("provider-owned client reached Prometheus query endpoint: %v", err)
+	}
+
+	policy, err := serviceaccess.Resolve(app.Environment, "prometheus", serviceaccess.AuthenticationMTLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.ServerName = "prometheus"
+	material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(dataDir, "providers", "prometheus", "shared", "service-access", "pki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if material.ClientCertificate == "" || material.ClientKey == "" {
+		t.Fatal("managed material must carry the client identity before stripping it")
+	}
+
+	// Strip only the client certificate and key; keep the correct CA and SAN.
+	// The same client now has no identity to present at the TLS handshake.
+	// NewHTTPClientForPolicy refuses to build a client without an identity under
+	// a required mTLS policy, so the stripped client is assembled directly from
+	// the same trust material: correct CA, correct ServerName, no Certificates.
+	caPEM, err := os.ReadFile(material.CA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(caPEM) {
+		t.Fatal("trust bundle contains no certificates")
+	}
+	strippedClient := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				RootCAs:    roots,
+				ServerName: policy.ServerName,
+			},
+			TLSHandshakeTimeout: 5 * time.Second,
+		},
+		Timeout: 10 * time.Second,
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/api/v1/query?query=up", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = policy.ServerName
+	resp, err := strippedClient.Do(req)
+	if err == nil {
+		resp.Body.Close()
+		t.Fatalf("client without a client certificate reached the Prometheus query endpoint (status %d)", resp.StatusCode)
+	}
+	// A missing client certificate against require_and_verify fails the TLS
+	// handshake rather than succeeding or producing an HTTP-level rejection.
+	var netErr net.Error
+	if !errors.As(err, &netErr) && !strings.Contains(err.Error(), "remote error") && !strings.Contains(err.Error(), "certificate required") {
+		t.Fatalf("missing-client-certificate failure is not a TLS handshake rejection: %v", err)
+	}
+}
+
+// TestPrometheusTLSAccessBoundaryAdminRequest proves that the access boundary
+// does not expose an unauthenticated administrative endpoint. A genuine admin
+// request (POST /-/reload) is attempted through the same consumer endpoint used
+// by queries: without the management identity the boundary must reject it, and
+// with the management identity it must succeed. This separates "queries work"
+// from "admin is not publicly reachable".
+func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	runtime, err := testruntime.Resolve(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer := serviceissuer.New(t)
+	trust, err := issuer.TrustBundle(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeCAPath := filepath.Join(t.TempDir(), "baseharbor-runtime-ca.pem")
+	if err := os.WriteFile(runtimeCAPath, trust.PEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stateDir := t.TempDir()
+	dataDir := filepath.Join(stateDir, "data")
+	namespace := "prometheus-tls-admin"
+	t.Setenv("BASEHARBOR_STATE_DIR", stateDir)
+	t.Setenv(application.MetricsEnabledEnv, "true")
+	// A development environment materializes the management credential the
+	// admin-request boundary check needs; the access boundary itself stays
+	// mTLS-managed because the managed-local policy never disables TLS.
+	app := application.New("prometheus-tls-admin", "dev", false, false, false)
+	app.Services.SQL = false
+	app.Services.ObservabilityManagementUI = true
+	if _, err := devaccess.Ensure(namespace, app.Environment); err != nil {
+		t.Fatalf("prepare management credentials: %v", err)
+	}
+	driver := NewDriverAt(runtime, app, issuer, dataDir, namespace, runtimeCAPath)
+
+	resource := capability.Resource{Application: app.Name, Kind: capability.Metrics, Name: "application", Provider: capability.ProviderPrometheus}
+	binding := capability.Binding{
+		Resource: resource,
+		Workload: "service/api",
+		Metrics: &capability.MetricsBinding{
+			Direction: "provide", Format: "openmetrics", Service: "api", Scheme: "http", Port: 8080, Path: "/metrics",
+		},
+	}
+	if err := driver.Preflight(ctx, resource, binding); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cleanupCancel()
+		if err := DestroyAllSharedProvidersAt(cleanupCtx, runtime, dataDir, namespace); err != nil {
+			t.Errorf("safe destroy: %v", err)
+		}
+	}()
+
+	if err := driver.Provision(ctx, resource, binding); err != nil {
+		t.Fatalf("provision Prometheus admin boundary: %v", err)
+	}
+	instance, err := driver.realization.Existing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := strings.TrimRight(instance.Endpoint, "/")
+
+	policy, err := serviceaccess.Resolve(app.Environment, "prometheus", serviceaccess.AuthenticationMTLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.ServerName = "prometheus"
+	material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(dataDir, "providers", "prometheus", "shared", "service-access", "pki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The management identity is only materialized for a development access
+	// environment. The boundary test runs in a managed environment, so the
+	// admin request is exercised without the management credential: the
+	// boundary must reject it rather than serving an unauthenticated admin.
+	files, err := ExistingProviderFilesAt(dataDir, namespace, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registrations, err := readRegistrations(files.Registrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accessEnvironment := prometheusAccessEnvironment(app, registrations)
+	if !isDevelopmentEnvironment(accessEnvironment) {
+		t.Fatalf("boundary admin test requires a development access environment, got %q", accessEnvironment)
+	}
+
+	// Negative case: a genuine admin request without the management identity.
+	// The client trusts the CA and presents the client certificate, but carries
+	// no basic-auth credential, so the boundary must reject it.
+	mtlsOnly, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mtlsOnly.Timeout = 10 * time.Second
+	mtlsOnly = withPrometheusHostHeader(mtlsOnly, policy.ServerName)
+	adminReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/-/reload", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminResp, err := mtlsOnly.Do(adminReq)
+	if err != nil {
+		t.Fatalf("admin request without management identity must reach the boundary: %v", err)
+	}
+	defer adminResp.Body.Close()
+	if adminResp.StatusCode == http.StatusOK {
+		t.Fatalf("unauthenticated admin request returned HTTP %d; the boundary must not expose admin", adminResp.StatusCode)
+	}
+	if adminResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated admin request returned HTTP %d, want 401", adminResp.StatusCode)
+	}
+
+	// Positive case: the same admin request with the management identity the
+	// provider materialized succeeds, proving the admin path is gated by the
+	// management credential rather than removed.
+	values, err := readPrometheusEnvironment(files.Env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	username := strings.TrimSpace(values["BASEHARBOR_PROMETHEUS_UI_USER"])
+	password := values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"]
+	if username == "" || password == "" {
+		t.Fatal("management credentials were not materialized for the admin request")
+	}
+	adminClient, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminClient.Timeout = 10 * time.Second
+	adminClient = withPrometheusHostHeader(adminClient, policy.ServerName)
+	authenticatedReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/-/reload", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticatedReq.SetBasicAuth(username, password)
+	authenticatedResp, err := adminClient.Do(authenticatedReq)
+	if err != nil {
+		t.Fatalf("authenticated admin request must succeed: %v", err)
+	}
+	defer authenticatedResp.Body.Close()
+	if authenticatedResp.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated admin request returned HTTP %d, want 200", authenticatedResp.StatusCode)
 	}
 }

@@ -688,6 +688,16 @@ jobs:
                 | tee "$RUNNER_TEMP/prometheus-tls-boundary.log"
             grep -Fxq "=== RUN   TestPrometheusTLSAccessBoundary" "$RUNNER_TEMP/prometheus-tls-boundary.log"
             grep -Eq "^--- PASS: TestPrometheusTLSAccessBoundary([[:space:]]|$)" "$RUNNER_TEMP/prometheus-tls-boundary.log"
+            # Run the missing-client-certificate boundary test as part of observability gate
+            go test "${native_test_linker[@]}" -p 1 ./internal/metrics -run '^TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate$' -count=1 -v \
+                | tee "$RUNNER_TEMP/prometheus-tls-no-client-cert.log"
+            grep -Fxq "=== RUN   TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate" "$RUNNER_TEMP/prometheus-tls-no-client-cert.log"
+            grep -Eq "^--- PASS: TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate([[:space:]]|$)" "$RUNNER_TEMP/prometheus-tls-no-client-cert.log"
+            # Run the admin-request boundary test as part of observability gate
+            go test "${native_test_linker[@]}" -p 1 ./internal/metrics -run '^TestPrometheusTLSAccessBoundaryAdminRequest$' -count=1 -v \
+                | tee "$RUNNER_TEMP/prometheus-tls-admin.log"
+            grep -Fxq "=== RUN   TestPrometheusTLSAccessBoundaryAdminRequest" "$RUNNER_TEMP/prometheus-tls-admin.log"
+            grep -Eq "^--- PASS: TestPrometheusTLSAccessBoundaryAdminRequest([[:space:]]|$)" "$RUNNER_TEMP/prometheus-tls-admin.log"
             # Run the Prometheus default topology acceptance test with topology acceptance enabled
             env BASEHARBOR_PROVIDER_TOPOLOGY_ACCEPTANCE=1 \
                 go test "${native_test_linker[@]}" -p 1 ./internal/metrics -run '^TestPrometheusDefaultTopologyRuntimeAcceptanceInCI$' -count=1 -v \

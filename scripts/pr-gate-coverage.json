@@ -2459,6 +2459,8 @@
       ],
       "required_test_names": [
         "TestPrometheusTLSAccessBoundary",
+        "TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate",
+        "TestPrometheusTLSAccessBoundaryAdminRequest",
         "TestPrometheusDefaultTopologyRuntimeAcceptanceInCI"
       ]
     },
