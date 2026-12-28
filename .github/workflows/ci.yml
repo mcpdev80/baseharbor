@@ -1225,7 +1225,7 @@ jobs:
           SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
           OWNER_AUTHORED: ${{ github.event.pull_request.user.id == github.event.repository.owner.id }}
           # Merged lane-compatible planner; old lane bases fall back to this immutable commit.
-          MIGRATION_CONTROLLER: ba8150073c1e41533e023a010c04b14d533a0938
+          MIGRATION_CONTROLLER: 85965486154284d4ae7974573f504002335d4523
         run: |
           set -euo pipefail
           git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA" "$INTEGRATION_SHA"
