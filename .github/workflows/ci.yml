@@ -539,7 +539,7 @@ jobs:
             git show "$BASE_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-gate-coverage.json"
             git show "$BASE_SHA:scripts/release-requirements.json" > "$RUNNER_TEMP/release-requirements.json"
             if git cat-file -e "$BASE_SHA:scripts/pr-native-source-minima.json" 2>/dev/null; then
-              git show "$BASE_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima.json"
+              git show "$HEAD_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima.json"
             fi
             native_candidate_args=()
             if python3 "$RUNNER_TEMP/pr-native-gate-plan.py" --help | grep -q -- --candidate-coverage; then
