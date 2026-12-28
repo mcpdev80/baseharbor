@@ -144,6 +144,41 @@
           "target": "candidate_gateway_continuity_podman"
         }
       ]
+    },
+    {
+      "id": "gateway/cmd-baha-retirement",
+      "runtime": "go_test",
+      "paths": [
+        "cmd/baha/application_gateway_retirement.go",
+        "cmd/baha/application_backend_gateway_retirement.go",
+        "cmd/baha/application_backend_gateway_retirement_test.go",
+        "cmd/baha/application_identity_gateway_retirement.go",
+        "cmd/baha/application_identity_gateway_retirement_test.go",
+        "cmd/baha/application_metrics_gateway_retirement.go",
+        "cmd/baha/application_metrics_gateway_retirement_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestSharedBackendGatewayRetirementPreservesActiveSiblingAndUnrelatedRoutes"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestSharedBackendGatewayRetirementRejectsMissingOrSymlinkedOwner"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestIdentityRetirementKeepsVerifiedDestinationAndWorkloadRoutes"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRetiredSharedMetricsWithdrawsOnlyItsAcknowledgedCanonicalGatewayRoute"
+        }
+      ]
     }
   ]
 }
