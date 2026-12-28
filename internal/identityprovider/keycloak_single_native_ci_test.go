@@ -92,6 +92,11 @@ func TestKeycloakSingleNativeSQLInCI(t *testing.T) {
 	// and rejects wrong admin credentials with a real OAuth error.
 	assertKeycloakNativeTLSDownshiftRejected(t, ctx, files.PublicPort)
 	assertKeycloakWrongTrustRejected(t, ctx, files.PublicPort)
+	// Admin boundary proof on the real fixture: the real fixture admin username
+	// with a wrong password is rejected on the master-realm token endpoint, and
+	// an unauthenticated read of the protected admin API is rejected.
+	assertKeycloakAdminBoundaryPositive(t, ctx, driver)
+	assertKeycloakAdminBoundaryRejected(t, ctx, driver)
 	if files.SharedSQL != nil {
 		t.Fatal("dedicated Identity fixture silently reused shared Core SQL")
 	}

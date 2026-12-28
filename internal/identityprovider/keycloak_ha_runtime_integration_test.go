@@ -113,6 +113,10 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	// journey runs; the HA journey must also prove it across the cluster.
 	assertKeycloakManagedRegistrationUnchanged(t, ctx, driver)
 
+	// Capture realm ID and client UUID before failover for registration identity
+	// preservation proof across all rotations (detects same-name recreation).
+	capturedRealmID, capturedClientUUID := assertKeycloakRegistrationIdentityPreserved(t, ctx, driver)
+
 	environment := mustKeycloakRuntimeEnv(t, files.Env)
 
 	// Keycloak members are active/active behind the stable frontend. Loss of one
@@ -156,6 +160,10 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	// rotations. The registration must survive secret, signing and admin
 	// credential rotations unchanged.
 	assertKeycloakManagedRegistrationUnchanged(t, ctx, driver)
+
+	// Prove realm ID and client UUID are preserved after all rotations.
+	// This detects a same-name recreation that would pass a name/property-only check.
+	assertKeycloakRegistrationIdentityAfterRotation(t, ctx, driver, capturedRealmID, capturedClientUUID)
 
 	oldCA, err := os.ReadFile(files.PublicAccess.Material.CA)
 	if err != nil {
