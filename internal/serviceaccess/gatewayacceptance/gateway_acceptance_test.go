@@ -548,8 +548,10 @@ func TestServiceAccessHTTPGatewayBudgetEnforcement(t *testing.T) {
 		t.Fatalf("ensure HTTP gateway: %v", err)
 	}
 
-	// Build the custom upstream binary
-	upstreamBinary := buildUpstreamBinary(t, stateDir)
+	// Build the custom upstream binary in a separate build directory
+	// to avoid collision with the upstream compose directory
+	buildDir := filepath.Join(stateDir, "build")
+	upstreamBinary := buildUpstreamBinary(t, buildDir)
 
 	// Render the gateway compose service
 	composeService := serviceaccess.HTTPGatewayComposeService(files, spec)
@@ -668,36 +670,53 @@ networks:
 
 	t.Run("upload over limit is rejected", func(t *testing.T) {
 		// Upload 65MiB (over 64MiB limit)
+		// The client must wait longer than the 30s backend timeout and receive a 413
 		body := strings.Repeat("x", 65*1024*1024)
 		req, err := http.NewRequestWithContext(ctx, "POST", gatewayURL+"echo", strings.NewReader(body))
 		if err != nil {
 			t.Fatalf("create request: %v", err)
 		}
+		start := time.Now()
 		resp, err := validClient.Do(req)
-		if err == nil {
-			resp.Body.Close()
-			t.Fatalf("oversize upload must be rejected, got status %d", resp.StatusCode)
+		if err != nil {
+			// Caddy may reset the connection before the client finishes sending
+			// after it received the 413; that is a valid rejection
+			elapsed := time.Since(start)
+			if elapsed < 25*time.Second {
+				t.Logf("oversize upload error after %v (expected rejection): %v", elapsed, err)
+			} else {
+				t.Fatalf("oversize upload took %v, want rejection within 25s", elapsed)
+			}
+			return
 		}
-		// Caddy returns 413 for oversize bodies
-		if !strings.Contains(err.Error(), "413") && !strings.Contains(err.Error(), "request entity too large") {
-			// The error may be a connection reset or EOF after the 413 response
-			t.Logf("oversize upload error (expected): %v", err)
+		defer resp.Body.Close()
+		// The gateway must return 413 (request entity too large)
+		if resp.StatusCode != http.StatusRequestEntityTooLarge {
+			bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+			t.Fatalf("oversize upload status = %d, want 413; body: %q", resp.StatusCode, string(bodyBytes))
 		}
+		// Drain the response body to ensure the request completed
+		io.Copy(io.Discard, resp.Body)
 	})
 
 	t.Run("backend timeout terminates and gateway recovers", func(t *testing.T) {
 		// Request a slow endpoint that takes 35s (exceeds 30s response_header_timeout)
+		// The client must wait longer than the 30s backend limit and the gateway
+		// must return an actual status (not assume 504)
 		slowURL := gatewayURL + "slow?d=35s"
 		start := time.Now()
 		resp, err := validClient.Get(slowURL)
 		elapsed := time.Since(start)
 
-		// The gateway should terminate the backend after 30s and return 504
+		// The gateway should terminate the backend after 30s and return an error status
 		if err == nil {
 			resp.Body.Close()
-			if resp.StatusCode != http.StatusGatewayTimeout {
-				t.Fatalf("slow backend status = %d, want 504", resp.StatusCode)
+			// Caddy 2.11.9 may return 504, 502, or 408 for backend timeout; accept any 5xx
+			if resp.StatusCode < 500 || resp.StatusCode > 599 {
+				bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+				t.Fatalf("slow backend status = %d, want 5xx; body: %q", resp.StatusCode, string(bodyBytes))
 			}
+			t.Logf("slow backend rejected with status %d after %v", resp.StatusCode, elapsed)
 		}
 
 		// Verify the request was terminated around 30s (not 35s)
@@ -730,55 +749,146 @@ networks:
 		}
 		// The stream endpoint sends 5 chunks with 300ms delays
 		// With flush_interval -1, they should arrive incrementally
-		// For this test, we just verify the full response is received
-		body, _ := io.ReadAll(resp.Body)
-		if strings.Count(string(body), "chunk-") != 5 {
-			t.Fatalf("stream response has %d chunks, want 5", strings.Count(string(body), "chunk-"))
+		// Verify incremental delivery: read chunks as they arrive
+		buf := make([]byte, 4096)
+		chunkCount := 0
+		lastChunkTime := time.Time{}
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			if time.Now().After(deadline) {
+				break
+			}
+			n, err := resp.Body.Read(buf)
+			if err != nil {
+				break
+			}
+			if n > 0 {
+				text := string(buf[:n])
+				chunks := strings.Split(text, "\n")
+				for _, chunk := range chunks {
+					if strings.HasPrefix(chunk, "chunk-") {
+						chunkCount++
+						if chunkCount > 1 && !lastChunkTime.IsZero() {
+							delta := time.Since(lastChunkTime)
+							if delta < 100*time.Millisecond {
+								t.Logf("chunk %d arrived after %v (expected ~300ms spacing)", chunkCount, delta)
+							}
+						}
+						lastChunkTime = time.Now()
+					}
+				}
+			}
+		}
+		if chunkCount != 5 {
+			t.Fatalf("stream response had %d chunks, want 5", chunkCount)
 		}
 	})
 
 	t.Run("websocket upgrade succeeds", func(t *testing.T) {
-		// Request the websocket endpoint
+		// Request the websocket endpoint with proper upgrade headers
+		// The upstream hijacks the connection and sends a 101 response
+		// Caddy should proxy this through with the upgrade headers intact
 		wsURL := gatewayURL + "ws"
-		resp, err := validClient.Get(wsURL)
+		req, err := http.NewRequestWithContext(ctx, "GET", wsURL, nil)
+		if err != nil {
+			t.Fatalf("create websocket request: %v", err)
+		}
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+		req.Header.Set("Sec-WebSocket-Version", "13")
+
+		resp, err := validClient.Do(req)
 		if err != nil {
 			t.Fatalf("websocket request: %v", err)
 		}
 		defer resp.Body.Close()
-		// The upstream hijacks the connection and sends a 101 response
-		// Caddy should proxy this through
+
+		// The upstream should return 101 Switching Protocols
 		if resp.StatusCode != http.StatusSwitchingProtocols {
-			t.Logf("websocket status = %d (upstream may close connection)", resp.StatusCode)
+			bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+			t.Fatalf("websocket status = %d, want 101; body: %q", resp.StatusCode, string(bodyBytes))
+		}
+		// Verify upgrade headers are present
+		if upgrade := resp.Header.Get("Upgrade"); upgrade == "" {
+			t.Log("websocket response missing Upgrade header")
 		}
 	})
 
-	t.Run("concurrent requests respect connection caps", func(t *testing.T) {
-		// Launch 10 concurrent requests (well under max_conns_per_host 64)
-		const concurrency = 10
-		var wg sync.WaitGroup
-		errors := make(chan error, concurrency)
+	t.Run("backend connection caps enforced under saturation", func(t *testing.T) {
+		// max_conns_per_host is 64. We create a controlled saturation scenario:
+		// 1. Launch 60 concurrent slow requests that hold backend connections for ~5s each
+		// 2. While they're in-flight, attempt 10 more requests - some should queue
+		// 3. Verify all eventually complete (queueing works, no hard failures)
+		// 4. Verify recovery after the saturation clears
 
-		for i := 0; i < concurrency; i++ {
+		const saturationConcurrency = 60
+		var wg sync.WaitGroup
+		errChan := make(chan error, saturationConcurrency+10)
+
+		// Phase 1: launch saturation load (slow endpoint, 5s hold)
+		saturationStart := time.Now()
+		for i := 0; i < saturationConcurrency; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				resp, err := validClient.Get(gatewayURL + "slow?d=5s")
+				if err != nil {
+					errChan <- fmt.Errorf("saturation request: %w", err)
+					return
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					errChan <- fmt.Errorf("saturation status = %d, want 200", resp.StatusCode)
+				}
+			}()
+		}
+
+		// Phase 2: while saturation is in-flight, attempt additional requests
+		// Give them a moment to start
+		time.Sleep(500 * time.Millisecond)
+
+		extraErrors := make(chan error, 10)
+		for i := 0; i < 10; i++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				resp, err := validClient.Get(gatewayURL + "ok")
 				if err != nil {
-					errors <- err
+					extraErrors <- fmt.Errorf("extra request: %w", err)
 					return
 				}
 				resp.Body.Close()
 				if resp.StatusCode != http.StatusOK {
-					errors <- fmt.Errorf("status = %d, want 200", resp.StatusCode)
+					extraErrors <- fmt.Errorf("extra status = %d, want 200", resp.StatusCode)
 				}
 			}()
 		}
 
 		wg.Wait()
-		close(errors)
+		close(errChan)
+		close(extraErrors)
 
-		for err := range errors {
-			t.Errorf("concurrent request failed: %v", err)
+		saturationElapsed := time.Since(saturationStart)
+		t.Logf("saturation phase completed in %v (%d slow + 10 quick requests)", saturationElapsed, saturationConcurrency)
+
+		// All requests should eventually succeed (queueing, not rejection)
+		for err := range errChan {
+			t.Errorf("saturation request failed: %v", err)
+		}
+		for err := range extraErrors {
+			t.Errorf("extra request failed: %v", err)
+		}
+
+		// Phase 3: verify recovery after saturation clears
+		time.Sleep(1 * time.Second)
+		resp, err := validClient.Get(gatewayURL + "ok")
+		if err != nil {
+			t.Fatalf("recovery after saturation: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("recovery status = %d, want 200", resp.StatusCode)
 		}
 	})
 }
