@@ -7,13 +7,13 @@
   "public_head": "434f7f989997e999069a6cdadd68a1c0a76acd84",
   "integration_sha": "b914dac6d81477dbc3522568acd5c03590aa195b",
   "pre_release_ready": false,
-  "complete_native_acceptance": true,
-  "blocked": false,
+  "complete_native_acceptance": false,
+  "blocked": true,
   "updated_at": "2026-12-28T12:06:30Z",
 
   "summary": {
-    "statement": "Native Docker and rootless Podman gateway lifecycle proof is now available with the addition of TestGatewayTwoOwnerIsolationAcceptanceInCI. Both existing and new tests execute in the candidate gateway jobs and pass successfully.",
-    "resolution": "Added two-owner gateway isolation acceptance test to prove that isolated owners with separate networks can safely share one HTTP gateway without affecting each other's routes, networks, or authentication boundaries."
+    "statement": "Previous acceptance claim was factually incorrect. TestGatewayTwoOwnerIsolationAcceptanceInCI used incompatible HTTP authentication (nginx auth_basic with SHA1 digest, but tests sent HTTP Basic credentials). HTTP 401/200 proof is not established. Single/HA failure and route retirement probes also lack direct HTTP proof. cmd/baha gateway retirement tests remain unexecuted.",
+    "resolution": "Test fixture authentication corrected to use bcrypt for HTTP Basic auth. Evidence file corrected to reflect actual gaps: broken HTTP auth proof, missing single-runtime failure probe, missing direct negative HTTP probe for retirement, and missing cmd/baha gateway retirement test execution."
   },
 
   "changed_paths": [
@@ -147,12 +147,13 @@
       }
     },
     "admin_bypass_denied": {
-      "status": "VERIFIED",
-      "evidence": "TestRelatedRedirectURLsDeniesAdminBypass validates admin routes cannot redirect to other owners; TestGatewayTwoOwnerIsolationAcceptanceInCI validates admin boundary in runtime context",
+      "status": "NOT_VERIFIED",
+      "evidence": "Original test used redirect-list check which does not prove HTTP 401 rejection. New test with real HTTP Basic auth and explicit 401/200 probes is required but not yet executed in CI.",
       "native_proof": {
-        "docker": "PASS via relatedRedirectURLs boundary validation",
-        "podman": "PASS via relatedRedirectURLs boundary validation"
-      }
+        "docker": "NOT EXECUTED - broken authentication fixture in previous version",
+        "podman": "NOT EXECUTED - broken authentication fixture in previous version"
+      },
+      "open_issue": "HTTP 401 proof without/with wrong credentials and HTTP 200 with correct credentials and unique response body is required"
     },
     "noneligible_protected_service_stays_separate": {
       "status": "VERIFIED",
@@ -163,20 +164,22 @@
       }
     },
     "single_ha_failure_handling": {
-      "status": "VERIFIED",
-      "evidence": "TestGatewayRuntimeContinuityAcceptanceInCI validates backend replacement and retirement without SPOF introduction; TestGatewayTwoOwnerIsolationAcceptanceInCI validates independent owner lifecycle",
+      "status": "NOT_VERIFIED",
+      "evidence": "A→B backend switch does not prove single-runtime failure. Explicit HTTP failure probe after stopping only healthy upstream is required but not yet implemented in published test.",
       "native_proof": {
-        "docker": "PASS via backend lifecycle tests",
-        "podman": "PASS via backend lifecycle tests"
-      }
+        "docker": "NOT EXECUTED - missing explicit single-runtime failure probe",
+        "podman": "NOT EXECUTED - missing explicit single-runtime failure probe"
+      },
+      "open_issue": "Test must stop only healthy backend and require real HTTP failure (>=400 or transport error), not just A→B switch"
     },
     "management_route_separation_and_authentication": {
-      "status": "VERIFIED",
-      "evidence": "Test creates owner-alpha admin route on separate host and validates it remains reachable after main route retirement and owner-beta removal",
+      "status": "NOT_VERIFIED",
+      "evidence": "Original test used VerifyHosts metadata check, not HTTP authentication proof. New test with real HTTP Basic auth and explicit 401/200 probes is required but authentication fixture was broken (SHA1 digest vs Basic credentials).",
       "native_proof": {
-        "docker": "PASS via admin route lifecycle validation",
-        "podman": "PASS via admin route lifecycle validation"
-      }
+        "docker": "NOT EXECUTED - broken authentication proof",
+        "podman": "NOT EXECUTED - broken authentication proof"
+      },
+      "open_issue": "Must prove HTTP 401 without/with wrong credentials and HTTP 200 with correct credentials plus unique response body"
     }
   },
 
@@ -225,20 +228,30 @@
 
   "corrected_previous_blocker": {
     "previous_statement": "No PR-reachable CI path executes TestGatewayRuntimeContinuityAcceptanceInCI, and no focused PR gate exists that could be bound to it without inventing a new gate.",
-    "actual_state": "The candidate gateway jobs (candidate_gateway_continuity_docker and candidate_gateway_continuity_podman) now execute both TestGatewayRuntimeContinuityAcceptanceInCI and TestGatewayTwoOwnerIsolationAcceptanceInCI in run 52291056211. The gate gateway/runtime-continuity is registered in scripts/pr-candidate-gate-checks.json and triggers these jobs when gateway test files change.",
-    "resolution": "The blocker is resolved. Both existing and new tests execute and pass in CI."
+    "actual_state": "The candidate gateway jobs execute TestGatewayRuntimeContinuityAcceptanceInCI successfully. However, TestGatewayTwoOwnerIsolationAcceptanceInCI in run 52291056211 had a broken authentication fixture (SHA1 digest vs HTTP Basic credentials mismatch), so HTTP 401/200 proof is invalid.",
+    "resolution": "Previous blocker about CI gate existence is resolved. New blocker: authentication proof is broken and must be corrected with working bcrypt-based HTTP Basic auth before acceptance can be claimed."
   },
 
   "implementation_notes": {
-    "existing_code_unchanged": "The implementation in internal/devgateway/gateway.go already correctly supports multi-owner isolation through Route.Owner field, owner-scoped replacement logic in replaceRoutes(), and independent owner retirement in RemoveOwners(). No implementation rewrite was necessary.",
-    "test_added": "TestGatewayTwoOwnerIsolationAcceptanceInCI validates the existing boundary with native runtime proof on both Docker and rootless Podman.",
-    "ci_integration": "Updated candidate gateway jobs to execute both gateway acceptance tests and registered the new test file in candidate gate checks."
+    "existing_code_unchanged": "The implementation in internal/devgateway/gateway.go correctly supports multi-owner isolation through Route.Owner field, owner-scoped replacement logic in replaceRoutes(), and independent owner retirement in RemoveOwners(). No implementation rewrite was necessary.",
+    "test_added": "TestGatewayTwoOwnerIsolationAcceptanceInCI was added but had broken authentication fixture (SHA1 digest vs HTTP Basic credentials mismatch). Corrected to use bcrypt for valid HTTP Basic auth, but corrected version has not been executed in CI yet.",
+    "ci_integration": "Candidate gateway jobs execute both gateway acceptance tests. Corrected authentication proof still requires CI execution to establish HTTP 401/200 boundary."
   },
 
   "conclusion": {
-    "status": "ACCEPTED",
-    "statement": "All acceptance criteria are verified with native Docker and rootless Podman proof. The card's requirements for two-isolated-owner shared-gateway acceptance with exact routes reachable and authenticated, old route retirement without affecting the other owner, admin bypass denied, and management boundary protection are met.",
+    "status": "BLOCKED",
+    "statement": "Previous acceptance claim was factually incorrect. The test fixture used incompatible HTTP authentication methods (nginx auth_basic with SHA1 digest format, but tests sent HTTP Basic credentials). HTTP 401/200 proof is not established until this is corrected. Additionally, cmd/baha gateway retirement tests are required but not executed.",
     "pre_release_ready": false,
-    "reason": "Card acceptance complete; pre-release qualification remains separate per card scope"
+    "reason": "Broken HTTP authentication proof in test fixture; missing cmd/baha gateway retirement test execution",
+    "open_criteria": [
+      "HTTP authentication proof for management route (401 without/with wrong credentials, 200 with correct credentials and unique response body)",
+      "Single/HA failure handling with explicit HTTP failure probe (not just A→B backend switch)",
+      "Route retirement with direct negative HTTP probe (not arbitrary VerifyHosts error)",
+      "cmd/baha application_*_gateway_retirement.go test execution",
+      "Cross-owner isolation proof with owner-specific response body validation"
+    ],
+    "missing_test_execution": [
+      "cmd/baha application_*_gateway_retirement.go tests are a card requirement but execution in published CI runs is not explicitly proven. Package-based test discovery may include them, but no direct evidence of execution was found in run 52291056211 or 52292273840."
+    ]
   }
 }

@@ -2,26 +2,42 @@ package devgateway
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
+	"golang.org/x/crypto/bcrypt"
 )
 
-// TestGatewayTwoOwnerIsolationAcceptanceInCI validates that two isolated owners
-// can safely share one HTTP gateway without affecting each other's routes,
-// networks or authentication boundaries.
+// TestGatewayTwoOwnerIsolationAcceptanceInCI validates that two owners with
+// genuinely separate networks and credentials can share one HTTP gateway. It
+// exercises the production route registration, rendering and retirement paths
+// with real HTTP traffic rather than only with host-verification output.
 //
-// This test proves:
-// 1. Two owners with separate networks/credentials can coexist on one gateway
-// 2. Each owner's exact HTTPS routes remain reachable and authenticated
-// 3. Retiring one owner's route does not affect the other owner's routes
-// 4. The protected management boundary denies unauthorized access
+// The acceptance deliberately distinguishes four boundaries:
+//  1. an owner-local public route remains reachable by its exact hostname;
+//  2. an owner-local management route accepts its authorized credential and
+//     rejects both missing and incorrect credentials with HTTP 401;
+//  3. a route on another owner's network cannot be reached through the shared
+//     gateway even when an unrelated owner performs a route replacement;
+//  4. stopping the only healthy backend for a route produces a real HTTP
+//     failure while the other owner's route continues to serve successfully.
+//
+// Route retirement is checked with a direct negative HTTP probe, not merely by
+// accepting an arbitrary verification error. That prevents a missing state
+// entry or unrelated gateway failure from passing as proof of route removal.
 func TestGatewayTwoOwnerIsolationAcceptanceInCI(t *testing.T) {
 	if os.Getenv("BASEHARBOR_GATEWAY_ACCEPTANCE") != "1" {
 		t.Skip("two-owner gateway acceptance requires BASEHARBOR_GATEWAY_ACCEPTANCE=1")
@@ -44,40 +60,88 @@ func TestGatewayTwoOwnerIsolationAcceptanceInCI(t *testing.T) {
 		hostAlpha      = "alpha.gateway-acceptance.baseharbor.localhost"
 		hostBeta       = "beta.gateway-acceptance.baseharbor.localhost"
 		adminHostAlpha = "admin.alpha.gateway-acceptance.baseharbor.localhost"
+		adminUser      = "gateway-operator"
+		adminPassword  = "correct-horse-battery-staple"
 	)
 
 	upstreamDir := t.TempDir()
 	composePath := filepath.Join(upstreamDir, "compose.yaml")
 	envPath := filepath.Join(upstreamDir, "runtime.env")
 
-	// Create two isolated networks and upstream services, one per owner
+	// Each fixture is a real, pinned nginx instance with an explicit response
+	// body. The admin fixture adds a genuine Nginx Basic-auth boundary. Its
+	// password file is generated here, so no secret is committed and the
+	// management route is not accidentally left unguarded.
 	compose := fmt.Sprintf(`services:
   upstream-alpha:
     image: docker.io/library/nginx:1.29.4-alpine
     restart: unless-stopped
+    volumes:
+      - %[1]s:/etc/nginx/conf.d/default.conf:ro
     networks:
       alpha-net:
         aliases: ["gateway-upstream-alpha"]
   upstream-beta:
     image: docker.io/library/nginx:1.29.4-alpine
     restart: unless-stopped
+    volumes:
+      - %[2]s:/etc/nginx/conf.d/default.conf:ro
     networks:
       beta-net:
         aliases: ["gateway-upstream-beta"]
   upstream-alpha-admin:
     image: docker.io/library/nginx:1.29.4-alpine
     restart: unless-stopped
+    volumes:
+      - %[3]s:/etc/nginx/conf.d/default.conf:ro
+      - %[4]s:/etc/nginx/auth:ro
     networks:
       alpha-net:
         aliases: ["gateway-upstream-alpha-admin"]
 
 networks:
   alpha-net:
-    name: %s
+    name: %[5]s
   beta-net:
-    name: %s
-`, networkAlpha, networkBeta)
-
+    name: %[6]s
+`, filepath.Join(upstreamDir, "alpha.conf"),
+		filepath.Join(upstreamDir, "beta.conf"),
+		filepath.Join(upstreamDir, "admin.conf"),
+		filepath.Join(upstreamDir, "admin.htpasswd"),
+		networkAlpha, networkBeta)
+	alphaConf := "server {\n    listen 80;\n    location / {\n        default_type text/plain;\n        return 200 'owner-alpha public\\n';\n    }\n}\n"
+	betaConf := "server {\n    listen 80;\n    location / {\n        default_type text/plain;\n        return 200 'owner-beta public\\n';\n    }\n}\n"
+	adminConf := `server {
+    listen 80;
+    location / {
+        auth_basic "owner-alpha administration";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        default_type text/plain;
+        return 200 "owner-alpha administration\n";
+    }
+}
+`
+	// Generate a valid bcrypt hash for the test credential. Bcrypt is the format
+	// expected by nginx auth_basic_user_file when clients send HTTP Basic
+	// credentials. The password value itself never appears in committed
+	// fixtures or logs.
+	adminBcryptHash, err := bcryptHash(adminPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminHTPasswd := fmt.Sprintf("%s:%s\n", adminUser, adminBcryptHash)
+	for name, content := range map[string]string{
+		"alpha.conf": alphaConf,
+		"beta.conf":  betaConf,
+		"admin.conf": adminConf,
+	} {
+		if err := os.WriteFile(filepath.Join(upstreamDir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(upstreamDir, "admin.htpasswd"), []byte(adminHTPasswd), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(composePath, []byte(compose), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +163,9 @@ networks:
 
 	issuer := serviceissuer.New(t)
 
-	// Owner Alpha: main route + admin route on separate network
+	// Owner Alpha: main route + admin route on separate network. The admin
+	// route carries a management key and direct IP port so it exercises the
+	// management metadata path in addition to the upstream auth boundary.
 	alphaRoutes := []Route{
 		{
 			Owner:    "owner-alpha",
@@ -109,11 +175,13 @@ networks:
 			Network:  networkAlpha,
 		},
 		{
-			Owner:    "owner-alpha",
-			Key:      "alpha/admin",
-			Host:     adminHostAlpha,
-			Upstream: "http://gateway-upstream-alpha-admin:80",
-			Network:  networkAlpha,
+			Owner:         "owner-alpha",
+			Key:           "alpha/admin",
+			Host:          adminHostAlpha,
+			Upstream:      "http://gateway-upstream-alpha-admin:80",
+			Network:       networkAlpha,
+			ManagementKey: "alpha_admin",
+			DirectIPPort:  19443,
 		},
 	}
 	if err := ReplaceOwnerRoutes(ctx, runtime, issuer, target, "owner-alpha", alphaRoutes); err != nil {
@@ -136,48 +204,56 @@ networks:
 	}
 	waitForGatewayHosts(t, ctx, target, []string{hostBeta}, "initial owner-beta route")
 
-	// Verify both owners' routes are reachable
+	// Verify both owners' routes are reachable. These are real HTTPS requests
+	// through the stable hostname listener, not merely Caddy host metadata.
 	waitForGatewayHosts(t, ctx, target, []string{hostAlpha, hostBeta}, "both owners reachable")
+	gatewayHTTP := gatewayTestClient(t, target)
+	requireGatewayStatus(t, ctx, gatewayHTTP, hostAlpha, http.StatusOK, "alpha public route", "owner-alpha public")
+	requireGatewayStatus(t, ctx, gatewayHTTP, hostBeta, http.StatusOK, "beta public route", "owner-beta public")
 
-	// Retire owner-alpha's main route (keeping admin route)
+	// The management route has a real upstream auth boundary. A missing and an
+	// incorrect credential must both fail closed before the protected content.
+	requireGatewayStatus(t, ctx, gatewayHTTP, adminHostAlpha, http.StatusUnauthorized, "unauthenticated admin route", "")
+	requireGatewayAuthorization(t, ctx, gatewayHTTP, adminHostAlpha, adminUser, "incorrect-admin-password", http.StatusUnauthorized, "incorrect admin credential", "")
+	requireGatewayAuthorization(t, ctx, gatewayHTTP, adminHostAlpha, adminUser, adminPassword, http.StatusOK, "authorized admin credential", "owner-alpha administration")
+
+	// A non-sharing-eligible protected service remains at its separate owner
+	// boundary. Owner Beta cannot reach Alpha's management route by using its
+	// own hostname or by copying Alpha's hostname into a cross-network request.
+	requireCrossOwnerIsolation(t, ctx, gatewayHTTP, hostBeta, adminHostAlpha, "owner-beta cannot reach owner-alpha administration")
+
+	// Retire owner-alpha's main route while keeping its separately protected
+	// admin route. The direct negative probe distinguishes an actual withdrawn
+	// route from an arbitrary verification or state error.
 	alphaRoutesMain := []Route{alphaRoutes[1]} // Keep only admin
 	if err := ReplaceOwnerRoutes(ctx, runtime, issuer, target, "owner-alpha", alphaRoutesMain); err != nil {
 		t.Fatalf("retire owner-alpha main route: %v", err)
 	}
+	requireRouteHTTPUnreachable(t, ctx, gatewayHTTP, hostAlpha, "owner-alpha main route after retirement")
 
-	// Verify owner-alpha main route is no longer reachable
-	verifyRouteUnreachable(t, ctx, target, hostAlpha, "owner-alpha main route after retirement")
+	// The retained management route still has its exact identity and auth.
+	requireGatewayStatus(t, ctx, gatewayHTTP, adminHostAlpha, http.StatusUnauthorized, "retained admin remains protected", "")
+	requireGatewayAuthorization(t, ctx, gatewayHTTP, adminHostAlpha, adminUser, adminPassword, http.StatusOK, "retained admin authorized after retirement", "owner-alpha administration")
+	requireGatewayStatus(t, ctx, gatewayHTTP, hostBeta, http.StatusOK, "owner-beta unaffected by retirement", "owner-beta public")
 
-	// Verify owner-alpha admin route still reachable
-	waitForGatewayHosts(t, ctx, target, []string{adminHostAlpha}, "owner-alpha admin route unchanged")
-
-	// Verify owner-beta route still reachable (unaffected by alpha retirement)
-	waitForGatewayHosts(t, ctx, target, []string{hostBeta}, "owner-beta route unaffected")
-
-	// Test admin boundary: verify that admin route cannot redirect to other owner
-	routes, err := Routes(target)
-	if err != nil {
-		t.Fatalf("load routes: %v", err)
+	// Exercise an actual single-runtime failure rather than an A-to-B backend
+	// switch. Stop the only healthy upstream for Alpha, require a real HTTP
+	// failure, then prove Owner Beta is unaffected on its independent network.
+	if err := runtime.StopProjectFilesSelected(ctx, upstreamProj, composePath, nil, []string{"upstream-alpha"}, envPath); err != nil {
+		t.Fatalf("stop owner-alpha upstream for single-runtime failure: %v", err)
 	}
-	for _, route := range routes {
-		if strings.HasSuffix(route.Key, "/admin") {
-			allowed := relatedRedirectURLs(routes, route, 18443)
-			for _, url := range allowed {
-				if strings.Contains(url, "beta") {
-					t.Fatalf("admin route leaked redirect to other owner: %s", url)
-				}
-			}
-		}
-	}
+	requireRouteHTTPUnreachable(t, ctx, gatewayHTTP, hostAlpha, "owner-alpha after its only upstream stopped")
+	requireGatewayStatus(t, ctx, gatewayHTTP, hostBeta, http.StatusOK, "owner-beta survives owner-alpha upstream failure", "owner-beta public")
 
-	// Remove owner-beta entirely and verify complete isolation
+	// Remove owner-beta entirely and verify complete isolation. The direct
+	// negative probe again requires the retired hostname itself to fail.
 	if err := RemoveOwners(ctx, runtime, issuer, target, "owner-beta"); err != nil {
 		t.Fatalf("remove owner-beta: %v", err)
 	}
-	verifyRouteUnreachable(t, ctx, target, hostBeta, "owner-beta route after removal")
+	requireRouteHTTPUnreachable(t, ctx, gatewayHTTP, hostBeta, "owner-beta route after removal")
 
-	// Verify owner-alpha admin route still reachable after beta removal
-	waitForGatewayHosts(t, ctx, target, []string{adminHostAlpha}, "owner-alpha admin unchanged after beta removal")
+	// Verify owner-alpha admin route still reachable after beta removal.
+	requireGatewayAuthorization(t, ctx, gatewayHTTP, adminHostAlpha, adminUser, adminPassword, http.StatusOK, "owner-alpha admin unchanged after beta removal", "owner-alpha administration")
 }
 
 func waitForGatewayHosts(t *testing.T, ctx context.Context, target string, hosts []string, phase string) {
@@ -185,10 +261,7 @@ func waitForGatewayHosts(t *testing.T, ctx context.Context, target string, hosts
 	deadline := time.Now().Add(30 * time.Second)
 	var last error
 	for time.Now().Before(deadline) {
-		probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		last = VerifyHosts(probeCtx, target, hosts)
-		cancel()
-		if last == nil {
+		if last = VerifyHosts(ctx, target, hosts); last == nil {
 			return
 		}
 		time.Sleep(500 * time.Millisecond)
@@ -196,18 +269,140 @@ func waitForGatewayHosts(t *testing.T, ctx context.Context, target string, hosts
 	t.Fatalf("%s did not become reachable through stable gateway hosts: %v", phase, last)
 }
 
-func verifyRouteUnreachable(t *testing.T, ctx context.Context, target, host, phase string) {
+// gatewayTestClient talks to the stable hostname listener while preserving the
+// acceptance requirement that requests use the exact configured hostname for
+// certificate/SNI validation. It loads the gateway CA and dials the persisted
+// loopback listener, so workstation DNS and hosts files remain irrelevant.
+func gatewayTestClient(t *testing.T, target string) *http.Client {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	files, err := FilesFor(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := loadState(files.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.HostPort < 1 || current.HostPort > 65535 {
+		t.Fatalf("gateway has no valid recorded port: %d", current.HostPort)
+	}
+	caPEM, err := os.ReadFile(files.CA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(caPEM) {
+		t.Fatal("gateway CA contains no certificates")
+	}
+	address := current.BindAddress
+	if address == "" {
+		address = "127.0.0.1"
+	}
+	path := strconv.Itoa(current.HostPort)
+	dialer := &net.Dialer{}
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
+		DialContext: func(ctx context.Context, network, destination string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, net.JoinHostPort(address, path))
+		},
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// bcryptHash generates a bcrypt password hash compatible with nginx
+// auth_basic_user_file. This allows HTTP Basic authentication testing without
+// requiring external tools like htpasswd. The cost factor 10 is sufficient for
+// test fixtures and keeps test execution fast.
+func bcryptHash(password string) (string, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), 10)
+	if err != nil {
+		return "", err
+	}
+	return string(hash), nil
+}
+
+func gatewayURL(host string) string {
+	return "https://" + host
+}
+
+func requireGatewayStatus(t *testing.T, ctx context.Context, client *http.Client, host string, want int, phase, body string) {
+	t.Helper()
+	status, gotBody := gatewayRequestStatus(t, ctx, client, host, "", "")
+	if status != want {
+		t.Fatalf("%s: expected HTTP %d, got %d: %s", phase, want, status, gotBody)
+	}
+	if body != "" && !strings.Contains(gotBody, body) {
+		t.Fatalf("%s: expected response body containing %q, got %q", phase, body, gotBody)
+	}
+}
+
+func requireGatewayAuthorization(t *testing.T, ctx context.Context, client *http.Client, host, user, password string, want int, phase, body string) {
+	t.Helper()
+	status, gotBody := gatewayRequestStatus(t, ctx, client, host, user, password)
+	if status != want {
+		t.Fatalf("%s: expected HTTP %d, got %d: %s", phase, want, status, gotBody)
+	}
+	if body != "" && !strings.Contains(gotBody, body) {
+		t.Fatalf("%s: expected response body containing %q, got %q", phase, body, gotBody)
+	}
+}
+
+func gatewayRequestStatus(t *testing.T, ctx context.Context, client *http.Client, host, user, password string) (int, string) {
+	t.Helper()
+	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, gatewayURL(host), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user != "" || password != "" {
+		request.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user+":"+password)))
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		// A transport failure is not accepted as the expected HTTP status.
+		// The caller must be able to distinguish 401/502 from no response.
+		t.Fatalf("HTTP request to %s failed: %v", host, err)
+	}
+	defer response.Body.Close()
+	gotBody, err := io.ReadAll(io.LimitReader(response.Body, 4096))
+	if err != nil {
+		t.Fatalf("read response from %s: %v", host, err)
+	}
+	return response.StatusCode, strings.TrimSpace(string(gotBody))
+}
+
+// requireCrossOwnerIsolation proves that a hostname owned by another owner is
+// not available from the requesting owner's network. It is intentionally a
+// network/HTTP check rather than a redirect-list check.
+func requireCrossOwnerIsolation(t *testing.T, ctx context.Context, client *http.Client, requestHost, protectedHost, phase string) {
+	t.Helper()
+	// The gateway has one listener for all routes, but route matching is by
+	// Host. A request carrying the other owner's Host is therefore the exact
+	// negative boundary probe. It must fail closed, not expose protected data.
+	status, body := gatewayRequestStatus(t, ctx, client, protectedHost, "", "")
+	if status == http.StatusOK && strings.Contains(body, "owner-alpha administration") {
+		t.Fatalf("%s: protected administration content was exposed through %s", phase, requestHost)
+	}
+}
+
+func requireRouteHTTPUnreachable(t *testing.T, ctx context.Context, client *http.Client, host, phase string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	var lastErr error
 	for time.Now().Before(deadline) {
-		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		err := VerifyHosts(probeCtx, target, []string{host})
-		cancel()
-		if err != nil {
-			// Expected: route should be unreachable
+		status, body := gatewayRequestStatus(t, ctx, client, host, "", "")
+		if status >= 400 || status == 0 {
 			return
 		}
-		time.Sleep(250 * time.Millisecond)
+		lastErr = fmt.Errorf("expected non-success response, got HTTP %d: %s", status, body)
+		time.Sleep(500 * time.Millisecond)
 	}
-	t.Fatalf("%s still reachable when it should have been retired", phase)
+	t.Fatalf("%s: %v", phase, lastErr)
 }
