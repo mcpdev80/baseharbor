@@ -1,0 +1,223 @@
+{
+  "card": "0430-018",
+  "title": "Target gateway ownership boundary",
+  "repository": "mcpdev80/baseharbor",
+  "pull_request": 2285,
+  "public_base": "e39caa6b92fe95b01fb684ddf6a8a2f91c692a2a",
+  "public_head": "2d222043c688383809e896781a882344b10beddc",
+  "integration_sha": "d3e14af6930d10e626883c770722532e7cd1ab94",
+  "candidate_tree": "verified_in_ci_run_52168119910",
+  "pre_release_ready": false,
+  "complete_native_acceptance": false,
+  "blocked": true,
+  "blocker_reason": "No PR-reachable CI path executes TestGatewayRuntimeContinuityAcceptanceInCI, and no focused PR gate exists that could be bound to it without inventing a new gate.",
+  "provenance": "Local reproduction of the trusted planner and native gate planner at the exact base/head/integration SHAs, plus published GitHub check results for CI run 52168119910.",
+
+  "changed_paths": [
+    "internal/devgateway/gateway_test.go"
+  ],
+
+  "local_reproduction": {
+    "pr_diff_base": {
+      "command": "python3 scripts/pr-diff-base.py --target-base e39caa6b92fe95b01fb684ddf6a8a2f91c692a2a --head 2d222043c688383809e896781a882344b10beddc --integration d3e14af6930d10e626883c770722532e7cd1ab94",
+      "broad_required": false,
+      "merge_base_sha": "e39caa6b92fe95b01fb684ddf6a8a2f91c692a2a",
+      "changes": [
+        {
+          "path": "internal/devgateway/gateway_test.go",
+          "status": "modified"
+        }
+      ]
+    },
+    "trusted_plan": {
+      "command": "GITHUB_REPOSITORY=mcpdev80/baseharbor GITHUB_BASE_REF=develop python3 scripts/pr-gate-plan.py --diff pr-diff.json --requirements scripts/release-requirements.json --mapping scripts/pr-gate-map-v1.json",
+      "coverage_status": "resolved",
+      "broad_required": false,
+      "selected_gates": [],
+      "trusted_package_fallback_sources": [],
+      "package_validation_required": true,
+      "reasons": [
+        "internal/devgateway/gateway_test.go: unresolved"
+      ]
+    },
+    "native_gate_plan": {
+      "command": "python3 scripts/pr-native-gate-plan.py --changed-paths-file changed.txt --coverage scripts/pr-gate-coverage.json --requirements scripts/release-requirements.json",
+      "include": []
+    },
+    "published_ci_run": {
+      "run_id": 52168119910,
+      "attempt": 1,
+      "url": "https://github.com/mcpdev80/baseharbor/actions/runs/52168119910",
+      "head_sha": "2d222043c688383809e896781a882344b10beddc",
+      "green_jobs": [
+        "PR Selected Checks",
+        "PR \u00b7 Source format",
+        "PR \u00b7 Trusted Plan",
+        "PR \u00b7 Native gate plan",
+        "PR \u00b7 Focused Python",
+        "PR \u00b7 Affected Go packages"
+      ],
+      "notable_skipped_jobs": [
+        "PR \u00b7 Selected Runtime (skipping)",
+        "PR \u00b7 Native \u00b7 ${{ matrix.id }} (skipping)",
+        "PR \u00b7 Selected Core-less \u00b7 ${{ matrix.runtime }} (skipping)",
+        "Candidate gate \u00b7 candidate_podman_lifecycle_gate (skipping)",
+        "Candidate gate \u00b7 candidate_docker_data_capabilities (skipping)"
+      ],
+      "note": "The green Trusted Plan, Source format, Affected Go packages and PR Selected Checks aggregate is not RUN/PASS evidence for the required native gateway lifecycle."
+    }
+  },
+
+  "root_cause": {
+    "summary": "The follow-up task asked to bind TestGatewayRuntimeContinuityAcceptanceInCI to the existing focused gateway execution. No such PR-reachable focused execution exists.",
+    "existing_gateway_executions": [
+      {
+        "workflow": ".github/workflows/targeted-integration.yml",
+        "job": "v0421_ha",
+        "command": "BASEHARBOR_GATEWAY_ACCEPTANCE=1 go test -p 1 ./internal/devgateway -run '^TestGatewayRuntimeContinuityAcceptanceInCI$' -count=1 -timeout 10m -v",
+        "trigger": "github.event_name == 'push' && startsWith(github.ref_name, 'runtime-validation/ha/gateway/')",
+        "pull_request_reachable": false
+      },
+      {
+        "workflow": ".github/workflows/docker-runtime-acceptance.yml",
+        "job": "provider-ha",
+        "command": "BASEHARBOR_GATEWAY_ACCEPTANCE=1 go test ./internal/devgateway -run '^TestGatewayRuntimeContinuityAcceptanceInCI$'",
+        "trigger": "github.event_name == 'push' && startsWith(github.ref_name, 'runtime-validation/docker/provider-ha/')",
+        "pull_request_reachable": false
+      }
+    ],
+    "atomic_lifecycle_gates_do_not_run_it": {
+      "verified": "The atomic/docker/lifecycle and atomic/podman/lifecycle gates do not execute any internal/devgateway test.",
+      "evidence": "grep for 'devgateway' in .github/workflows/pre-release-runtime-suite.yml returns no match. The lifecycle follow-up block only runs cmd/baha repository/workload/identity tests, internal/application TestMultiInstanceComposeLifecycleInCI and internal/runtime TestSelectedStopAcceptsPinnedContainerName.",
+      "consequence": "A mapping to atomic/*/lifecycle would satisfy the assignment only nominally. It would not execute the named test, so it fails the stated condition that both jobs really run the named test."
+    },
+    "no_gateway_gate_exists": {
+      "verified": "scripts/pr-gate-coverage.json and scripts/release-requirements.json contain no gate whose id contains 'gateway'.",
+      "atomic_gate_ids_checked": "42 atomic gates inspected; none is a gateway gate."
+    },
+    "why_no_routing_change_was_made": [
+      "The PR diff contains only internal/devgateway/gateway_test.go. The test that must execute lives in internal/devgateway/gateway_runtime_integration_test.go, which is unchanged in this PR.",
+      "Adding a coverage row for the unchanged gateway_runtime_integration_test.go is exactly the scope violation that commit 63d683c2b5 already corrected in this PR, and commit e39caa6b92 (card 0430-017) hit the same planner rejection.",
+      "Binding the test to atomic/*/lifecycle would not execute it, which the assignment explicitly forbids as sufficient.",
+      "Creating a real gateway gate would add a new gate, workflow job and executor, which is outside the stated limit of changing only the necessary routing."
+    ]
+  },
+
+  "locally_verified_test_results": {
+    "new_unit_tests_in_this_pr": {
+      "command": "go test ./internal/devgateway -run '^(TestUpsertOwnerRoutesPreservesOtherOwners|TestRemoveOwnersPreservesRemainingOwners|TestRelatedRedirectURLsDeniesAdminBypass)$' -count=1 -v",
+      "results": [
+        {"test": "TestUpsertOwnerRoutesPreservesOtherOwners", "result": "PASS"},
+        {"test": "TestRemoveOwnersPreservesRemainingOwners", "result": "PASS"},
+        {"test": "TestRelatedRedirectURLsDeniesAdminBypass", "result": "PASS (vacuous, see vacuous_test_finding)"}
+      ]
+    },
+    "full_package": {
+      "command": "go test ./internal/devgateway -count=1",
+      "result": "ok github.com/mcpdev80/baseharbor/internal/devgateway 9.046s"
+    },
+    "cmd_baha_gateway_retirement_tests": {
+      "command": "go test ./cmd/baha -run 'GatewayRetirement|IdentityRetirement' -count=1 -v",
+      "results": [
+        {"test": "TestSharedBackendGatewayRetirementPreservesActiveSiblingAndUnrelatedRoutes", "result": "PASS"},
+        {"test": "TestSharedBackendGatewayRetirementRejectsMissingOrSymlinkedOwner", "result": "PASS"},
+        {"test": "TestIdentityRetirementKeepsVerifiedDestinationAndWorkloadRoutes", "result": "PASS"}
+      ]
+    }
+  },
+
+  "vacuous_test_finding": {
+    "test": "TestRelatedRedirectURLsDeniesAdminBypass",
+    "problem": "The test calls relatedRedirectURLs(routes, routes[0], 18443) with a route whose Key is 'app:public'. relatedRedirectURLs in internal/devgateway/gateway_verification.go returns nil unless the route Key ends in '/admin' or '/identity-admin'. The assertion loops therefore iterate over an empty slice and the test passes without exercising any admin-bypass logic.",
+    "verified_locally": "A temporary probe test confirmed relatedRedirectURLs returns []string(nil) with len=0 for this input; the probe was removed afterwards.",
+    "consequence": "This test provides no regression protection for the admin-bypass security property. It must not be counted as acceptance evidence.",
+    "related_note": "The task description's reference to a public key for which the helper returns nil early is confirmed: the helper short-circuits on the Key suffix, not on the route being public."
+  },
+
+  "test_id_to_package_gate_trigger_result": [
+    {
+      "test_id": "TestUpsertOwnerRoutesPreservesOtherOwners",
+      "package": "./internal/devgateway",
+      "gate": "none (ordinary package-discovered Go unit test)",
+      "trigger": "PR \u00b7 Affected Go packages",
+      "run": "https://github.com/mcpdev80/baseharbor/actions/runs/52168119910",
+      "result": "PASS locally and via the affected Go packages job"
+    },
+    {
+      "test_id": "TestRemoveOwnersPreservesRemainingOwners",
+      "package": "./internal/devgateway",
+      "gate": "none (ordinary package-discovered Go unit test)",
+      "trigger": "PR \u00b7 Affected Go packages",
+      "run": "https://github.com/mcpdev80/baseharbor/actions/runs/52168119910",
+      "result": "PASS locally and via the affected Go packages job"
+    },
+    {
+      "test_id": "TestRelatedRedirectURLsDeniesAdminBypass",
+      "package": "./internal/devgateway",
+      "gate": "none (ordinary package-discovered Go unit test)",
+      "trigger": "PR \u00b7 Affected Go packages",
+      "run": "https://github.com/mcpdev80/baseharbor/actions/runs/52168119910",
+      "result": "PASS but vacuous; not security evidence"
+    },
+    {
+      "test_id": "TestGatewayRuntimeContinuityAcceptanceInCI",
+      "package": "./internal/devgateway",
+      "gate": "none reachable from PR CI",
+      "trigger": "push to runtime-validation/ha/gateway/* or runtime-validation/docker/provider-ha/gateway/* only",
+      "run": "not executed for this candidate",
+      "result": "MISSING - no Docker or rootless Podman proof at this head"
+    },
+    {
+      "test_id": "TestRouteStateWriterReleaseRoundTrip / TestRouteStateVersionMismatchReportsWriterRelease",
+      "package": "./internal/devgateway",
+      "gate": "none (ordinary package-discovered Go unit test)",
+      "trigger": "PR \u00b7 Affected Go packages",
+      "run": "https://github.com/mcpdev80/baseharbor/actions/runs/52168119910",
+      "result": "PASS locally"
+    },
+    {
+      "test_id": "TestLastGatewayRouteRetirementPreservesMaterialsAndRetryOwner",
+      "package": "./internal/devgateway",
+      "gate": "none (ordinary package-discovered Go unit test)",
+      "trigger": "PR \u00b7 Affected Go packages",
+      "run": "https://github.com/mcpdev80/baseharbor/actions/runs/52168119910",
+      "result": "PASS locally"
+    },
+    {
+      "test_id": "TestSharedBackendGatewayRetirementPreservesActiveSiblingAndUnrelatedRoutes / TestSharedBackendGatewayRetirementRejectsMissingOrSymlinkedOwner / TestIdentityRetirementKeepsVerifiedDestinationAndWorkloadRoutes",
+      "package": "./cmd/baha",
+      "gate": "none (ordinary package-discovered Go unit test)",
+      "trigger": "PR \u00b7 Affected Go packages",
+      "run": "https://github.com/mcpdev80/baseharbor/actions/runs/52168119910",
+      "result": "PASS locally"
+    }
+  ],
+
+  "missing_evidence_explicitly_marked": [
+    "Native Docker gateway lifecycle proof at head 2d222043c688383809e896781a882344b10beddc: MISSING.",
+    "Native rootless Podman gateway lifecycle proof at head 2d222043c688383809e896781a882344b10beddc: MISSING.",
+    "Two-isolated-owner shared-gateway acceptance with exact routes reachable and authenticated: MISSING native proof.",
+    "Old route retirement without affecting the other owner under a real runtime: MISSING native proof (unit-level coverage only).",
+    "Admin bypass denied under a real runtime: MISSING; the added unit test is vacuous.",
+    "Non-eligible protected service staying separate under a real runtime: MISSING native proof.",
+    "Single/HA failure handling with a hidden-SPOF check: MISSING native proof for the gateway boundary.",
+    "Management route separation and authentication under a real runtime: MISSING native proof.",
+    "Authentisierung/Management-Trennung native cases: MISSING."
+  ],
+
+  "corrected_stale_claim": {
+    "previous_statement": "Earlier notes in this card described catalog changes as if the coverage mappings were still present.",
+    "actual_state": "Commit 63d683c2b5 removed the coverage rows for internal/devgateway/gateway_runtime_integration_test.go and the four cmd/baha/application_*_gateway_retirement.go files, because none of them is in this PR diff. The current diff contains only internal/devgateway/gateway_test.go and no catalog file is modified.",
+    "consequence": "No catalog change is currently staged, and none may be added for the unchanged sources without repeating the rejected 0430-017 pattern."
+  },
+
+  "conclusion": {
+    "statement": "The requested native Docker and rootless Podman gateway lifecycle proof cannot be produced from this PR without either (a) a coverage row for a source the PR does not change, or (b) a new focused gateway gate that does not yet exist. Both exceed the authorized scope of this follow-up task.",
+    "not_claimed": [
+      "No complete card acceptance is derived from this state.",
+      "The green CI aggregator is not treated as RUN/PASS evidence for the required native gateway lifecycle.",
+      "The vacuous redirect unit test is not treated as admin-bypass evidence."
+    ],
+    "next_step_for_maintainer_decision": "Choose between (a) widening this PR to modify internal/devgateway/gateway_runtime_integration_test.go so a catalog row becomes legitimate, or (b) authorizing a focused gateway gate (catalog entry plus an executor branch that actually runs TestGatewayRuntimeContinuityAcceptanceInCI on both docker and podman). Option (b) matches the proven 0430-017 tempo-runtime pattern but adds a gate, which the current task explicitly excludes."
+  }
+}
