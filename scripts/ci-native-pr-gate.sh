@@ -166,6 +166,7 @@ PY
     export BASEHARBOR_SERVICEACCESS_GATEWAY_ACCEPTANCE=1
     run_exact_test TestServiceAccessHTTPGatewayAcceptance 6m ./internal/serviceaccess/gatewayacceptance
     run_exact_test TestServiceAccessHTTPGatewayBudgetEnforcement 6m ./internal/serviceaccess/gatewayacceptance
+    run_exact_test TestServiceAccessHTTPGatewayConnectionSaturation 6m ./internal/serviceaccess/gatewayacceptance
     ;;
   native/docker/coreless-lifecycle|native/podman/coreless-lifecycle)
     prepare_exact_runtime_image

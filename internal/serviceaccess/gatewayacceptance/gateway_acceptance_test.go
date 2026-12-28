@@ -857,119 +857,6 @@ networks:
 		}
 	})
 
-	t.Run("backend connection caps enforced under saturation", func(t *testing.T) {
-		// max_conns_per_host is 64. The prior proof routed its occupancy probe
-		// through the same gateway it measured, so the probe competed for the
-		// very backend slots it intended to count. This test observes the
-		// upstream in-process occupancy directly through the runtime CLI and
-		// uses a dedicated client for the measured request.
-		const maxConns = 64
-		if parsedCap, err := strconv.Atoi(serviceaccess.GatewayTransportMaxConnsPerHost); err != nil || parsedCap != maxConns {
-			t.Fatalf("rendered max_conns_per_host = %q, want %d", serviceaccess.GatewayTransportMaxConnsPerHost, maxConns)
-		}
-
-		fixtureCtx, fixtureCancel := context.WithTimeout(ctx, 3*time.Minute)
-		defer fixtureCancel()
-		runtimeName := string(compose.Kind())
-		cli := newRuntimeCLI(t, runtimeName, compose)
-		upstreamContainer := containerFor(t, fixtureCtx, cli, upstreamProject, "upstream")
-
-		satClient := gatewayClient(t, files.Material, true)
-		// Holders intentionally outlive the helper's ordinary ten-second client
-		// timeout. Disable only that client-wide timeout; each holder still has
-		// an explicit bounded context below.
-		satClient.Timeout = 0
-		const holderHold = 20 * time.Second
-		var holderWG sync.WaitGroup
-		holderErrors := make(chan error, maxConns)
-		for i := 0; i < maxConns; i++ {
-			holderWG.Add(1)
-			go func() {
-				defer holderWG.Done()
-				holderCtx, holderCancel := context.WithTimeout(fixtureCtx, 25*time.Second)
-				defer holderCancel()
-				req, err := http.NewRequestWithContext(holderCtx, http.MethodGet, gatewayURL+"slow?d="+holderHold.String(), nil)
-				if err != nil {
-					holderErrors <- fmt.Errorf("gateway saturation holder request: %w", err)
-					return
-				}
-				resp, err := satClient.Do(req)
-				if err != nil {
-					holderErrors <- fmt.Errorf("gateway saturation holder: %w", err)
-					return
-				}
-				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-				_ = resp.Body.Close()
-				if resp.StatusCode != http.StatusOK {
-					holderErrors <- fmt.Errorf("gateway saturation holder status = %d, want 200", resp.StatusCode)
-				}
-			}()
-		}
-
-		if active := waitBudgetUpstreamActive(t, fixtureCtx, cli, upstreamContainer, maxConns); active < maxConns {
-			t.Fatalf("upstream confirmed only %d/%d active holders through the real gateway", active, maxConns)
-		}
-
-		extraDone := make(chan error, 1)
-		go func() {
-			resp, err := satClient.Get(gatewayURL + "ok")
-			if err != nil {
-				extraDone <- err
-				return
-			}
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-			_ = resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				extraDone <- fmt.Errorf("gateway extra status = %d, want 200", resp.StatusCode)
-				return
-			}
-			extraDone <- nil
-		}()
-
-		// Give the gateway a bounded opportunity to forward the request. If it
-		// reaches the upstream, occupancy crosses 64 and the cap proof fails.
-		blockedCtx, blockedCancel := context.WithTimeout(fixtureCtx, 5*time.Second)
-		activeWhileBlocked := waitBudgetUpstreamActiveAllowError(t, blockedCtx, cli, upstreamContainer, maxConns+1)
-		blockedCancel()
-		if activeWhileBlocked >= maxConns+1 {
-			t.Fatalf("capacity proof failed: the 65th request reached the upstream while all %d backend slots were held; max_conns_per_host=%s is not enforced", maxConns, serviceaccess.GatewayTransportMaxConnsPerHost)
-		}
-
-		releaseCtx, releaseCancel := context.WithTimeout(fixtureCtx, 5*time.Second)
-		if _, err := cli.run(releaseCtx, "exec", upstreamContainer, "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9443/release-one"); err != nil {
-			releaseCancel()
-			t.Fatalf("release one upstream holder: %v", err)
-		}
-		releaseCancel()
-		if err := waitForBudgetResult(fixtureCtx, extraDone, "capped gateway extra request"); err != nil {
-			t.Fatalf("capped gateway queued request failed after a slot was released: %v", err)
-		}
-
-		holderWG.Wait()
-		close(holderErrors)
-		for err := range holderErrors {
-			t.Errorf("gateway saturation holder failed: %v", err)
-		}
-		if active := waitBudgetUpstreamActive(t, fixtureCtx, cli, upstreamContainer, 0); active != 0 {
-			t.Fatalf("upstream still reports %d active requests after recovery", active)
-		}
-
-		recoveryStart := time.Now()
-		resp, err := satClient.Get(gatewayURL + "ok")
-		if err != nil {
-			t.Fatalf("recovery after saturation: %v", err)
-		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("recovery status = %d, want 200", resp.StatusCode)
-		}
-		if elapsed := time.Since(recoveryStart); elapsed > 2*time.Second {
-			t.Errorf("recovery request took %v after saturation cleared, want < 2s", elapsed)
-		}
-		t.Logf("capacity proof passed: the 65th request stayed at the gateway until one of %d active upstream holders was released; recovery request completed in %v", maxConns, time.Since(recoveryStart))
-	})
-
 }
 
 // waitBudgetUpstreamActive polls the upstream's in-process occupancy counter
@@ -1439,4 +1326,274 @@ func main() {
 		t.Fatalf("chmod upstream binary: %v", err)
 	}
 	return binary
+}
+
+// TestServiceAccessHTTPGatewayConnectionSaturation is a native integration witness
+// that proves the max_conns_per_host=64 budget is actually enforced at runtime.
+// It is isolated from other budget tests to avoid state pollution from prior tests
+// that may leave connections or gateway state in a way that affects saturation
+// measurement.
+//
+// The test:
+//  1. Renders and deploys a fresh gateway+upstream fixture
+//  2. Opens 64 concurrent requests that hold a backend slot for 20 seconds
+//  3. Waits until the upstream confirms all 64 slots are active
+//  4. Attempts a 65th request and verifies it does NOT reach the upstream
+//  5. Releases one slot and verifies the queued request then succeeds
+//  6. Verifies full recovery after all holders complete
+func TestServiceAccessHTTPGatewayConnectionSaturation(t *testing.T) {
+	if os.Getenv("BASEHARBOR_SERVICEACCESS_GATEWAY_ACCEPTANCE") != "1" {
+		t.Skip("set BASEHARBOR_SERVICEACCESS_GATEWAY_ACCEPTANCE=1 to run real gateway acceptance")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	defer cancel()
+
+	compose, err := testruntime.Resolve(ctx)
+	if err != nil {
+		t.Fatalf("detect Compose runtime: %v", err)
+	}
+
+	suffix := randomToken(t)
+	gatewayProject := "gateway-sat-gw-" + suffix
+	upstreamProject := "gateway-sat-up-" + suffix
+	networkName := "gateway-sat-net-" + suffix
+	networkKey := "gateway-sat-net"
+	const publishedPortEnv = "GATEWAY_SAT_HOST_PORT"
+
+	stateDir := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatalf("create state directory: %v", err)
+	}
+
+	issuer := serviceissuer.New(t)
+
+	policy := serviceaccess.Policy{
+		AuthenticationRequired: true,
+		Authentication:         serviceaccess.AuthenticationMTLS,
+		TLSRequired:            true,
+		PKISource:              serviceaccess.PKIManagedLocal,
+		ServerName:             "gateway-sat.test",
+		Environment:            "test",
+		Provider:               "gateway-sat",
+	}
+	hostPort := freeLoopbackPort(t)
+	spec := serviceaccess.HTTPGatewaySpec{
+		ServiceName:      "gateway-sat",
+		Upstream:         "http://upstream-sat.test:9443",
+		ContainerPort:    8443,
+		RequireClient:    true,
+		PublishedPortEnv: publishedPortEnv,
+		Networks:         []string{networkKey},
+		CertificateNames: []string{"upstream-sat.test"},
+	}
+	files, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, policy, stateDir, spec)
+	if err != nil {
+		t.Fatalf("ensure HTTP gateway: %v", err)
+	}
+
+	// Build the custom upstream binary
+	buildDir := filepath.Join(stateDir, "build")
+	upstreamBinary := buildUpstreamBinary(t, buildDir)
+
+	// Render the gateway compose service
+	composeService := serviceaccess.HTTPGatewayComposeService(files, spec)
+	gatewayDir := filepath.Join(stateDir, "gateway")
+	if err := os.MkdirAll(gatewayDir, 0o700); err != nil {
+		t.Fatalf("create gateway directory: %v", err)
+	}
+	gatewayComposeFile := filepath.Join(gatewayDir, "compose.yaml")
+	gatewayCompose := fmt.Sprintf("services:\n%s\nnetworks:\n  %s:\n    external: true\n    name: %s\n",
+		composeService, networkKey, networkName)
+	if err := os.WriteFile(gatewayComposeFile, []byte(gatewayCompose), 0o600); err != nil {
+		t.Fatalf("write gateway compose file: %v", err)
+	}
+	gatewayEnvFile := filepath.Join(gatewayDir, "runtime.env")
+	if err := os.WriteFile(gatewayEnvFile, []byte(publishedPortEnv+"="+strconv.Itoa(hostPort)+"\n"), 0o600); err != nil {
+		t.Fatalf("write gateway env file: %v", err)
+	}
+
+	// Render the upstream compose service with the custom binary
+	upstreamDir := filepath.Join(stateDir, "upstream")
+	if err := os.MkdirAll(upstreamDir, 0o700); err != nil {
+		t.Fatalf("create upstream directory: %v", err)
+	}
+	upstreamComposeFile := filepath.Join(upstreamDir, "compose.yaml")
+	upstreamCompose := fmt.Sprintf(`services:
+  upstream:
+    image: %s
+    user: "65534:65534"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev
+      - /data:rw,noexec,nosuid,nodev,mode=1777
+      - /run/baseharbor:rw,exec,nosuid,nodev,mode=1777
+    volumes:
+      - %s:/run/baseharbor/upstream:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cp /run/baseharbor/upstream /run/baseharbor/upstream-bin
+        chmod 0755 /run/baseharbor/upstream-bin
+        exec /run/baseharbor/upstream-bin
+    networks:
+      default:
+        aliases:
+          - upstream-sat.test
+networks:
+  default:
+    name: %s
+`, serviceaccess.GatewayImage, upstreamBinary, networkName)
+	if err := os.WriteFile(upstreamComposeFile, []byte(upstreamCompose), 0o600); err != nil {
+		t.Fatalf("write upstream compose file: %v", err)
+	}
+	upstreamEnvFile := filepath.Join(upstreamDir, "runtime.env")
+	if err := os.WriteFile(upstreamEnvFile, nil, 0o600); err != nil {
+		t.Fatalf("write upstream env file: %v", err)
+	}
+
+	// Deploy upstream
+	upstreamCtx, upstreamCancel := context.WithTimeout(ctx, 2*time.Minute)
+	if err := compose.UpProject(upstreamCtx, upstreamProject, upstreamComposeFile, upstreamEnvFile); err != nil {
+		upstreamCancel()
+		t.Fatalf("deploy upstream: %v", err)
+	}
+	upstreamCancel()
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cleanupCancel()
+		_ = compose.DestroyProject(cleanupCtx, upstreamProject, upstreamComposeFile, upstreamEnvFile)
+	})
+
+	// Deploy gateway
+	gatewayCtx, gatewayCancel := context.WithTimeout(ctx, 2*time.Minute)
+	if err := compose.UpProject(gatewayCtx, gatewayProject, gatewayComposeFile, gatewayEnvFile); err != nil {
+		gatewayCancel()
+		t.Fatalf("deploy gateway: %v", err)
+	}
+	gatewayCancel()
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cleanupCancel()
+		_ = compose.DestroyProject(cleanupCtx, gatewayProject, gatewayComposeFile, gatewayEnvFile)
+	})
+
+	gatewayURL := fmt.Sprintf("https://%s:%d/", files.Material.ServerName, hostPort)
+	validClient := gatewayClient(t, files.Material, true)
+
+	// Wait for gateway to be ready
+	if err := waitForGateway(ctx, validClient, gatewayURL+"ok", "upstream-ok", 2*time.Minute); err != nil {
+		dumpStackLogs(t, ctx, compose, gatewayProject, gatewayComposeFile, gatewayEnvFile)
+		dumpStackLogs(t, ctx, compose, upstreamProject, upstreamComposeFile, upstreamEnvFile)
+		t.Fatalf("gateway did not serve %q: %v", "upstream-ok", err)
+	}
+
+	// max_conns_per_host is 64
+	const maxConns = 64
+	if parsedCap, err := strconv.Atoi(serviceaccess.GatewayTransportMaxConnsPerHost); err != nil || parsedCap != maxConns {
+		t.Fatalf("rendered max_conns_per_host = %q, want %d", serviceaccess.GatewayTransportMaxConnsPerHost, maxConns)
+	}
+
+	fixtureCtx, fixtureCancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer fixtureCancel()
+	runtimeName := string(compose.Kind())
+	cli := newRuntimeCLI(t, runtimeName, compose)
+	upstreamContainer := containerFor(t, fixtureCtx, cli, upstreamProject, "upstream")
+
+	satClient := gatewayClient(t, files.Material, true)
+	// Holders intentionally outlive the helper's ordinary ten-second client
+	// timeout. Disable only that client-wide timeout; each holder still has
+	// an explicit bounded context below.
+	satClient.Timeout = 0
+	const holderHold = 20 * time.Second
+	var holderWG sync.WaitGroup
+	holderErrors := make(chan error, maxConns)
+	for i := 0; i < maxConns; i++ {
+		holderWG.Add(1)
+		go func() {
+			defer holderWG.Done()
+			holderCtx, holderCancel := context.WithTimeout(fixtureCtx, 25*time.Second)
+			defer holderCancel()
+			req, err := http.NewRequestWithContext(holderCtx, http.MethodGet, gatewayURL+"slow?d="+holderHold.String(), nil)
+			if err != nil {
+				holderErrors <- fmt.Errorf("gateway saturation holder request: %w", err)
+				return
+			}
+			resp, err := satClient.Do(req)
+			if err != nil {
+				holderErrors <- fmt.Errorf("gateway saturation holder: %w", err)
+				return
+			}
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				holderErrors <- fmt.Errorf("gateway saturation holder status = %d, want 200", resp.StatusCode)
+			}
+		}()
+	}
+
+	if active := waitBudgetUpstreamActive(t, fixtureCtx, cli, upstreamContainer, maxConns); active < maxConns {
+		t.Fatalf("upstream confirmed only %d/%d active holders through the real gateway", active, maxConns)
+	}
+
+	extraDone := make(chan error, 1)
+	go func() {
+		resp, err := satClient.Get(gatewayURL + "ok")
+		if err != nil {
+			extraDone <- err
+			return
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			extraDone <- fmt.Errorf("gateway extra status = %d, want 200", resp.StatusCode)
+			return
+		}
+		extraDone <- nil
+	}()
+
+	// Give the gateway a bounded opportunity to forward the request. If it
+	// reaches the upstream, occupancy crosses 64 and the cap proof fails.
+	blockedCtx, blockedCancel := context.WithTimeout(fixtureCtx, 5*time.Second)
+	activeWhileBlocked := waitBudgetUpstreamActiveAllowError(t, blockedCtx, cli, upstreamContainer, maxConns+1)
+	blockedCancel()
+	if activeWhileBlocked >= maxConns+1 {
+		t.Fatalf("capacity proof failed: the 65th request reached the upstream while all %d backend slots were held; max_conns_per_host=%s is not enforced", maxConns, serviceaccess.GatewayTransportMaxConnsPerHost)
+	}
+
+	releaseCtx, releaseCancel := context.WithTimeout(fixtureCtx, 5*time.Second)
+	if _, err := cli.run(releaseCtx, "exec", upstreamContainer, "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9443/release-one"); err != nil {
+		releaseCancel()
+		t.Fatalf("release one upstream holder: %v", err)
+	}
+	releaseCancel()
+	if err := waitForBudgetResult(fixtureCtx, extraDone, "capped gateway extra request"); err != nil {
+		t.Fatalf("capped gateway queued request failed after a slot was released: %v", err)
+	}
+
+	holderWG.Wait()
+	close(holderErrors)
+	for err := range holderErrors {
+		t.Errorf("gateway saturation holder failed: %v", err)
+	}
+	if active := waitBudgetUpstreamActive(t, fixtureCtx, cli, upstreamContainer, 0); active != 0 {
+		t.Fatalf("upstream still reports %d active requests after recovery", active)
+	}
+
+	recoveryStart := time.Now()
+	resp, err := satClient.Get(gatewayURL + "ok")
+	if err != nil {
+		t.Fatalf("recovery after saturation: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("recovery status = %d, want 200", resp.StatusCode)
+	}
+	if elapsed := time.Since(recoveryStart); elapsed > 2*time.Second {
+		t.Errorf("recovery request took %v after saturation cleared, want < 2s", elapsed)
+	}
+	t.Logf("capacity proof passed: the 65th request stayed at the gateway until one of %d active upstream holders was released; recovery request completed in %v", maxConns, time.Since(recoveryStart))
 }
