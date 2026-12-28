@@ -2458,7 +2458,8 @@
         "source.gate.atomic.podman.observability"
       ],
       "required_test_names": [
-        "TestPrometheusTLSAccessBoundary"
+        "TestPrometheusTLSAccessBoundary",
+        "TestPrometheusDefaultTopologyRuntimeAcceptanceInCI"
       ]
     },
     {

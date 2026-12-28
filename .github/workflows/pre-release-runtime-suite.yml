@@ -688,6 +688,12 @@ jobs:
                 | tee "$RUNNER_TEMP/prometheus-tls-boundary.log"
             grep -Fxq "=== RUN   TestPrometheusTLSAccessBoundary" "$RUNNER_TEMP/prometheus-tls-boundary.log"
             grep -Eq "^--- PASS: TestPrometheusTLSAccessBoundary([[:space:]]|$)" "$RUNNER_TEMP/prometheus-tls-boundary.log"
+            # Run the Prometheus default topology acceptance test with topology acceptance enabled
+            env BASEHARBOR_PROVIDER_TOPOLOGY_ACCEPTANCE=1 \
+                go test "${native_test_linker[@]}" -p 1 ./internal/metrics -run '^TestPrometheusDefaultTopologyRuntimeAcceptanceInCI$' -count=1 -v \
+                | tee "$RUNNER_TEMP/prometheus-default-topology.log"
+            grep -Fxq "=== RUN   TestPrometheusDefaultTopologyRuntimeAcceptanceInCI" "$RUNNER_TEMP/prometheus-default-topology.log"
+            grep -Eq "^--- PASS: TestPrometheusDefaultTopologyRuntimeAcceptanceInCI([[:space:]]|$)" "$RUNNER_TEMP/prometheus-default-topology.log"
           fi
         fi
     - name: Preserve demo runtime diagnostics
