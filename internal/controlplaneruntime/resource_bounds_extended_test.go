@@ -49,42 +49,77 @@ func TestControlPlaneResourceBounds(t *testing.T) {
 	}))
 
 	t.Run("healthz and readyz always succeed regardless of load", func(t *testing.T) {
-		// Flood the API endpoint to trigger concurrency limits
-		var wg sync.WaitGroup
-		results := make(chan int, 20)
+		// Use a dedicated middleware instance with limit 1 to create a deterministic
+		// saturated state. This test verifies that health/readiness probes bypass
+		// bounds even when the concurrency budget is fully exhausted.
+		release := make(chan struct{})
+		saturated := make(chan struct{}) // signals that slot is claimed
+		saturateOnce := sync.Once{}
 
-		for i := 0; i < 20; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				req := httptest.NewRequest("POST", "/api/v1/apps", bytes.NewReader([]byte("test")))
-				rr := httptest.NewRecorder()
-				handler.ServeHTTP(rr, req)
-				results <- rr.Code
-			}()
+		probeMux := http.NewServeMux()
+		probeMux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
+		})
+		probeMux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
+		})
+		probeMux.HandleFunc("/api/v1/apps", func(w http.ResponseWriter, r *http.Request) {
+			// This handler blocks until release, holding the single slot.
+			// Signal that we've claimed the slot (only once).
+			saturateOnce.Do(func() {
+				close(saturated)
+			})
+			<-release
+			w.WriteHeader(http.StatusOK)
+		})
+
+		probeBounds := newResourceBoundsMiddleware(Config{MaxConcurrentReqs: 1})
+		probeHandler := probeBounds.Wrap(probeMux)
+
+		// Start a request that will saturate the budget by holding the slot.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/apps", bytes.NewReader([]byte("test")))
+			probeHandler.ServeHTTP(httptest.NewRecorder(), req)
+		}()
+
+		// Wait for the handler to confirm it has claimed the slot.
+		<-saturated
+
+		// While the budget is saturated, verify that regular requests get 429
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/apps", bytes.NewReader([]byte("test")))
+		rr := httptest.NewRecorder()
+		probeHandler.ServeHTTP(rr, req)
+		if rr.Code != http.StatusTooManyRequests {
+			t.Errorf("regular request under saturated budget status = %d, want 429", rr.Code)
+		}
+		if !strings.Contains(rr.Body.String(), "resource_limit_exceeded") {
+			t.Errorf("expected resource_limit_exceeded in response body, got: %s", rr.Body.String())
 		}
 
-		// While API is under load, health checks must still work
-		time.Sleep(10 * time.Millisecond) // Let some requests start
-
-		healthReq := httptest.NewRequest("GET", "/healthz", nil)
+		// Health and readiness probes must bypass bounds and return 200
+		healthReq := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 		healthRR := httptest.NewRecorder()
-		handler.ServeHTTP(healthRR, healthReq)
-
+		probeHandler.ServeHTTP(healthRR, healthReq)
 		if healthRR.Code != http.StatusOK {
-			t.Errorf("healthz failed under load: expected 200, got %d", healthRR.Code)
+			t.Errorf("healthz under saturated budget status = %d, want 200", healthRR.Code)
 		}
 
-		readyReq := httptest.NewRequest("GET", "/readyz", nil)
+		readyReq := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 		readyRR := httptest.NewRecorder()
-		handler.ServeHTTP(readyRR, readyReq)
-
+		probeHandler.ServeHTTP(readyRR, readyReq)
 		if readyRR.Code != http.StatusOK {
-			t.Errorf("readyz failed under load: expected 200, got %d", readyRR.Code)
+			t.Errorf("readyz under saturated budget status = %d, want 200", readyRR.Code)
 		}
 
-		wg.Wait()
-		close(results)
+		// Release the slot and verify cleanup
+		close(release)
+		<-done
 	})
 
 	t.Run("oversized request is rejected with 400", func(t *testing.T) {

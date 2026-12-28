@@ -319,39 +319,86 @@ func TestResourceBoundsRealServerHandlerKeepsAuthenticationAuthoritative(t *test
 	})
 
 	t.Run("health probe stays available while the budget is saturated", func(t *testing.T) {
-		// Hold the single in-flight slot of a saturated budget on a non-probe path,
-		// then require the liveness probe to keep answering. /healthz bypasses
-		// bounds, so it must never be rejected with 429 during resource exhaustion.
+		// Use a single middleware instance with limit 1 to create a deterministic
+		// saturated state. A saturating request holds the slot via a channel,
+		// while we verify that probes bypass bounds and regular requests get 429.
 		release := make(chan struct{})
-		saturated := newResourceBoundsMiddleware(Config{MaxConcurrentReqs: 1}).Wrap(
-			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				<-release
-				w.WriteHeader(http.StatusOK)
-			}))
+		saturated := make(chan struct{}) // signals that slot is claimed
+		saturateOnce := sync.Once{}
 
-		probe := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
+		})
+		mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
+		})
+		mux.HandleFunc("/api/v1/apps/demo/secrets", func(w http.ResponseWriter, r *http.Request) {
+			// This handler blocks until release, holding the single slot.
+			// Signal that we've claimed the slot (only once).
+			saturateOnce.Do(func() {
+				close(saturated)
+			})
+			<-release
 			w.WriteHeader(http.StatusOK)
 		})
-		probed := newResourceBoundsMiddleware(Config{MaxConcurrentReqs: 1}).Wrap(probe)
 
+		bounds := newResourceBoundsMiddleware(Config{MaxConcurrentReqs: 1})
+		handler := bounds.Wrap(mux)
+
+		// Start a request that will saturate the budget by holding the slot.
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/apps/demo/secrets", nil)
-			saturated.ServeHTTP(httptest.NewRecorder(), req)
+			handler.ServeHTTP(httptest.NewRecorder(), req)
 		}()
 
-		// Let the saturating request claim its slot before probing.
-		time.Sleep(50 * time.Millisecond)
-		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		// Wait for the handler to confirm it has claimed the slot.
+		<-saturated
+
+		// While the budget is saturated:
+		// 1. A regular request must be rejected with 429 (concurrent limit exceeded)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/apps/demo/secrets", nil)
 		rr := httptest.NewRecorder()
-		probed.ServeHTTP(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Errorf("healthz under a saturated budget status = %d, want 200", rr.Code)
+		handler.ServeHTTP(rr, req)
+		if rr.Code != http.StatusTooManyRequests {
+			t.Errorf("regular request under saturated budget status = %d, want 429", rr.Code)
+		}
+		if !strings.Contains(rr.Body.String(), "resource_limit_exceeded") {
+			t.Errorf("expected resource_limit_exceeded in response body, got: %s", rr.Body.String())
 		}
 
+		// 2. Health and readiness probes must bypass bounds and return 200
+		healthReq := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		healthRR := httptest.NewRecorder()
+		handler.ServeHTTP(healthRR, healthReq)
+		if healthRR.Code != http.StatusOK {
+			t.Errorf("healthz under saturated budget status = %d, want 200", healthRR.Code)
+		}
+
+		readyReq := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+		readyRR := httptest.NewRecorder()
+		handler.ServeHTTP(readyRR, readyReq)
+		if readyRR.Code != http.StatusOK {
+			t.Errorf("readyz under saturated budget status = %d, want 200", readyRR.Code)
+		}
+
+		// 3. Release the slot and verify a legitimate request succeeds
 		close(release)
 		<-done
+
+		// After release, a legitimate request should succeed
+		legitReq := httptest.NewRequest(http.MethodGet, "/api/v1/apps/demo/secrets", nil)
+		legitRR := httptest.NewRecorder()
+		handler.ServeHTTP(legitRR, legitReq)
+		if legitRR.Code != http.StatusOK {
+			t.Errorf("legitimate request after release status = %d, want 200", legitRR.Code)
+		}
 	})
 }
 
