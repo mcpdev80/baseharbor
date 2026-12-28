@@ -42,7 +42,24 @@ Optional environment variables constrain the control-plane request handling with
 - `BASEHARBOR_MAX_CONCURRENT_REQUESTS` – maximum number of concurrent in-flight requests (integer). When omitted or zero, there is no explicit limit. Negative values are rejected at startup.
 - `BASEHARBOR_REQUEST_TIMEOUT` – per-request timeout as a Go duration string (e.g. `30s`, `2m`). When omitted or zero, server-level timeouts apply. Negative values are rejected at startup.
 
-Invalid values (non-integer, negative) cause `baha platform local serve` to fail closed before opening the listener. These bounds are applied before the security chain: the resource-bounds middleware wraps the security-protected handler, so request size limits, concurrency limits and per-request timeouts are enforced before TLS termination completes, token verification, RBAC and application ownership checks. The mandatory security chain itself remains unchanged: authentication, authorization and ownership policies are never weakened or bypassed by resource bounds.
+Invalid values (non-integer, negative) cause `baha platform local serve` to fail closed before opening the listener. The mandatory security chain itself remains unchanged: authentication, authorization and ownership policies are never weakened or bypassed by resource bounds.
+
+The effective request order follows from `newControlPlaneServer`, which terminates TLS on the listener, and `buildServerHandler`, which composes the handlers below it:
+
+```text
+TLS termination (server TLSConfig)
+  -> resource bounds (body size, concurrency, per-request timeout)
+  -> authentication, tenant resolution, RBAC, application ownership
+  -> protected application API
+```
+
+Bounds are therefore enforced **after** TLS termination has completed and **before** the protected route's authentication, authorization and ownership checks. An unauthenticated oversized request is still refused by the security chain with `401`; bounds never answer on its behalf and never grant access.
+
+Two explicit exceptions and limits:
+
+- `GET /healthz` and `GET /readyz` bypass bounds entirely, so orchestrator probes cannot be rejected with `429` during load or resource exhaustion. They remain unauthenticated and expose no configuration or dependency details.
+- Bounds apply to every path the composed handler serves except those two probes: the protected `/api/` routes, the one-use Connector bootstrap enrollment exchange, `/runtime/` and `GET /metrics` on a bound runtime broker. The separate runtime documentation listener (`BASEHARBOR_RUNTIME_DOCS_LISTEN_ADDR`) is an independent server and is not subject to these bounds. None of these is a new public listener or a new exposure.
+- The per-request body limit is an additional `http.MaxBytesReader`, not a replacement. Handler-specific limits (for example the application-secret and runtime APIs) remain authoritative for their own endpoints; the effective bound on such an endpoint is the stricter of the two.
 
 ## HTTP boundaries
 

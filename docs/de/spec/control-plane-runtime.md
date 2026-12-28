@@ -42,7 +42,26 @@ Optionale Umgebungsvariablen schränken die Control-Plane-Anfragebehandlung ein,
 - `BASEHARBOR_MAX_CONCURRENT_REQUESTS` – maximale Anzahl gleichzeitig laufender Anfragen (Ganzzahl). Wenn weggelassen oder null, gibt es keine explizite Grenze. Negative Werte werden beim Start abgelehnt.
 - `BASEHARBOR_REQUEST_TIMEOUT` – Zeitlimit pro Anfrage als Go-Dauer-String (z. B. `30s`, `2m`). Wenn weggelassen oder null, gelten server-interne Zeitlimits. Negative Werte werden beim Start abgelehnt.
 
-Ungültige Werte (Nicht-Ganzzahl, negativ) führen dazu, dass `baha platform local serve` vor dem Öffnen des Listeners fehlschlägt. Diese Grenzen werden vor der Sicherheitskette angewendet: Die Ressourcengrenzen-Middleware umschließt den sicherheitsgeschützten Handler, sodass Anforderungsgrößenbegrenzungen, Nebenläufigkeitsgrenzen und Zeitlimits pro Anfrage vor dem Abschluss der TLS-Terminierung, der Token-Verifizierung, RBAC und der Applikations-Eigentumsprüfung durchgesetzt werden. Die obligatorische Sicherheitskette selbst bleibt unverändert: Authentifizierung, Autorisierung und Eigentumsrichtlinien werden durch Ressourcengrenzen niemals geschwächt oder umgangen.
+Ungültige Werte (Nicht-Ganzzahl, negativ) führen dazu, dass `baha platform local serve` vor dem Öffnen des Listeners fehlschlägt. Die obligatorische Sicherheitskette selbst bleibt unverändert: Authentifizierung, Autorisierung und Eigentumsrichtlinien werden durch Ressourcengrenzen niemals geschwächt oder umgangen.
+
+Die tatsächliche Reihenfolge folgt aus `newControlPlaneServer`, das TLS auf dem Listener terminiert, und `buildServerHandler`, das die Handler darunter zusammensetzt:
+
+```text
+TLS termination (server TLSConfig)
+  -> resource bounds (body size, concurrency, per-request timeout)
+  -> authentication, tenant resolution, RBAC, application ownership
+  -> protected application API
+```
+
+In Kurzform: TLS-Terminierung, dann Ressourcengrenzen (Anforderungsgröße, Nebenläufigkeit, Zeitlimit pro Anfrage), dann Authentifizierung, Mandantenauflösung, RBAC und Applikations-Eigentum, dann die geschützte Applikations-API.
+
+Die Grenzen werden somit **nach** abgeschlossener TLS-Terminierung und **vor** der Authentifizierungs-, Autorisierungs- und Eigentumsprüfung der geschützten Route erzwungen. Eine nicht authentifizierte Anfrage mit zu großem Anforderungstext wird weiterhin von der Sicherheitskette mit `401` abgelehnt; die Grenzen antworten nie in ihrem Namen und gewähren keinen Zugriff.
+
+Zwei ausdrückliche Ausnahmen und Grenzen:
+
+- `GET /healthz` und `GET /readyz` umgehen die Grenzen vollständig, sodass Orchestrator-Probes unter Last oder bei Ressourcenerschöpfung nicht mit `429` abgewiesen werden. Sie bleiben nicht authentifiziert und legen keine Konfigurations- oder Abhängigkeitsdetails offen.
+- Die Grenzen gelten für jeden Pfad, den der zusammengesetzte Handler ausliefert, außer diese zwei Probes: die geschützten `/api/`-Routen, der einmalige Connector-Bootstrap-Austausch, `/runtime/` und `GET /metrics` auf einem gebundenen Runtime-Broker. Der separate Runtime-Dokumentations-Listener (`BASEHARBOR_RUNTIME_DOCS_LISTEN_ADDR`) ist ein unabhängiger Server und unterliegt diesen Grenzen nicht. Keiner davon ist ein neuer öffentlicher Listener oder eine neue Offenlegung.
+- Das Anforderungsgrößenlimit pro Anfrage ist ein zusätzlicher `http.MaxBytesReader` und kein Ersatz. Handler-spezifische Limits (beispielsweise für die Applikations-Secret- und Runtime-APIs) bleiben für ihre eigenen Endpunkte maßgeblich; wirksam ist auf einem solchen Endpunkt das strengere der beiden Limits.
 
 ## HTTP-Grenzen
 

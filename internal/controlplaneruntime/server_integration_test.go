@@ -1,6 +1,7 @@
 package controlplaneruntime
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -70,12 +71,19 @@ func TestRunStartsTLSHealthReadinessAndProtectedAPI(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- Run(runCtx, Config{
-			ListenAddr:    addr,
-			DatabaseURL:   dsn,
-			OIDCIssuer:    issuer,
-			OIDCAudiences: []string{"baseharbor-test"},
-			TLSCertFile:   certFile,
-			TLSKeyFile:    keyFile,
+			ListenAddr:  addr,
+			DatabaseURL: dsn,
+			OIDCIssuer:  issuer,
+			// Active resource bounds prove the real documented order over a real
+			// TLS listener: TLS termination, then bounds, then the security chain.
+			// The bounds are deliberately tight so an unauthenticated oversized
+			// request on a protected route cannot be mistaken for a bounds answer.
+			OIDCAudiences:       []string{"baseharbor-test"},
+			TLSCertFile:         certFile,
+			TLSKeyFile:          keyFile,
+			MaxRequestBodyBytes: 64,
+			MaxConcurrentReqs:   2,
+			RequestTimeout:      10 * time.Second,
 		}, application.Store{Root: t.TempDir()})
 	}()
 
@@ -101,6 +109,24 @@ func TestRunStartsTLSHealthReadinessAndProtectedAPI(t *testing.T) {
 	resp = mustGET(t, client, baseURL+"/api/v1/apps/demo/secrets", "")
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("protected API status = %d, want 401", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// An unauthenticated request whose body is far above the active bound must still
+	// be refused by authentication, never by the resource bounds. Bounds wrap the
+	// body before the security chain runs, but nothing reads it on this path, so
+	// 401 stays the authoritative answer and the budget is not spent on it.
+	bounded := mustPUT(t, client, baseURL+"/api/v1/apps/demo/secrets/oversized",
+		bytes.Repeat([]byte("x"), 4096))
+	if bounded.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated oversized protected API status = %d, want 401", bounded.StatusCode)
+	}
+	bounded.Body.Close()
+
+	// The probe must survive the bounded run: /healthz bypasses bounds entirely.
+	resp = mustGET(t, client, baseURL+"/healthz", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("healthz after bounded rejection status = %d, want 200", resp.StatusCode)
 	}
 	resp.Body.Close()
 
@@ -220,7 +246,17 @@ func waitForHTTPS(t *testing.T, client *http.Client, endpoint string) {
 
 func mustGET(t *testing.T, client *http.Client, endpoint, bearer string) *http.Response {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	return mustDo(t, client, http.MethodGet, endpoint, nil, bearer)
+}
+
+func mustPUT(t *testing.T, client *http.Client, endpoint string, body []byte) *http.Response {
+	t.Helper()
+	return mustDo(t, client, http.MethodPut, endpoint, body, "")
+}
+
+func mustDo(t *testing.T, client *http.Client, method, endpoint string, body []byte, bearer string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(method, endpoint, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}

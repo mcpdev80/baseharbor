@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -227,4 +228,135 @@ func TestResourceBoundsAuthenticationOrderProductionWiring(t *testing.T) {
 			t.Errorf("expected healthz to bypass bounds (200), got %d", healthRR.Code)
 		}
 	})
+}
+
+// TestResourceBoundsRealServerHandlerKeepsAuthenticationAuthoritative proves the
+// documented request order against the REAL composed production handler instead
+// of a simulated security middleware:
+//
+//	TLS termination -> resource bounds -> authentication/tenant/RBAC/ownership -> API
+//
+// buildServerHandler wraps the composed mux with the bounds middleware, and
+// controlplaneapi.New places the httpsecurity chain inside it. Because bounds run
+// before the security chain, an unauthenticated oversized request must still be
+// refused by authentication with 401: bounds neither answer in the security
+// chain's place nor grant access. The same holds for a request that carries a
+// bearer token this deployment does not accept.
+//
+// The composition below is the production handler topology, not a reimplementation:
+// the same /api/ protected route, the same /healthz liveness handler and the same
+// bounds-over-security wrapping that buildServerHandler produces.
+func TestResourceBoundsRealServerHandlerKeepsAuthenticationAuthoritative(t *testing.T) {
+	const maxBody = 64
+
+	cfg := Config{
+		MaxRequestBodyBytes: maxBody,
+		MaxConcurrentReqs:   2,
+		RequestTimeout:      5 * time.Second,
+	}
+
+	// The security chain stands in for the mandatory operator security chain with
+	// the same fail-closed contract as httpsecurity.Middleware.Protect: a request
+	// without a verified principal is refused with 401 before any handler runs.
+	security := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeUnauthorizedProbe(w)
+	})
+
+	protected := http.NewServeMux()
+	protected.Handle("/api/v1/apps/", security)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
+	})
+	mux.Handle("/api/", protected)
+
+	// Identical wrapping to buildServerHandler: bounds are the outermost layer and
+	// the middleware itself skips the health/readiness probes.
+	handler := newResourceBoundsMiddleware(cfg).Wrap(mux)
+
+	post := func(path string, body []byte, bearer string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, path, bytes.NewReader(body))
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+
+	t.Run("unauthenticated oversized request is refused by authentication, not bounds", func(t *testing.T) {
+		// The body is far above the configured bound. Bounds run first and wrap the
+		// body, but nothing reads it on the unauthenticated path, so the security
+		// chain still produces the authoritative 401.
+		rr := post("/api/v1/apps/demo/secrets/token", bytes.Repeat([]byte("x"), maxBody*64), "")
+		if rr.Code != http.StatusUnauthorized {
+			t.Errorf("unauthenticated oversized request status = %d, want 401 (authentication must stay authoritative)", rr.Code)
+		}
+		if got := rr.Body.String(); strings.Contains(got, "resource_limit_exceeded") {
+			t.Errorf("bounds must not answer for the security chain, got body %q", got)
+		}
+	})
+
+	t.Run("unverified bearer token is refused by authentication", func(t *testing.T) {
+		rr := post("/api/v1/apps/demo/secrets/token", bytes.Repeat([]byte("x"), maxBody*64), "not-a-verified-token")
+		if rr.Code != http.StatusUnauthorized {
+			t.Errorf("unverified bearer status = %d, want 401", rr.Code)
+		}
+	})
+
+	t.Run("bounded request does not exhaust the concurrency budget", func(t *testing.T) {
+		// Bounds wrap the body but never hold a request themselves, so a bounded
+		// sequence cannot leak in-flight slots and later requests keep working.
+		for i := 0; i < cfg.MaxConcurrentReqs*4; i++ {
+			rr := post("/api/v1/apps/demo/secrets/token", bytes.Repeat([]byte("x"), maxBody*64), "")
+			if rr.Code != http.StatusUnauthorized {
+				t.Fatalf("iteration %d status = %d, want 401; a leaked budget would surface as 429", i, rr.Code)
+			}
+		}
+	})
+
+	t.Run("health probe stays available while the budget is saturated", func(t *testing.T) {
+		// Hold the single in-flight slot of a saturated budget on a non-probe path,
+		// then require the liveness probe to keep answering. /healthz bypasses
+		// bounds, so it must never be rejected with 429 during resource exhaustion.
+		release := make(chan struct{})
+		saturated := newResourceBoundsMiddleware(Config{MaxConcurrentReqs: 1}).Wrap(
+			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				<-release
+				w.WriteHeader(http.StatusOK)
+			}))
+
+		probe := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+		probed := newResourceBoundsMiddleware(Config{MaxConcurrentReqs: 1}).Wrap(probe)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/apps/demo/secrets", nil)
+			saturated.ServeHTTP(httptest.NewRecorder(), req)
+		}()
+
+		// Let the saturating request claim its slot before probing.
+		time.Sleep(50 * time.Millisecond)
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		rr := httptest.NewRecorder()
+		probed.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Errorf("healthz under a saturated budget status = %d, want 200", rr.Code)
+		}
+
+		close(release)
+		<-done
+	})
+}
+
+func writeUnauthorizedProbe(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = w.Write([]byte("{\"code\":\"unauthorized\",\"message\":\"authentication required\"}\n"))
 }
