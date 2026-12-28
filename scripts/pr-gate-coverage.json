@@ -6522,6 +6522,54 @@
         "source.gate.integration.podman.coreless.lifecycle"
       ],
       "selection_scope": "focused"
+    },
+    {
+      "id": "native/docker/service-gateway-acceptance",
+      "runtime": "docker",
+      "class": "runtime",
+      "scope": "pr",
+      "covers": [
+        "capability.development-gateway",
+        "capability.runtime-mtls"
+      ],
+      "kind": "runtime",
+      "demo_contract": {
+        "profile": "development-gateway",
+        "capabilities": [
+          "development-gateway",
+          "runtime-mtls"
+        ],
+        "guided_selection": "0",
+        "management_ui": "none"
+      },
+      "selection_scope": "focused",
+      "source_components": [
+        "source.internal_serviceaccess_gatewayacceptance_gateway_acceptance_test_go"
+      ]
+    },
+    {
+      "id": "native/podman/service-gateway-acceptance",
+      "runtime": "podman",
+      "class": "runtime",
+      "scope": "pr",
+      "covers": [
+        "capability.development-gateway",
+        "capability.runtime-mtls"
+      ],
+      "kind": "runtime",
+      "demo_contract": {
+        "profile": "development-gateway",
+        "capabilities": [
+          "development-gateway",
+          "runtime-mtls"
+        ],
+        "guided_selection": "0",
+        "management_ui": "none"
+      },
+      "selection_scope": "focused",
+      "source_components": [
+        "source.internal_serviceaccess_gatewayacceptance_gateway_acceptance_test_go"
+      ]
     }
   ],
   "native_checks": [
