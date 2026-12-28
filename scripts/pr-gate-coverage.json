@@ -5271,6 +5271,43 @@
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
       ]
+    },
+    {
+      "id": "source.internal_application_valkey_native_tls_boundary_test_go",
+      "path": "internal/application/valkey_native_tls_boundary_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true,
+      "required_test_names": [
+        "TestAppLocalValkeyNativeTLSBoundarySingle",
+        "TestAppLocalValkeyNativeTLSBoundaryHA"
+      ]
+    },
+    {
+      "id": "source.internal_application_valkey_native_tls_test_go",
+      "path": "internal/application/valkey_native_tls_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true,
+      "required_test_names": [
+        "TestAppLocalValkeyNativeTLSBoundary"
+      ]
+    },
+    {
+      "id": "source.internal_application_valkey_native_tls_runtime_test_go",
+      "path": "internal/application/valkey_native_tls_runtime_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true,
+      "required_test_names": [
+        "TestAppLocalValkeyNativeTLSEndToEnd"
+      ]
     }
   ],
   "gates": [
@@ -6835,7 +6872,10 @@
         "source.internal_application_runtime_lifecycle_go",
         "source.internal_application_valkey_credential_rotation_go",
         "source.internal_application_valkey_credential_rotation_helpers_go",
-        "source.internal_application_valkey_credential_rotation_runtime_go"
+        "source.internal_application_valkey_credential_rotation_runtime_go",
+        "source.internal_application_valkey_native_tls_boundary_test_go",
+        "source.internal_application_valkey_native_tls_test_go",
+        "source.internal_application_valkey_native_tls_runtime_test_go"
       ],
       "selection_scope": "focused"
     },
@@ -6932,7 +6972,10 @@
         "source.internal_application_runtime_lifecycle_go",
         "source.internal_application_valkey_credential_rotation_go",
         "source.internal_application_valkey_credential_rotation_helpers_go",
-        "source.internal_application_valkey_credential_rotation_runtime_go"
+        "source.internal_application_valkey_credential_rotation_runtime_go",
+        "source.internal_application_valkey_native_tls_boundary_test_go",
+        "source.internal_application_valkey_native_tls_test_go",
+        "source.internal_application_valkey_native_tls_runtime_test_go"
       ],
       "selection_scope": "focused"
     },
