@@ -25,11 +25,24 @@ BASEHARBOR_API_OIDC_AUDIENCES
 BASEHARBOR_API_TLS_CERT_FILE
 BASEHARBOR_API_TLS_KEY_FILE
 BASEHARBOR_API_LISTEN_ADDR
+BASEHARBOR_MAX_REQUEST_BODY_BYTES
+BASEHARBOR_MAX_CONCURRENT_REQUESTS
+BASEHARBOR_REQUEST_TIMEOUT
 ```
 
 `BASEHARBOR_API_OIDC_AUDIENCES` is a comma-separated list. `BASEHARBOR_API_LISTEN_ADDR` defaults to `127.0.0.1:8443` when omitted.
 
 Secret-bearing database URLs must be injected through the runtime environment or another trusted process boundary and must not be committed to source control.
+
+### Resource bounds
+
+Optional environment variables constrain the control-plane request handling without weakening authentication or TLS:
+
+- `BASEHARBOR_MAX_REQUEST_BODY_BYTES` – maximum request body size in bytes (integer). When omitted or zero, per-handler defaults apply. Negative values are rejected at startup.
+- `BASEHARBOR_MAX_CONCURRENT_REQUESTS` – maximum number of concurrent in-flight requests (integer). When omitted or zero, there is no explicit limit. Negative values are rejected at startup.
+- `BASEHARBOR_REQUEST_TIMEOUT` – per-request timeout as a Go duration string (e.g. `30s`, `2m`). When omitted or zero, server-level timeouts apply. Negative values are rejected at startup.
+
+Invalid values (non-integer, negative) cause `baha platform local serve` to fail closed before opening the listener. These bounds apply after the mandatory security chain: TLS, token verification, RBAC and application ownership checks remain unchanged.
 
 ## HTTP boundaries
 
