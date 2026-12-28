@@ -87,6 +87,18 @@ func TestKeycloakSingleNativeSQLInCI(t *testing.T) {
 	assertKeycloakJWKSPresent(t, ctx, driver)
 	assertKeycloakManagedRegistrationUnchanged(t, ctx, driver)
 	assertKeycloakTokenIssuerMatchesLogin(t, ctx, driver)
+
+	// Capture registration identity after first Bind/Verify, then repeat the
+	// Bind/Verify cycle with the same binding and prove identity and ownership
+	// are preserved. This detects any same-name recreation or ownership drift.
+	capturedRealmID, capturedClientUUID := assertKeycloakRegistrationIdentityPreserved(t, ctx, driver)
+	if err := driver.Bind(ctx, resource, binding); err != nil {
+		t.Fatalf("repeat Bind with same binding: %v", err)
+	}
+	if err := driver.Verify(ctx, resource, binding); err != nil {
+		t.Fatalf("repeat Verify with same binding: %v", err)
+	}
+	assertKeycloakRegistrationIdentityAfterRotation(t, ctx, driver, capturedRealmID, capturedClientUUID)
 	// Negative TLS/auth proof on the real fixture: the published endpoint is
 	// TLS-only, rejects a client that does not trust the projected gateway CA,
 	// and rejects wrong admin credentials with a real OAuth error.

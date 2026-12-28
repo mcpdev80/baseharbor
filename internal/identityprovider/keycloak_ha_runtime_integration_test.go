@@ -156,15 +156,6 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	}
 	waitForKeycloakContinuity(t, ctx, driver, resource, binding, "Keycloak credential/signing/admin rotation")
 
-	// Prove managed realm/client registration identity and ownership after all
-	// rotations. The registration must survive secret, signing and admin
-	// credential rotations unchanged.
-	assertKeycloakManagedRegistrationUnchanged(t, ctx, driver)
-
-	// Prove realm ID and client UUID are preserved after all rotations.
-	// This detects a same-name recreation that would pass a name/property-only check.
-	assertKeycloakRegistrationIdentityAfterRotation(t, ctx, driver, capturedRealmID, capturedClientUUID)
-
 	oldCA, err := os.ReadFile(files.PublicAccess.Material.CA)
 	if err != nil {
 		t.Fatalf("read Keycloak pre-rotation CA: %v", err)
@@ -177,12 +168,27 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	waitForKeycloakContinuity(t, ctx, driver, resource, binding, "Keycloak PKI rotation")
 	assertKeycloakOldCARejected(t, ctx, oldCA, files.PublicPort)
 
+	// Prove managed realm/client registration identity and ownership after all
+	// rotations (including PKI). The registration must survive secret, signing,
+	// admin credential and PKI rotations unchanged.
+	assertKeycloakManagedRegistrationUnchanged(t, ctx, driver)
+
+	// Prove realm ID and client UUID are preserved after all rotations including
+	// PKI. This detects a same-name recreation that would pass a name/property-only check.
+	assertKeycloakRegistrationIdentityAfterRotation(t, ctx, driver, capturedRealmID, capturedClientUUID)
+
 	// Negative TLS/auth proof on the real HA fixture after all rotations:
 	// the published endpoint remains TLS-only, rejects wrong trust and wrong
 	// admin credentials with real OAuth errors.
 	assertKeycloakNativeTLSDownshiftRejected(t, ctx, files.PublicPort)
 	assertKeycloakWrongTrustRejected(t, ctx, files.PublicPort)
 	assertKeycloakTokenIssuerMatchesLogin(t, ctx, driver)
+
+	// Admin boundary proofs on the real HA fixture after all rotations:
+	// positive control with real fixture admin credentials and negative
+	// rejection with wrong password and unauthenticated API read.
+	assertKeycloakAdminBoundaryPositive(t, ctx, driver)
+	assertKeycloakAdminBoundaryRejected(t, ctx, driver)
 }
 
 // Log enough public certificate metadata to distinguish a stale PostgreSQL
