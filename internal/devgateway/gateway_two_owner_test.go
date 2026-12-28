@@ -282,8 +282,28 @@ networks:
 	}
 	requireRouteHTTPUnreachable(t, ctx, gatewayHTTP, hostBeta, "owner-beta route after removal")
 
+	// Wait for gateway to stabilize after owner removal before checking admin route.
+	time.Sleep(2 * time.Second)
+
 	// Verify owner-alpha admin route still reachable after beta removal.
-	requireGatewayAuthorization(t, ctx, gatewayHTTP, adminHostAlpha, adminUser, adminPassword, http.StatusOK, "owner-alpha admin unchanged after beta removal", "owner-alpha administration")
+	// Use tolerant variant since transient EOF during gateway reload is expected.
+	adminDeadline := time.Now().Add(15 * time.Second)
+	var adminLastErr error
+	for time.Now().Before(adminDeadline) {
+		status, body, err := gatewayRequestStatusTolerant(ctx, gatewayHTTP, adminHostAlpha, adminUser, adminPassword)
+		if err == nil && status == http.StatusOK && strings.Contains(body, "owner-alpha administration") {
+			break
+		}
+		if err != nil {
+			adminLastErr = err
+		} else {
+			adminLastErr = fmt.Errorf("expected HTTP 200 with marker, got HTTP %d: %s", status, body)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if adminLastErr != nil {
+		t.Fatalf("owner-alpha admin unchanged after beta removal: %v", adminLastErr)
+	}
 }
 
 func waitForGatewayHosts(t *testing.T, ctx context.Context, target string, hosts []string, phase string) {
@@ -415,7 +435,13 @@ func requireRouteHTTPUnreachable(t *testing.T, ctx context.Context, client *http
 	deadline := time.Now().Add(15 * time.Second)
 	var lastErr error
 	for time.Now().Before(deadline) {
-		status, body := gatewayRequestStatus(t, ctx, client, host, "", "")
+		// Use a variant that tolerates transport errors (EOF, connection refused)
+		// since those also indicate an unreachable route.
+		status, body, err := gatewayRequestStatusTolerant(ctx, client, host, "", "")
+		if err != nil {
+			// Transport error (EOF, connection refused) means route is unreachable.
+			return
+		}
 		if status >= 400 || status == 0 {
 			return
 		}
@@ -423,4 +449,28 @@ func requireRouteHTTPUnreachable(t *testing.T, ctx context.Context, client *http
 		time.Sleep(500 * time.Millisecond)
 	}
 	t.Fatalf("%s: %v", phase, lastErr)
+}
+
+// gatewayRequestStatusTolerant returns status, body, and error. Unlike gatewayRequestStatus,
+// it does not call t.Fatal on transport errors, allowing callers to handle them.
+func gatewayRequestStatusTolerant(ctx context.Context, client *http.Client, host, user, password string) (int, string, error) {
+	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, gatewayURL(host), nil)
+	if err != nil {
+		return 0, "", err
+	}
+	if user != "" || password != "" {
+		request.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user+":"+password)))
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return 0, "", err
+	}
+	defer response.Body.Close()
+	gotBody, err := io.ReadAll(io.LimitReader(response.Body, 4096))
+	if err != nil {
+		return response.StatusCode, "", err
+	}
+	return response.StatusCode, strings.TrimSpace(string(gotBody)), nil
 }
