@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -88,5 +89,46 @@ func TestLokiHAReplicationFactorToleratesOneMemberLoss(t *testing.T) {
 	}
 	if strings.Contains(cfg, "replication_factor: 3") {
 		t.Fatalf("Loki HA must not require all three members for every replicated operation:\n%s", cfg)
+	}
+}
+
+func TestLokiHAIsolatesObjectStorageNetwork(t *testing.T) {
+	placement := Placement{
+		Scope:      capability.ScopeShared,
+		Project:    "bh-test-shared",
+		Network:    "bh-test-logs",
+		LokiVolume: "bh-test-loki",
+	}
+	access := serviceaccess.HTTPGatewayFiles{
+		Caddyfile: "./service-access/Caddyfile",
+		Material: serviceaccess.TLSMaterial{
+			CA:                "./service-access/runtime/ca.pem",
+			ServerCertificate: "./service-access/runtime/server.pem",
+			ServerKey:         "./service-access/runtime/server-key.pem",
+		},
+	}
+	storageNetwork := "bh-test-object-storage"
+	compose := providerComposeYAMLForModeAndAccess(
+		placement,
+		nil,
+		bhruntime.LogCollectionSyslog,
+		access,
+		0,
+		storageNetwork,
+	)
+
+	// Verify that Loki members attach to the internal storage network.
+	if !strings.Contains(compose, "object-storage-internal:") {
+		t.Errorf("Loki HA compose missing internal object storage network definition")
+	}
+	expectedNetworkName := fmt.Sprintf("name: %q", storageNetwork+"-internal")
+	if !strings.Contains(compose, expectedNetworkName) {
+		t.Errorf("Loki HA compose missing expected internal network name %s", expectedNetworkName)
+	}
+
+	// Verify that Loki members do NOT attach to the shared external object storage network.
+	// The service definitions should use object-storage-internal.
+	if strings.Contains(compose, "networks:\n      logs-internal: {}\n      object-storage: {}") {
+		t.Errorf("Loki HA compose still contains attachment to shared object-storage network")
 	}
 }
