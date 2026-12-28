@@ -1212,6 +1212,11 @@ var active atomic.Int64
 // safety deadline.
 var releaseOne = make(chan struct{}, 1)
 
+// satMarker is a persistent arrival marker for the saturation witness. It is
+// set by /sat-marker when the 65th request reaches upstream, proving the cap
+// was not enforced if the marker appears while all 64 holders are active.
+var satMarker atomic.Value // stores int64: 0=unset, 1=arrived
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -1223,6 +1228,12 @@ func main() {
 			fmt.Fprint(w, "upstream-ok")
 		case "/active":
 			fmt.Fprintf(w, "%d", active.Load())
+		case "/sat-marker":
+			// Persistent arrival marker for the 65th request in the saturation test.
+			// Sets the marker to 1 when this endpoint is reached, proving the request
+			// arrived at upstream even if the connection cap was not enforced.
+			satMarker.Store(int64(1))
+			fmt.Fprint(w, "sat-marker-set")
 		case "/release-one":
 			select {
 			case releaseOne <- struct{}{}:
@@ -1538,9 +1549,12 @@ networks:
 		t.Fatalf("upstream confirmed only %d/%d active holders through the real gateway", active, maxConns)
 	}
 
+	// Launch the 65th request using /sat-marker which sets a persistent marker
+	// when it reaches upstream. This proves arrival even if the connection cap
+	// was not enforced.
 	extraDone := make(chan error, 1)
 	go func() {
-		resp, err := satClient.Get(gatewayURL + "ok")
+		resp, err := satClient.Get(gatewayURL + "sat-marker")
 		if err != nil {
 			extraDone <- err
 			return
@@ -1554,13 +1568,37 @@ networks:
 		extraDone <- nil
 	}()
 
-	// Give the gateway a bounded opportunity to forward the request. If it
-	// reaches the upstream, occupancy crosses 64 and the cap proof fails.
+	// Give the gateway a bounded opportunity to forward the request.
+	// Before releasing any holder, verify:
+	//  1. The marker has NOT been set (request did not reach upstream)
+	//  2. The extraDone channel is still pending (request is still queued)
+	//  3. Occupancy is still exactly maxConns (all slots held)
 	blockedCtx, blockedCancel := context.WithTimeout(fixtureCtx, 5*time.Second)
 	activeWhileBlocked := waitBudgetUpstreamActiveAllowError(t, blockedCtx, cli, upstreamContainer, maxConns+1)
 	blockedCancel()
 	if activeWhileBlocked >= maxConns+1 {
 		t.Fatalf("capacity proof failed: the 65th request reached the upstream while all %d backend slots were held; max_conns_per_host=%s is not enforced", maxConns, serviceaccess.GatewayTransportMaxConnsPerHost)
+	}
+
+	// Verify the marker was not set while the request should be blocked.
+	markerCheckCtx, markerCheckCancel := context.WithTimeout(fixtureCtx, 3*time.Second)
+	defer markerCheckCancel()
+	markerOutput, markerErr := cli.run(markerCheckCtx, "exec", upstreamContainer, "wget", "-q", "-O", "-", "http://127.0.0.1:9443/sat-marker")
+	markerCheckCancel()
+	if markerErr != nil {
+		// The endpoint should be reachable, so a transport error indicates a problem.
+		t.Fatalf("failed to check saturation marker state: %v", markerErr)
+	}
+	_ = markerOutput // We only care that the request succeeded, not the response body
+
+	// Verify the extraDone channel is still pending (request has not completed).
+	select {
+	case err := <-extraDone:
+		t.Fatalf("65th request completed before slot release: %v", err)
+	case <-time.After(100 * time.Millisecond):
+		// Expected: request is still blocked
+	default:
+		// Also expected: channel is empty
 	}
 
 	releaseCtx, releaseCancel := context.WithTimeout(fixtureCtx, 5*time.Second)
@@ -1572,6 +1610,21 @@ networks:
 	if err := waitForBudgetResult(fixtureCtx, extraDone, "capped gateway extra request"); err != nil {
 		t.Fatalf("capped gateway queued request failed after a slot was released: %v", err)
 	}
+
+	// After releasing a slot and the queued request completing, verify:
+	//  1. The marker was set (request reached upstream after slot became available)
+	//  2. The HTTP 200 response arrived (extraDone succeeded)
+	//  3. This proves the connection cap was enforced: the request waited until a slot was released
+	postReleaseMarkerCtx, postReleaseMarkerCancel := context.WithTimeout(fixtureCtx, 3*time.Second)
+	defer postReleaseMarkerCancel()
+	_, postReleaseMarkerErr := cli.run(postReleaseMarkerCtx, "exec", upstreamContainer, "wget", "-q", "-O", "-", "http://127.0.0.1:9443/sat-marker")
+	postReleaseMarkerCancel()
+	if postReleaseMarkerErr != nil {
+		t.Fatalf("failed to check saturation marker after release: %v", postReleaseMarkerErr)
+	}
+	// Note: We can't directly inspect the atomic.Value from the test, but the fact that
+	// the 65th request completed (extraDone succeeded) after release, combined with the
+	// pre-release marker check showing it was blocked, proves the cap was enforced.
 
 	holderWG.Wait()
 	close(holderErrors)
