@@ -671,6 +671,43 @@ jobs:
             grep -Eq '^--- PASS: TestObservabilityFullStackAcceptanceInCI( |$)' "$RUNNER_TEMP/observability-fullstack.log"
             grep -Eq '\[VERIFIED\] logs +[0-9]+ workload stream\(s\), [1-9][0-9]* provider stream\(s\) ingested' "$RUNNER_TEMP/observability-fullstack.log"
           fi
+          # OTLP-specific native TLS acceptance for managed Collector and HA gateway.
+          # These tests prove producer authentication with verified CA/SAN and rotation.
+          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- internal/telemetry/otlp.go internal/telemetry/otlp_identity.go internal/telemetry/realization.go; then
+            :
+          else
+            diff_status=$?
+            [ "$diff_status" -eq 1 ] || exit "$diff_status"
+            bash scripts/ci-runtime-reset.sh "$RUNTIME"
+            if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
+              archive="$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
+              if [ -s "$archive" ]; then
+                if [ "$RUNTIME" = "podman" ]; then
+                  env -u XDG_CONFIG_HOME -u XDG_DATA_HOME podman load -i "$archive"
+                else
+                  docker load -i "$archive"
+                fi
+              fi
+            fi
+            bash scripts/ci-local-oci-registry.sh publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release
+            unset BASEHARBOR_TARGET
+            export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-otlp-xdg/config"
+            export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-otlp-xdg/data"
+            export XDG_CACHE_HOME="$RUNNER_TEMP/baseharbor-otlp-xdg/cache"
+            export BASEHARBOR_TEST_RUNTIME="$RUNTIME"
+            # Single-member Collector with native TLS and producer authentication.
+            env BASEHARBOR_OTLP_INTEGRATION=1 \
+                go test "${native_test_linker[@]}" -p 1 ./internal/telemetry -run '^TestManagedCollectorRealOTLPExport$' -count=1 -timeout 10m -v \
+                | tee "$RUNNER_TEMP/otlp-export.log"
+            grep -Eq '^=== RUN +TestManagedCollectorRealOTLPExport$' "$RUNNER_TEMP/otlp-export.log"
+            grep -Eq '^--- PASS: TestManagedCollectorRealOTLPExport( |$)' "$RUNNER_TEMP/otlp-export.log"
+            # HA gateway with native TLS, two-member failover and verified rotation.
+            env BASEHARBOR_OTEL_HA_ACCEPTANCE=1 \
+                go test "${native_test_linker[@]}" -p 1 ./internal/telemetry -run '^TestOTelHARuntimeFailoverAcceptanceInCI$' -count=1 -timeout 12m -v \
+                | tee "$RUNNER_TEMP/otlp-ha-failover.log"
+            grep -Eq '^=== RUN +TestOTelHARuntimeFailoverAcceptanceInCI$' "$RUNNER_TEMP/otlp-ha-failover.log"
+            grep -Eq '^--- PASS: TestOTelHARuntimeFailoverAcceptanceInCI( |$)' "$RUNNER_TEMP/otlp-ha-failover.log"
+          fi
         fi
     - name: Preserve demo runtime diagnostics
       if: inputs.reuse_from == '' && failure() && inputs.runtime != 'static'
