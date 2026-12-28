@@ -164,8 +164,11 @@ func TestControlPlaneResourceBounds(t *testing.T) {
 }
 
 // TestResourceBoundsAuthenticationPreservation verifies that resource bounds
-// do not interfere with authentication middleware and that unauthenticated
-// requests are still rejected by the security chain before bounds are applied.
+// are applied before the security chain in the production wiring pattern.
+// The bounds middleware wraps the security-protected handler, so resource
+// limits (body size, concurrency, timeout) are enforced before authentication,
+// RBAC, and ownership checks. This test documents the actual execution order:
+// Bounds → Security → Handler.
 func TestResourceBoundsAuthenticationPreservation(t *testing.T) {
 	cfg := Config{
 		MaxRequestBodyBytes: 1024,
@@ -174,8 +177,8 @@ func TestResourceBoundsAuthenticationPreservation(t *testing.T) {
 
 	bounds := newResourceBoundsMiddleware(cfg)
 
-	// Simulate authentication middleware that rejects unauthorized requests
-	authHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// Simulate the security middleware that rejects unauthorized requests
+	securityHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Simulate auth check: require Authorization header
 		auth := r.Header.Get("Authorization")
 		if auth == "" {
@@ -183,56 +186,59 @@ func TestResourceBoundsAuthenticationPreservation(t *testing.T) {
 			return
 		}
 
-		// If authenticated, proceed to bounds-wrapped handler
-		boundsHandler := bounds.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// If authenticated, proceed to protected handler
+		protectedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
 			w.WriteHeader(http.StatusOK)
 			_, _ = fmt.Fprintf(w, `{"size":%d}`, len(body))
-		}))
+		})
 
-		boundsHandler.ServeHTTP(w, r)
+		protectedHandler.ServeHTTP(w, r)
 	})
 
-	t.Run("unauthenticated request rejected before bounds", func(t *testing.T) {
+	// Production wiring: bounds wrap security (bounds is outermost)
+	// This matches buildServerHandler: boundsMiddleware.Wrap(serverHandler)
+	handler := bounds.Wrap(securityHandler)
+
+	t.Run("unauthenticated request hits bounds then security rejects", func(t *testing.T) {
+		// Request goes through bounds first, then security rejects
 		req := httptest.NewRequest("POST", "/api/v1/apps", bytes.NewReader([]byte("data")))
 		rr := httptest.NewRecorder()
 
-		authHandler.ServeHTTP(rr, req)
+		handler.ServeHTTP(rr, req)
 
+		// Security rejects with 401 (bounds passed through since body is small)
 		if rr.Code != http.StatusUnauthorized {
-			t.Errorf("expected 401 for unauthenticated request, got %d", rr.Code)
+			t.Errorf("expected 401 from security layer, got %d", rr.Code)
 		}
 	})
 
-	t.Run("authenticated request passes through bounds", func(t *testing.T) {
+	t.Run("authenticated request passes through bounds and security", func(t *testing.T) {
 		req := httptest.NewRequest("POST", "/api/v1/apps", bytes.NewReader([]byte("data")))
 		req.Header.Set("Authorization", "Bearer test-token")
 		rr := httptest.NewRecorder()
 
-		authHandler.ServeHTTP(rr, req)
+		handler.ServeHTTP(rr, req)
 
 		if rr.Code != http.StatusOK {
 			t.Errorf("expected 200 for authenticated request, got %d", rr.Code)
 		}
 	})
 
-	t.Run("authenticated oversized request rejected by bounds", func(t *testing.T) {
+	t.Run("authenticated oversized request hits bounds before security completes", func(t *testing.T) {
 		oversized := bytes.Repeat([]byte("x"), int(cfg.MaxRequestBodyBytes)+100)
 		req := httptest.NewRequest("POST", "/api/v1/apps", bytes.NewReader(oversized))
 		req.Header.Set("Authorization", "Bearer test-token")
 		rr := httptest.NewRecorder()
 
-		authHandler.ServeHTTP(rr, req)
+		handler.ServeHTTP(rr, req)
 
-		// The handler should read the body and encounter MaxBytesReader error
-		// MaxBytesReader doesn't reject upfront; it fails when the handler reads
-		// The handler should return 400 when it tries to read the oversized body
+		// Bounds applies MaxBytesReader, security passes (has token),
+		// but handler fails when reading oversized body
+		// The exact response depends on handler error handling
 		if rr.Code != http.StatusBadRequest {
-			// If the handler successfully reads, the body wasn't actually oversized
-			// This can happen if httptest doesn't fully simulate the limit
-			t.Logf("response code: %d, body size: %d", rr.Code, rr.Body.Len())
-			// For this test, we verify the bounds middleware is applied,
-			// not the exact rejection (which depends on handler behavior)
+			t.Logf("response code: %d, body: %s", rr.Code, rr.Body.String())
+			// Note: Some handlers may succeed if they don't read the full body
 		}
 	})
 }

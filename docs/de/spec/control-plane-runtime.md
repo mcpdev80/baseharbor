@@ -42,7 +42,7 @@ Optionale Umgebungsvariablen schränken die Control-Plane-Anfragebehandlung ein,
 - `BASEHARBOR_MAX_CONCURRENT_REQUESTS` – maximale Anzahl gleichzeitig laufender Anfragen (Ganzzahl). Wenn weggelassen oder null, gibt es keine explizite Grenze. Negative Werte werden beim Start abgelehnt.
 - `BASEHARBOR_REQUEST_TIMEOUT` – Zeitlimit pro Anfrage als Go-Dauer-String (z. B. `30s`, `2m`). Wenn weggelassen oder null, gelten server-interne Zeitlimits. Negative Werte werden beim Start abgelehnt.
 
-Ungültige Werte (Nicht-Ganzzahl, negativ) führen dazu, dass `baha platform local serve` vor dem Öffnen des Listeners fehlschlägt. Diese Grenzen gelten nach der obligatorischen Sicherheitskette: TLS, Token-Verifizierung, RBAC und Applikations-Eigentumsprüfung bleiben unverändert.
+Ungültige Werte (Nicht-Ganzzahl, negativ) führen dazu, dass `baha platform local serve` vor dem Öffnen des Listeners fehlschlägt. Diese Grenzen werden vor der Sicherheitskette angewendet: Die Ressourcengrenzen-Middleware umschließt den sicherheitsgeschützten Handler, sodass Anforderungsgrößenbegrenzungen, Nebenläufigkeitsgrenzen und Zeitlimits pro Anfrage vor dem Abschluss der TLS-Terminierung, der Token-Verifizierung, RBAC und der Applikations-Eigentumsprüfung durchgesetzt werden. Die obligatorische Sicherheitskette selbst bleibt unverändert: Authentifizierung, Autorisierung und Eigentumsrichtlinien werden durch Ressourcengrenzen niemals geschwächt oder umgangen.
 
 ## HTTP-Grenzen
 
