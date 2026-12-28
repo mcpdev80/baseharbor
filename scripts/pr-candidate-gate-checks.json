@@ -125,6 +125,24 @@
           "target": "candidate_installation_destroy_podman"
         }
       ]
+    },
+    {
+      "id": "gateway/runtime-continuity",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/devgateway/gateway_test.go",
+        "internal/devgateway/gateway_runtime_integration_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_gateway_continuity_docker"
+        },
+        {
+          "kind": "workflow_job",
+          "target": "candidate_gateway_continuity_podman"
+        }
+      ]
     }
   ]
 }

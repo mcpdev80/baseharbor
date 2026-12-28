@@ -625,40 +625,95 @@ func TestRemoveOwnersPreservesRemainingOwners(t *testing.T) {
 func TestRelatedRedirectURLsDeniesAdminBypass(t *testing.T) {
 	// This test verifies that admin endpoints cannot bypass the gateway's
 	// security boundary through related redirect URLs. The admin endpoint
-	// should not be accessible through public route redirects.
+	// should only be able to redirect to its paired identity login route,
+	// not to arbitrary routes or other owners' routes.
 
-	// Setup: Create routes with a public host and an admin endpoint
+	// Setup: Create routes with admin endpoints and their paired identity routes
 	routes := []Route{
 		{
 			Owner:    "app/demo",
-			Key:      "app:public",
-			Host:     "demo.baseharbor.localhost",
-			Upstream: "http://app:8080",
-			Network:  "app-network",
-		},
-		{
-			Owner:    "app/demo",
-			Key:      "app:admin",
+			Key:      "app/demo/admin",
 			Host:     "admin.demo.baseharbor.localhost",
 			Upstream: "http://app-admin:8080",
 			Network:  "app-network",
 		},
+		{
+			Owner:    "app/demo",
+			Key:      "app/demo/login",
+			Host:     "login.demo.baseharbor.localhost",
+			Upstream: "http://app-login:8080",
+			Network:  "app-network",
+		},
+		{
+			Owner:    "shared/keycloak",
+			Key:      "shared/keycloak/identity-admin",
+			Host:     "keycloak-admin.baha.localhost",
+			Upstream: "http://keycloak-admin:8080",
+			Network:  "keycloak-network",
+		},
+		{
+			Owner:    "shared/keycloak",
+			Key:      "shared/keycloak/identity",
+			Host:     "keycloak.baha.localhost",
+			Upstream: "http://keycloak:8080",
+			Network:  "keycloak-network",
+		},
+		{
+			Owner:    "other/app",
+			Key:      "other/app/login",
+			Host:     "other-login.baseharbor.localhost",
+			Upstream: "http://other-login:8080",
+			Network:  "other-network",
+		},
 	}
 
-	// The admin route should not be included in redirects from the public route
-	relatedURLs := relatedRedirectURLs(routes, routes[0], 18443)
+	// Test 1: Admin route with /admin suffix should only redirect to /login of same owner
+	got := relatedRedirectURLs(routes, routes[0], 18443)
+	if len(got) != 1 || got[0] != "https://login.demo.baseharbor.localhost:18443" {
+		t.Fatalf("admin route should redirect only to paired login route of same owner, got %#v", got)
+	}
 
-	for _, url := range relatedURLs {
-		if strings.Contains(url, "admin") {
-			t.Fatalf("admin endpoint leaked into related redirect URLs: %s", url)
+	// Test 2: Admin route with /identity-admin suffix should only redirect to /identity of same owner
+	got = relatedRedirectURLs(routes, routes[2], 18443)
+	if len(got) != 1 || got[0] != "https://keycloak.baha.localhost:18443" {
+		t.Fatalf("identity-admin route should redirect only to paired identity route of same owner, got %#v", got)
+	}
+
+	// Test 3: Foreign owner routes should not allow redirects (owner isolation)
+	// Create an admin route for a different owner
+	foreignRoutes := append(routes, Route{
+		Owner:    "foreign/owner",
+		Key:      "foreign/owner/admin",
+		Host:     "foreign-admin.baseharbor.localhost",
+		Upstream: "http://foreign-admin:8080",
+		Network:  "foreign-network",
+	})
+	got = relatedRedirectURLs(foreignRoutes, foreignRoutes[5], 18443)
+	// Should not find the foreign owner's login route
+	for _, url := range got {
+		if strings.Contains(url, "other-login") {
+			t.Fatalf("admin route leaked redirect to different owner's login route: %s", url)
 		}
 	}
 
-	// Verify that the public route itself is not in the redirect list
-	// (redirects should be for related routes, not the route itself)
-	for _, url := range relatedURLs {
-		if strings.Contains(url, routes[0].Host) && !strings.Contains(url, routes[1].Host) {
-			t.Fatalf("public route should not redirect to itself: %s", url)
-		}
+	// Test 4: Public route without /admin or /identity-admin suffix should have no redirects
+	got = relatedRedirectURLs(routes, routes[1], 18443)
+	if len(got) != 0 {
+		t.Fatalf("non-admin route should not have related redirect URLs, got %#v", got)
+	}
+
+	// Test 5: Admin route with no matching identity/login route should return empty
+	routesWithoutPair := []Route{
+		{
+			Owner:    "lonely/admin",
+			Key:      "lonely/admin/admin",
+			Host:     "lonely-admin.baseharbor.localhost",
+			Upstream: "http://lonely-admin:8080",
+			Network:  "lonely-network",
+		},
+	}
+	got = relatedRedirectURLs(routesWithoutPair, routesWithoutPair[0], 18443)
+	if len(got) != 0 {
+		t.Fatalf("admin route without paired login should return empty redirects, got %#v", got)
 	}
 }
