@@ -1384,6 +1384,12 @@ jobs:
           elif git cat-file -e "$HEAD_SHA:scripts/pr-native-source-minima.json" 2>/dev/null; then
             git show "$HEAD_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima.json"
           fi
+          # The validator runs from the checked-out base with cwd=$effective_base checkout.
+          # Place the minima file where the validator expects it: scripts/ beneath cwd.
+          if [[ -f "$RUNNER_TEMP/pr-native-source-minima.json" ]]; then
+            mkdir -p scripts
+            cp "$RUNNER_TEMP/pr-native-source-minima.json" scripts/pr-native-source-minima.json
+          fi
           # Keep old stacked branches compatible during rollout.
           candidate_args=()
           if python3 "$RUNNER_TEMP/pr-gate-plan.py" --help | grep -q -- --candidate-coverage; then
