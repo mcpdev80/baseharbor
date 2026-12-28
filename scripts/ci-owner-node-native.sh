@@ -49,3 +49,6 @@ export BASEHARBOR_TLS_NEGATIVE_ACCEPTANCE=1
 require_pass ./internal/runtime TestSinglePostgresRejectsInvalidCA 2m
 require_pass ./internal/runtime TestSinglePostgresRejectsSANMismatch 2m
 require_pass ./internal/runtime TestSinglePostgresRejectsWrongPassword 2m
+
+# Native SQL/TLS acceptance tests for card 0430-011: real SQL connections with TLS verification
+require_pass ./cmd/baha TestSinglePostgresNativeTLSSQLAcceptance 10m
