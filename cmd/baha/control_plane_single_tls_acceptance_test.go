@@ -43,15 +43,15 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 		t.Fatalf("resolve selected control-plane files: %v", err)
 	}
 
-	// Read the runtime environment to extract PostgreSQL connection parameters.
-	env, err := bhruntime.LoadConfig(files.Env)
+	// Load control-plane credentials (correct source for PostgreSQL auth).
+	credentials, err := bhruntime.LoadControlPlaneCredentials(files)
 	if err != nil {
-		t.Fatalf("load runtime config: %v", err)
+		t.Fatalf("load control-plane credentials: %v", err)
 	}
 
 	// Verify the positive case: connection with correct CA and credentials succeeds.
 	t.Run("positive_sql_connection_with_verify_full", func(t *testing.T) {
-		result := verifyTLSConnection(t, rt, files, env, "postgres-member-1", true, true, true)
+		result := verifyTLSConnection(t, rt, files, credentials, "postgres-member-1", true, true, true)
 		if !result.success {
 			t.Fatalf("expected successful connection with verify-full, got: %s", result.error)
 		}
@@ -63,7 +63,7 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 
 	// Negative case 1: Invalid CA (different certificate authority).
 	t.Run("reject_connection_with_invalid_ca", func(t *testing.T) {
-		result := verifyTLSConnectionWithInvalidCA(t, rt, files, env)
+		result := verifyTLSConnectionWithInvalidCA(t, rt, files, credentials)
 		if result.success {
 			t.Fatalf("expected connection to fail with invalid CA, but it succeeded: %s", result.output)
 		}
@@ -80,7 +80,7 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 
 	// Negative case 2: Hostname/SAN mismatch (connecting to wrong host).
 	t.Run("reject_connection_with_wrong_hostname", func(t *testing.T) {
-		result := verifyTLSConnection(t, rt, files, env, "postgres-member-999", true, true, true)
+		result := verifyTLSConnection(t, rt, files, credentials, "postgres-member-999", true, true, true)
 		if result.success {
 			t.Fatalf("expected connection to fail with wrong hostname/SAN, but it succeeded: %s", result.output)
 		}
@@ -96,7 +96,7 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 
 	// Negative case 3: Wrong password.
 	t.Run("reject_connection_with_wrong_password", func(t *testing.T) {
-		result := verifyTLSConnection(t, rt, files, env, "postgres-member-1", true, true, false)
+		result := verifyTLSConnection(t, rt, files, credentials, "postgres-member-1", true, true, false)
 		if result.success {
 			t.Fatalf("expected connection to fail with wrong password, but it succeeded: %s", result.output)
 		}
@@ -118,11 +118,12 @@ type tlsTestResult struct {
 }
 
 // verifyTLSConnection attempts a real SQL connection with configurable TLS/auth parameters.
+// Uses stdin for password delivery to avoid command-line exposure (safe pattern from probeControlPlanePostgresTLS).
 func verifyTLSConnection(
 	t *testing.T,
 	rt bhruntime.RuntimeProvider,
 	files bhruntime.Files,
-	env bhruntime.Config,
+	credentials bhruntime.ControlPlaneCredentials,
 	targetHost string,
 	useVerifyFull bool,
 	useValidCA bool,
@@ -130,53 +131,58 @@ func verifyTLSConnection(
 ) tlsTestResult {
 	t.Helper()
 
-	// Build the SQL script that will be executed inside postgres-admin container.
-	var script strings.Builder
+	// Build script using safe stdin pattern for password.
+	// Script reads password from stdin, then executes psql with environment variables.
+	const script = `IFS= read -r PGPASSWORD
+export PGPASSWORD PGCONNECT_TIMEOUT=5
+if [ "$USE_VALID_CA" = "1" ]; then
+  export PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem
+else
+  # Invalid CA: use non-existent cert path to trigger validation error
+  export PGSSLROOTCERT=/tmp/nonexistent-ca-for-test.pem
+fi
+if [ "$USE_VERIFY_FULL" = "1" ]; then
+  export PGSSLMODE=verify-full
+else
+  export PGSSLMODE=require
+fi
+exec psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc 'SELECT '"'"'baseharbor_tls_positive_marker'"'"' AS marker'`
 
-	// Set up environment variables based on the test scenario.
+	// Determine which password to use.
+	password := credentials.PostgresPassword
+	if !useCorrectPassword {
+		password = "definitely-wrong-password-12345"
+	}
+
+	// Build stdin: first line is password, rest are script arguments.
+	stdinContent := password + "\n"
+
+	// Pass environment flags and script arguments.
+	// Note: arguments come after "--" in ExecProjectInput.
+	useValidCAFlag := "0"
 	if useValidCA {
-		script.WriteString("export PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem\n")
-	} else {
-		// Generate an invalid CA certificate.
-		script.WriteString(`
-INVALID_CA=$(mktemp /tmp/invalid-ca.XXXXXX)
-openssl ecparam -genkey -name prime256v1 -out /tmp/invalid-ca-key.pem 2>/dev/null
-openssl req -new -x509 -key /tmp/invalid-ca-key.pem -out "$INVALID_CA" -days 1 -subj "/CN=Invalid Test CA" 2>/dev/null
-export PGSSLROOTCERT="$INVALID_CA"
-`)
+		useValidCAFlag = "1"
 	}
-
+	useVerifyFullFlag := "0"
 	if useVerifyFull {
-		script.WriteString("export PGSSLMODE=verify-full\n")
-	} else {
-		script.WriteString("export PGSSLMODE=require\n")
+		useVerifyFullFlag = "1"
 	}
 
-	if useCorrectPassword {
-		script.WriteString("export PGPASSWORD='" + env.PostgresPassword + "'\n")
-	} else {
-		script.WriteString("export PGPASSWORD='definitely-wrong-password-12345'\n")
-	}
+	// We need to pass environment variables through the script itself since ExecProjectInput
+	// doesn't support direct env injection. Embed them as assignments in the script.
+	fullScript := "export USE_VALID_CA=" + useValidCAFlag + " USE_VERIFY_FULL=" + useVerifyFullFlag + "\n" + script
 
-	// Attempt connection and execute a query that returns a marker.
-	script.WriteString(`
-psql --no-psqlrc -h ` + targetHost + ` -p 5432 -U postgres -d postgres \
-  -Atq -v ON_ERROR_STOP=1 \
-  -c "SELECT 'baseharbor_tls_positive_marker' AS marker" 2>&1
-`)
-
-	// Execute the script inside the postgres-admin container.
-	stdin := []byte("\n")
 	output, err := rt.ExecProjectInput(
 		context.Background(),
 		files.Project,
 		files.Compose,
 		files.Env,
-		stdin,
+		[]byte(stdinContent),
 		"postgres-admin",
 		"sh",
 		"-ec",
-		script.String(),
+		fullScript,
+		"--", targetHost, credentials.PostgresUser,
 	)
 
 	result := tlsTestResult{
@@ -191,43 +197,51 @@ psql --no-psqlrc -h ` + targetHost + ` -p 5432 -U postgres -d postgres \
 }
 
 // verifyTLSConnectionWithInvalidCA attempts a connection with an explicitly invalid CA.
+// Uses stdin for password and generates an independent CA via openssl inside the container.
 func verifyTLSConnectionWithInvalidCA(
 	t *testing.T,
 	rt bhruntime.RuntimeProvider,
 	files bhruntime.Files,
-	env bhruntime.Config,
+	credentials bhruntime.ControlPlaneCredentials,
 ) tlsTestResult {
 	t.Helper()
 
-	// Build a script that generates an invalid CA and attempts connection.
-	script := `
-set -e
+	// Build script that generates an invalid CA and attempts connection using safe stdin pattern.
+	// This creates a temporary CA outside the postgres-admin read-only filesystem.
+	const script = `IFS= read -r PGPASSWORD
+export PGPASSWORD PGCONNECT_TIMEOUT=5
 
-# Generate an invalid CA certificate (different from the legitimate one).
+# Generate independent invalid CA certificate in tmpfs (postgres-admin has /tmp writable).
 INVALID_CA=$(mktemp /tmp/invalid-ca.XXXXXX)
-openssl ecparam -genkey -name prime256v1 -out /tmp/invalid-ca-key.pem 2>/dev/null
-openssl req -new -x509 -key /tmp/invalid-ca-key.pem -out "$INVALID_CA" -days 1 -subj "/CN=Invalid Test CA" 2>/dev/null
+INVALID_KEY=$(mktemp /tmp/invalid-key.XXXXXX)
+
+# Create a new CA with openssl (available in postgres:18-alpine).
+openssl ecparam -genkey -name prime256v1 -out "$INVALID_KEY" 2>/dev/null
+openssl req -new -x509 -key "$INVALID_KEY" -out "$INVALID_CA" -days 1 -subj "/CN=Independent Test CA" 2>/dev/null
+
+# Cleanup on exit.
+trap 'rm -f "$INVALID_CA" "$INVALID_KEY"' EXIT
 
 export PGSSLMODE=verify-full
 export PGSSLROOTCERT="$INVALID_CA"
-export PGPASSWORD='` + env.PostgresPassword + `'
 
-# Attempt connection - should fail due to invalid CA.
-psql --no-psqlrc -h postgres-member-1 -p 5432 -U postgres -d postgres \
-  -Atq -v ON_ERROR_STOP=1 -c "SELECT 1" 2>&1
-`
+# Attempt connection - should fail due to invalid CA (not the server's CA).
+exec psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc 'SELECT 1'`
 
-	stdin := []byte("\n")
+	// Pass password via stdin (safe pattern).
+	stdinContent := credentials.PostgresPassword + "\n"
+
 	output, err := rt.ExecProjectInput(
 		context.Background(),
 		files.Project,
 		files.Compose,
 		files.Env,
-		stdin,
+		[]byte(stdinContent),
 		"postgres-admin",
 		"sh",
 		"-ec",
 		script,
+		"--", "postgres-member-1", credentials.PostgresUser,
 	)
 
 	result := tlsTestResult{
