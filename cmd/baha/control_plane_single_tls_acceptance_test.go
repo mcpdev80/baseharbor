@@ -69,14 +69,12 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 		if result.success {
 			t.Fatalf("expected connection to fail with invalid CA, but it succeeded: %s", result.output)
 		}
-		// Verify the error indicates a certificate/CA validation failure.
+		// Verify the error indicates a certificate chain validation failure, not just a missing file.
 		errLower := strings.ToLower(result.error)
-		if !strings.Contains(errLower, "certificate") &&
-			!strings.Contains(errLower, "certificate verify failed") &&
-			!strings.Contains(errLower, "self signed certificate") &&
+		if !strings.Contains(errLower, "self signed certificate") &&
 			!strings.Contains(errLower, "unable to get local issuer") &&
-			!strings.Contains(errLower, "no certificate") {
-			t.Fatalf("expected TLS/CA validation error, got: %s", result.error)
+			!strings.Contains(errLower, "certificate verify failed") {
+			t.Fatalf("expected TLS/CA chain validation error (self signed, unable to get issuer, or verify failed), got: %s", result.error)
 		}
 		t.Logf("✓ Negative case 1: Connection with invalid CA rejected: %s", result.error)
 	})
@@ -213,12 +211,25 @@ func verifyTLSConnectionWithForeignCA(
 ) tlsTestResult {
 	t.Helper()
 
-	// Build script that uses a foreign CA file to trigger validation error.
+	// Build script that generates a disposable self-signed CA and uses it to trigger validation error.
+	// This ensures we test actual certificate validation, not file existence.
 	const script = `IFS= read -r PGPASSWORD
 export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full
-# Use the OpenBao CA as a foreign CA that doesn't match the PostgreSQL server certificate
-export PGSSLROOTCERT=/run/baseharbor/openbao/ca.pem
-exec psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc 'SELECT 1'`
+
+# Generate a disposable self-signed CA certificate for this test
+openssl req -x509 -newkey rsa:2048 -keyout /tmp/test-ca-key.pem -out /tmp/test-foreign-ca.pem \
+  -days 1 -nodes -subj "/CN=baseharbor-test-foreign-ca" 2>/dev/null || \
+  { echo "Failed to generate test CA" >&2; exit 1; }
+
+# Use the foreign CA to attempt connection
+export PGSSLROOTCERT=/tmp/test-foreign-ca.pem
+psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc 'SELECT 1'
+EXIT_CODE=$?
+
+# Cleanup
+rm -f /tmp/test-foreign-ca.pem /tmp/test-ca-key.pem
+
+exit $EXIT_CODE`
 
 	// Pass password via stdin (safe pattern).
 	stdinContent := credentials.PostgresPassword + "\n"
@@ -257,18 +268,24 @@ func verifyTLSConnectionWithWrongHostname(
 ) tlsTestResult {
 	t.Helper()
 
-	// Build script that uses hostaddr (real IP) and host (wrong name) to trigger SAN mismatch.
+	// Build script that uses PGHOSTADDR (real IP) and host (wrong name) to trigger SAN mismatch.
 	// The script first resolves postgres-member-1 to get its IP, then connects with a wrong hostname.
 	const script = `IFS= read -r PGPASSWORD
 export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem
+
 # Resolve the real IP of postgres-member-1
 REAL_IP=$(getent hosts postgres-member-1 | awk '{print $1}' | head -1)
 if [ -z "$REAL_IP" ]; then
   echo "Failed to resolve postgres-member-1" >&2
   exit 1
 fi
-# Connect with wrong hostname but real IP address
-exec psql --no-psqlrc -h wrong-hostname-not-in-cert -p 5432 -U "$1" -d postgres -v ON_ERROR_STOP=1 -Atqc 'SELECT 1' hostaddr="$REAL_IP"`
+
+# Use PGHOSTADDR to bypass DNS but keep wrong hostname for cert verification
+export PGHOSTADDR="$REAL_IP"
+
+# Connect with wrong hostname; PGHOSTADDR ensures we reach the server, but cert SAN won't match
+psql --no-psqlrc -h wrong-hostname-not-in-cert -p 5432 -U "$1" -d postgres -v ON_ERROR_STOP=1 -Atqc 'SELECT 1'
+`
 
 	// Pass password via stdin (safe pattern).
 	stdinContent := credentials.PostgresPassword + "\n"
