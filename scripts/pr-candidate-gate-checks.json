@@ -145,6 +145,24 @@
           "name": "TestKeycloakLifecycleHidesComposeVocabularyFromDriver"
         }
       ]
+    },
+    {
+      "id": "identity/keycloak-native-tls-acceptance",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/identityprovider/keycloak_single_native_ci_test.go",
+        "internal/identityprovider/keycloak_ha_runtime_integration_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_keycloak_native_docker"
+        },
+        {
+          "kind": "workflow_job",
+          "target": "candidate_keycloak_native_podman"
+        }
+      ]
     }
   ]
 }
