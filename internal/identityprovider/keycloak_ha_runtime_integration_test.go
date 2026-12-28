@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -106,6 +108,11 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	}
 	assertKeycloakStableSurfaces(t, ctx, driver)
 
+	// Prove managed realm/client registration identity and ownership before
+	// failover and rotations. This is the same registration proof the single
+	// journey runs; the HA journey must also prove it across the cluster.
+	assertKeycloakManagedRegistrationUnchanged(t, ctx, driver)
+
 	environment := mustKeycloakRuntimeEnv(t, files.Env)
 
 	// Keycloak members are active/active behind the stable frontend. Loss of one
@@ -144,6 +151,11 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 		t.Fatalf("rotate Keycloak admin credential: %v", err)
 	}
 	waitForKeycloakContinuity(t, ctx, driver, resource, binding, "Keycloak credential/signing/admin rotation")
+
+	// Prove managed realm/client registration identity and ownership after all
+	// rotations. The registration must survive secret, signing and admin
+	// credential rotations unchanged.
+	assertKeycloakManagedRegistrationUnchanged(t, ctx, driver)
 
 	oldCA, err := os.ReadFile(files.PublicAccess.Material.CA)
 	if err != nil {
@@ -257,10 +269,10 @@ func assertKeycloakOldCARejected(t *testing.T, ctx context.Context, oldCA []byte
 
 // assertKeycloakNativeTLSDownshiftRejected proves that the published identity
 // endpoint does not serve plaintext OIDC content. The gateway is configured for
-// TLS termination, so a plaintext request must fail — either with a transport
-// error (TLS handshake failure, connection reset) or with an HTTP error that
-// does not expose valid OIDC discovery content. A plaintext 200 with a valid
-// discovery document would be a TLS termination regression.
+// TLS termination, so a plaintext request must fail with a TLS-specific error:
+// either a transport error indicating a TLS handshake failure or a plaintext
+// rejection, or an HTTP error. A plaintext 200 with a valid discovery document
+// would be a TLS termination regression.
 func assertKeycloakNativeTLSDownshiftRejected(t *testing.T, ctx context.Context, port int) {
 	t.Helper()
 	client := &http.Client{
@@ -282,8 +294,8 @@ func assertKeycloakNativeTLSDownshiftRejected(t *testing.T, ctx context.Context,
 		defer resp.Body.Close()
 		// A plaintext HTTP 200 with a valid discovery document would prove the
 		// endpoint serves plaintext OIDC content — a regression. Any other
-		// status (including 4xx) or a transport error is acceptable because it
-		// proves the endpoint is not serving plaintext OIDC content.
+		// status (including 4xx) proves the endpoint is not serving plaintext
+		// OIDC content, but we must confirm it is a TLS-specific rejection.
 		if resp.StatusCode == http.StatusOK {
 			var doc discoveryDocument
 			if decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); decodeErr == nil && doc.Issuer != "" {
@@ -291,18 +303,28 @@ func assertKeycloakNativeTLSDownshiftRejected(t *testing.T, ctx context.Context,
 			}
 			t.Fatalf("plaintext HTTP to the identity endpoint returned HTTP 200; TLS-only endpoint not proven")
 		}
-		t.Logf("plaintext identity endpoint correctly rejected with HTTP %d", resp.StatusCode)
+		// For non-200 responses, verify the error is TLS-related (400 Bad Request
+		// or 426 Upgrade Required are typical for plaintext to TLS-only).
+		if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusUpgradeRequired {
+			t.Fatalf("plaintext identity endpoint returned unexpected HTTP %d (expected 400 or 426 for TLS-only rejection)", resp.StatusCode)
+		}
+		t.Logf("plaintext identity endpoint correctly rejected with HTTP %d (TLS-only enforcement)", resp.StatusCode)
 		return
 	}
-	// A transport error (connection refused, TLS handshake failure, etc.) is
-	// the expected outcome for a TLS-only endpoint receiving plaintext.
-	t.Logf("plaintext identity endpoint correctly rejected at transport layer: %v", err)
+	// A transport error is expected for a TLS-only endpoint receiving plaintext.
+	// Verify it is a TLS-related error, not a generic network failure.
+	errStr := err.Error()
+	if !strings.Contains(errStr, "tls") && !strings.Contains(errStr, "TLS") &&
+		!strings.Contains(errStr, "handshake") && !strings.Contains(errStr, "connection reset") {
+		t.Fatalf("plaintext identity endpoint transport error is not TLS-specific: %v", err)
+	}
+	t.Logf("plaintext identity endpoint correctly rejected at transport layer (TLS-specific): %v", err)
 }
 
 // assertKeycloakWrongTrustRejected proves that the stable identity endpoint
 // rejects a client that does not trust the projected gateway CA. The client
 // trust pool is deliberately empty, so the handshake must fail certificate
-// verification rather than pass.
+// verification with a specific x509 error, not a generic transport failure.
 func assertKeycloakWrongTrustRejected(t *testing.T, ctx context.Context, port int) {
 	t.Helper()
 	roots := x509.NewCertPool()
@@ -331,7 +353,14 @@ func assertKeycloakWrongTrustRejected(t *testing.T, ctx context.Context, port in
 		_ = resp.Body.Close()
 		t.Fatal("identity endpoint accepted a client that does not trust the projected gateway CA")
 	}
-	t.Logf("wrong-trust client correctly rejected: %v", err)
+	// The error must be a certificate verification failure, not a generic
+	// connection or TLS error. Check for x509 unknown authority or certificate
+	// signed by unknown authority.
+	errStr := err.Error()
+	if !strings.Contains(errStr, "x509") && !strings.Contains(errStr, "certificate signed by unknown authority") {
+		t.Fatalf("wrong-trust rejection is not a certificate verification failure: %v", err)
+	}
+	t.Logf("wrong-trust client correctly rejected with certificate verification error: %v", err)
 }
 
 // assertKeycloakJWKSPresent proves that the public JWKS endpoint of the real
@@ -414,12 +443,77 @@ func assertKeycloakManagedRegistrationUnchanged(t *testing.T, ctx context.Contex
 	t.Logf("managed Keycloak realm/client registration proof passed for realm %q client %q", driver.realm, driver.clientID)
 }
 
-// assertKeycloakTokenIssuerMatchesLogin proves that the discovery token
-// endpoint and the JWKS URI share the same realm issuer as the discovery
-// document, and that a deliberately wrong admin credential is rejected by the
-// real token endpoint. The wrong-credential probe uses a random secret that is
-// never a valid Keycloak password, so the endpoint must answer with an
-// authentication error rather than a token.
+// mintKeycloakPublicProbeToken obtains a genuinely signed access token through
+// the stable public token endpoint using the isolated, explicitly created
+// probe client. The managed application client and its registration are never
+// modified by this helper. The returned token is only used for signature and
+// issuer verification and is never logged, returned for storage, or printed.
+func mintKeycloakPublicProbeToken(ctx context.Context, driver *KeycloakDriver, tokenEndpoint, probeClientID, probeSecret string) (string, error) {
+	if driver.instance.PublicHTTPClient == nil {
+		return "", errors.New("Keycloak public HTTP client is unavailable")
+	}
+	form := url.Values{}
+	form.Set("grant_type", "client_credentials")
+	form.Set("client_id", probeClientID)
+	form.Set("client_secret", probeSecret)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := driver.instance.PublicHTTPClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("public token endpoint probe failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("public token endpoint probe returned HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+		return "", fmt.Errorf("decode public token endpoint response: %w", err)
+	}
+	token := strings.TrimSpace(payload.AccessToken)
+	if token == "" {
+		return "", errors.New("public token endpoint returned an empty access token")
+	}
+	return token, nil
+}
+
+// ensureIsolatedIssuerProbeClient creates a dedicated confidential service-account
+// client for the issuer proof, separate from the managed application client.
+// The client is explicitly named and owned by the test; it is deleted after use.
+func ensureIsolatedIssuerProbeClient(ctx context.Context, admin *keycloakAdmin, realm, clientID, secret string) (string, error) {
+	return admin.reconcileClient(ctx, realm, keycloakClient{
+		ClientID:                  clientID,
+		Name:                      "BaseHarbor issuer proof probe",
+		Enabled:                   true,
+		Protocol:                  "openid-connect",
+		PublicClient:              false,
+		StandardFlowEnabled:       false,
+		DirectAccessGrantsEnabled: true,
+		ServiceAccountsEnabled:    true,
+		Secret:                    secret,
+		Attributes: map[string]string{
+			"baseharbor.owner": "issuer-proof-probe",
+		},
+	})
+}
+
+// assertKeycloakTokenIssuerMatchesLogin proves that the public identity surface
+// is a truthful issuer, not just a URL-prefix agreement:
+//  1. the discovery authorization endpoint belongs to the realm issuer;
+//  2. a token actually minted through the public token endpoint verifies against
+//     the public JWKS and carries exactly the expected realm issuer in its `iss`
+//     claim (not merely a matching URL prefix);
+//  3. a deliberately wrong admin credential is rejected by the real token
+//     endpoint with the concrete OAuth error invalid_grant.
+//
+// The probe uses an isolated, explicitly created and deleted service-account
+// client; the managed application client registration is never touched. Tokens
+// and secrets are never logged.
 func assertKeycloakTokenIssuerMatchesLogin(t *testing.T, ctx context.Context, driver *KeycloakDriver) {
 	t.Helper()
 	if driver.instance.PublicHTTPClient == nil {
@@ -427,12 +521,16 @@ func assertKeycloakTokenIssuerMatchesLogin(t *testing.T, ctx context.Context, dr
 	}
 	base := strings.TrimRight(driver.instance.EndpointBaseURL, "/")
 	issuer := base + "/realms/" + url.PathEscape(driver.realm)
-	discovery, err := FetchDiscoveryAt(ctx, driver.instance.PublicHTTPClient, issuer, issuer)
+	publicIssuer := strings.TrimRight(driver.instance.PublicBaseURL, "/") + "/realms/" + url.PathEscape(driver.realm)
+	discovery, err := FetchDiscoveryAt(ctx, driver.instance.PublicHTTPClient, issuer, publicIssuer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if discovery.Issuer != issuer {
-		t.Fatalf("discovery issuer drift: got %q want %q", discovery.Issuer, issuer)
+	if discovery.Issuer != publicIssuer {
+		t.Fatalf("discovery issuer drift: got %q want %q", discovery.Issuer, publicIssuer)
+	}
+	if discovery.AuthorizationEndpoint == "" || !strings.HasPrefix(discovery.AuthorizationEndpoint, issuer+"/") {
+		t.Fatalf("authorization endpoint does not belong to the realm issuer: %q (issuer %q)", discovery.AuthorizationEndpoint, issuer)
 	}
 	if discovery.TokenEndpoint == "" || !strings.HasPrefix(discovery.TokenEndpoint, issuer+"/") {
 		t.Fatalf("token endpoint does not belong to the realm issuer: %q (issuer %q)", discovery.TokenEndpoint, issuer)
@@ -441,7 +539,52 @@ func assertKeycloakTokenIssuerMatchesLogin(t *testing.T, ctx context.Context, dr
 		t.Fatalf("JWKS URI does not belong to the realm issuer: %q (issuer %q)", discovery.JWKSURI, issuer)
 	}
 
-	// A wrong admin credential must be rejected by the real token endpoint.
+	// Positive issuer proof: mint a token through the public token endpoint and
+	// verify that its iss claim is exactly the public realm issuer and that the
+	// signature validates against the public JWKS.
+	admin, err := driver.adminClient(ctx)
+	if err != nil {
+		t.Fatalf("authenticate Keycloak admin for issuer proof: %v", err)
+	}
+	probeClientID := driver.clientID + "-issuer-probe"
+	probeSecret, err := randomIdentitySecret(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeUUID, err := ensureIsolatedIssuerProbeClient(ctx, admin, driver.realm, probeClientID, probeSecret)
+	if err != nil {
+		t.Fatalf("create isolated issuer probe client: %v", err)
+	}
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := admin.deleteSigningRotationProbeClient(cleanupCtx, driver.realm, probeUUID); err != nil {
+			t.Errorf("delete isolated issuer probe client: %v", err)
+		}
+	}()
+
+	token, err := mintKeycloakPublicProbeToken(ctx, driver, discovery.TokenEndpoint, probeClientID, probeSecret)
+	if err != nil {
+		t.Fatalf("mint public issuer proof token: %v", err)
+	}
+	jwks, err := fetchKeycloakJWKS(ctx, driver.instance.PublicHTTPClient, driver.instance.EndpointBaseURL, driver.realm)
+	if err != nil {
+		t.Fatalf("read public JWKS for issuer proof: %v", err)
+	}
+	if err := verifyRS256JWTWithJWKS(token, jwks); err != nil {
+		t.Fatalf("public issuer proof token does not verify against the public JWKS: %v", err)
+	}
+	claims, err := jwtClaims(token)
+	if err != nil {
+		t.Fatalf("decode public issuer proof token claims: %v", err)
+	}
+	if claims.Issuer != publicIssuer {
+		t.Fatalf("token issuer claim drift: got %q want %q", claims.Issuer, publicIssuer)
+	}
+	t.Logf("public issuer proof passed: token iss=%q verified against public JWKS with %d signing key(s)", claims.Issuer, len(jwks.Keys))
+
+	// Negative proof: a wrong admin credential must be rejected by the real
+	// token endpoint with the concrete OAuth error invalid_grant.
 	wrongSecret, err := randomIdentitySecret(32)
 	if err != nil {
 		t.Fatal(err)
@@ -464,6 +607,9 @@ func assertKeycloakTokenIssuerMatchesLogin(t *testing.T, ctx context.Context, dr
 	if resp.StatusCode == http.StatusOK {
 		t.Fatal("wrong admin credential unexpectedly obtained a token")
 	}
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong-credential admin token probe: expected HTTP 400, got HTTP %d", resp.StatusCode)
+	}
 	var problem struct {
 		Error       string `json:"error"`
 		Description string `json:"error_description"`
@@ -471,10 +617,32 @@ func assertKeycloakTokenIssuerMatchesLogin(t *testing.T, ctx context.Context, dr
 	if decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&problem); decodeErr != nil {
 		t.Fatalf("wrong-credential admin token probe returned HTTP %d with a non-OAuth error body", resp.StatusCode)
 	}
-	if problem.Error == "" {
-		t.Fatalf("wrong-credential admin token probe returned HTTP %d without an OAuth error field", resp.StatusCode)
+	if problem.Error != "invalid_grant" {
+		t.Fatalf("wrong-credential admin token probe: expected OAuth error invalid_grant, got %q", problem.Error)
 	}
-	t.Logf("wrong admin credential correctly rejected: HTTP %d %s (%s)", resp.StatusCode, problem.Error, problem.Description)
+	t.Logf("wrong admin credential correctly rejected with invalid_grant (%s)", problem.Description)
+}
+
+// jwtClaims decodes the JSON claims segment of a JWT without verifying the
+// signature; callers verify the signature separately with verifyRS256JWTWithJWKS.
+func jwtClaims(token string) (struct {
+	Issuer string `json:"iss"`
+}, error) {
+	var claims struct {
+		Issuer string `json:"iss"`
+	}
+	parts := strings.Split(strings.TrimSpace(token), ".")
+	if len(parts) != 3 {
+		return claims, errors.New("JWT must have three segments")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return claims, fmt.Errorf("decode JWT payload: %w", err)
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return claims, fmt.Errorf("decode JWT claims JSON: %w", err)
+	}
+	return claims, nil
 }
 
 func mustKeycloakRuntimeEnv(t *testing.T, path string) map[string]string {
