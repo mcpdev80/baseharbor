@@ -197,7 +197,7 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 		t.Fatal(err)
 	}
 	defer func() {
-		cleanup, stop := context.WithTimeout(machineNoninteractiveContext(context.Background()), 3*time.Minute)
+		cleanup, stop := context.WithTimeout(machineNoninteractiveContext(withTargetOverride(ctx, target.Name)), 3*time.Minute)
 		defer stop()
 		if t.Failed() {
 			logCoreBootstrapFailure(t, rt, target.Name, engine)

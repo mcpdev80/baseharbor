@@ -5199,6 +5199,42 @@
         "source.gate.atomic.docker.backup.restore",
         "source.gate.atomic.podman.backup.restore"
       ]
+    },
+    {
+      "id": "source.internal_coreupdate_releases_v0.4.24_json",
+      "path": "internal/coreupdate/releases/v0.4.24.json",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtime_control_plane_inventory_go",
+      "path": "internal/runtime/control_plane_inventory.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
+      "id": "source.internal_runtime_control_plane_profile_go",
+      "path": "internal/runtime/control_plane_profile.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
+      "id": "source.internal_runtime_stack_go",
+      "path": "internal/runtime/stack.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
     }
   ],
   "gates": [
