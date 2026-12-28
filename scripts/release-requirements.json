@@ -1356,6 +1356,32 @@
       "dependencies": [
         "core"
       ]
+    },
+    {
+      "id": "native/docker/service-gateway-acceptance",
+      "schema": "baseharbor.pre-release.gate-evidence/v1",
+      "jobs": [
+        "pr_native_selected"
+      ],
+      "required_for": [
+        "v0.4.29"
+      ],
+      "dependencies": [
+        "core"
+      ]
+    },
+    {
+      "id": "native/podman/service-gateway-acceptance",
+      "schema": "baseharbor.pre-release.gate-evidence/v1",
+      "jobs": [
+        "pr_native_selected"
+      ],
+      "required_for": [
+        "v0.4.29"
+      ],
+      "dependencies": [
+        "core"
+      ]
     }
   ]
 }
