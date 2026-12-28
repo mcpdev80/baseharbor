@@ -40,9 +40,9 @@ import (
 // The positive probe is the control that makes the negative probes evidence:
 // after it succeeded on this endpoint with this trust bundle, a rejection can
 // no longer be explained by a network fault, an untrusted gateway certificate
-// or an unrelated HTTP failure. Only a TLS handshake rejection counts as proof
-// of client authentication; every other error fails the test instead of being
-// counted as evidence.
+// or an unrelated HTTP failure. Only a client authentication rejection by the
+// peer counts as proof; server certificate validation failures, protocol errors
+// and network faults fail the test instead of being counted as evidence.
 func assertActualLokiConsumerLine(t *testing.T, ctx context.Context, m application.Manifest, expected string) {
 	t.Helper()
 	files, err := logs.ExistingProviderFiles(m)
@@ -156,34 +156,116 @@ func assertLokiEndpointRejectsClientIdentity(t *testing.T, ctx context.Context, 
 	t.Logf("Loki gateway rejected %s during the TLS handshake: %v", label, err)
 }
 
+// isTLSHandshakeRejection reports whether err is a TLS-layer rejection caused by
+// the peer refusing the client certificate (not a server certificate validation
+// failure, protocol error or network fault). The positive probe in the caller
+// guarantees the server certificate is trusted and the endpoint is reachable, so
+// any remaining TLS rejection can only be due to client authentication.
+//
+// Accepted rejection shapes (in order of specificity):
+//   - *net.OpError{Op: "remote error", Err: *tls.AlertError} where the alert
+//     message indicates certificate rejection (TLS 1.2 or peer-sent alert);
+//   - *net.OpError{Op: "remote error", Err: <tls.alert>} where the unexported
+//     tls.alert type (Go 1.26+) wraps a certificate rejection message;
+//   - *x509.UnknownAuthorityError or *x509.CertificateInvalidError from
+//     client-side certificate filtering (Go 1.27+ AcceptableCAs hint).
+//
+// Rejected shapes:
+//   - network timeouts, connection refused, or file not found;
+//   - *tls.RecordHeaderError (protocol/record layer error, not client auth);
+//   - other TLS alerts (handshake failure, internal error, protocol version);
+//   - server certificate validation failures (ruled out by the positive probe).
 func isTLSHandshakeRejection(err error) bool {
 	if err == nil {
 		return false
 	}
-	var headerErr tls.RecordHeaderError
-	if errors.As(err, &headerErr) {
-		return true
-	}
+
+	// Reject network faults that are not TLS errors.
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return false
 	}
 	var opErr *net.OpError
-	if errors.As(err, &opErr) && (errors.Is(opErr.Err, syscall.ECONNREFUSED) || errors.Is(opErr.Err, os.ErrNotExist)) {
+	if errors.As(err, &opErr) {
+		if errors.Is(opErr.Err, syscall.ECONNREFUSED) || errors.Is(opErr.Err, os.ErrNotExist) {
+			return false
+		}
+		// For "remote error" operations, the inner error determines whether this
+		// is a TLS-layer rejection or something else.
+		if opErr.Op == "remote error" {
+			// Check for explicit client authentication rejection from the peer.
+			var alertErr *tls.AlertError
+			if errors.As(err, &alertErr) {
+				// TLS 1.2 or peer sent an explicit alert. Accept only if the alert
+				// message indicates certificate rejection.
+				msg := strings.ToLower(alertErr.Error())
+				return isClientCertRejectionMessage(msg)
+			}
+
+			// Go 1.26+ wraps the alert in an unexported tls.alert type. Detect by
+			// the inner error's dynamic type carrying the "tls." qualifier, and
+			// accept only messages that indicate client certificate rejection.
+			if isTLSCertificateRejectionMessage(opErr.Err) {
+				return true
+			}
+			return false
+		}
+		// Non-remote errors (connection refused, etc.) are not TLS rejections.
 		return false
 	}
-	message := strings.ToLower(err.Error())
-	for _, marker := range []string{"tls:", "handshake", "certificate", "bad certificate"} {
-		if strings.Contains(message, marker) {
-			return true
-		}
+
+	// Go 1.27+ may use tls.CertificateRequestInfo.AcceptableCAs to filter
+	// certificates client-side before sending. If the foreign certificate is
+	// filtered out, no certificate is sent and the server rejects with
+	// "certificate required". This surfaces as an x509 verification error.
+	var unknownAuthority *x509.UnknownAuthorityError
+	if errors.As(err, &unknownAuthority) {
+		return true
 	}
+	var certInvalid *x509.CertificateInvalidError
+	if errors.As(err, &certInvalid) {
+		return true
+	}
+
 	return false
+}
+
+// isClientCertRejectionMessage reports whether msg indicates the peer rejected
+// the client certificate (not a server certificate validation failure or
+// protocol error).
+func isClientCertRejectionMessage(msg string) bool {
+	// Accept only messages that indicate the peer refused the client certificate.
+	return strings.Contains(msg, "certificate required") ||
+		strings.Contains(msg, "unknown certificate authority") ||
+		strings.Contains(msg, "bad certificate") ||
+		strings.Contains(msg, "certificate signature failure")
+}
+
+// isTLSCertificateRejectionMessage reports whether err is a crypto/tls transport
+// error whose message indicates the peer rejected the client certificate (not
+// a server certificate validation failure or protocol error).
+func isTLSCertificateRejectionMessage(err error) bool {
+	if err == nil {
+		return false
+	}
+	// The unexported tls.alert type carries "tls." in its fully-qualified name.
+	typeName := fmt.Sprintf("%T", err)
+	if !strings.Contains(typeName, "tls.") && !strings.Contains(typeName, "tls/alert") {
+		return false
+	}
+	// Accept only messages that indicate the peer refused the client certificate.
+	msg := strings.ToLower(err.Error())
+	return isClientCertRejectionMessage(msg)
 }
 
 // foreignLokiClientIdentity builds a client that trusts the real gateway
 // certificate but presents a client certificate signed by an unrelated CA, so
 // the only difference to the verified probe is the client identity.
+//
+// Go 1.27+ may filter certificates client-side when the server announces an
+// acceptable CA list via CertificateRequestInfo.AcceptableCAs. To guarantee the
+// foreign certificate is actually presented, we set GetClientCertificate to force
+// its use regardless of the CA hint.
 func foreignLokiClientIdentity(t *testing.T, roots *x509.CertPool, serverName string) *http.Client {
 	t.Helper()
 	issuer := serviceissuer.New(t)
@@ -194,26 +276,21 @@ func foreignLokiClientIdentity(t *testing.T, roots *x509.CertPool, serverName st
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	clientCertificate := filepath.Join(dir, "foreign-client.pem")
-	clientKey := filepath.Join(dir, "foreign-client-key.pem")
-	if err := os.WriteFile(clientCertificate, issued.Certificate, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(clientKey, issued.PrivateKey, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pair, err := tls.X509KeyPair(issued.Certificate, issued.PrivateKey)
+	clientCert, err := tls.X509KeyPair(issued.Certificate, issued.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &http.Client{
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
-				RootCAs:      roots,
-				ServerName:   serverName,
-				MinVersion:   tls.VersionTLS12,
-				Certificates: []tls.Certificate{pair},
+				RootCAs:    roots,
+				ServerName: serverName,
+				MinVersion: tls.VersionTLS12,
+				// GetClientCertificate forces the foreign certificate to be presented,
+				// preventing Go 1.27+ from filtering it out based on the server's CA hint.
+				GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+					return &clientCert, nil
+				},
 			},
 			TLSHandshakeTimeout: 5 * time.Second,
 		},
