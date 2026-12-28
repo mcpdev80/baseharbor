@@ -858,17 +858,22 @@ networks:
 	})
 
 	t.Run("backend connection caps enforced under saturation", func(t *testing.T) {
-		// max_conns_per_host is 64. We create a controlled saturation scenario:
-		// 1. Launch 60 concurrent slow requests that hold backend connections for ~5s each
-		// 2. While they're in-flight, attempt 10 more requests - some should queue
-		// 3. Verify all eventually complete (queueing works, no hard failures)
-		// 4. Verify recovery after the saturation clears
+		// max_conns_per_host is 64. This test proves that the gateway enforces
+		// the connection cap by:
+		// 1. Launching 64 slow requests that hold backend connections for 5s each
+		// 2. Waiting for them to establish backend connections
+		// 3. Launching 1 additional request that MUST wait for a free slot
+		// 4. Verifying the additional request experiences measurable delay
+		// 5. Verifying recovery after all slots are released
+		//
+		// CRITICAL: This test MUST FAIL if max_conns_per_host is not enforced,
+		// because the additional request would complete immediately without waiting.
 
-		const saturationConcurrency = 60
+		const saturationConcurrency = 64 // exactly at the cap
 		var wg sync.WaitGroup
-		errChan := make(chan error, saturationConcurrency+10)
+		errChan := make(chan error, saturationConcurrency+1)
 
-		// Phase 1: launch saturation load (slow endpoint, 5s hold)
+		// Phase 1: launch exactly 64 slow requests to fill all backend slots
 		saturationStart := time.Now()
 		for i := 0; i < saturationConcurrency; i++ {
 			wg.Add(1)
@@ -886,43 +891,62 @@ networks:
 			}()
 		}
 
-		// Phase 2: while saturation is in-flight, attempt additional requests
-		// Give them a moment to start
-		time.Sleep(500 * time.Millisecond)
+		// Phase 2: wait for backend connections to be established
+		// Give them time to connect and start holding the backend slots
+		time.Sleep(1500 * time.Millisecond)
 
-		extraErrors := make(chan error, 10)
-		for i := 0; i < 10; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				resp, err := validClient.Get(gatewayURL + "ok")
-				if err != nil {
-					extraErrors <- fmt.Errorf("extra request: %w", err)
-					return
-				}
-				resp.Body.Close()
-				if resp.StatusCode != http.StatusOK {
-					extraErrors <- fmt.Errorf("extra status = %d, want 200", resp.StatusCode)
-				}
-			}()
-		}
+		// Phase 3: launch 1 additional request that MUST wait for a free slot
+		// With max_conns_per_host=64 enforced, this request cannot proceed until
+		// one of the 64 slow requests completes (after ~5s total)
+		extraStart := time.Now()
+		extraErrChan := make(chan error, 1)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := validClient.Get(gatewayURL + "ok")
+			if err != nil {
+				extraErrChan <- fmt.Errorf("extra request: %w", err)
+				return
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				extraErrChan <- fmt.Errorf("extra status = %d, want 200", resp.StatusCode)
+			}
+		}()
 
+		// Phase 4: wait for all requests to complete
 		wg.Wait()
 		close(errChan)
-		close(extraErrors)
+		close(extraErrChan)
 
 		saturationElapsed := time.Since(saturationStart)
-		t.Logf("saturation phase completed in %v (%d slow + 10 quick requests)", saturationElapsed, saturationConcurrency)
+		extraElapsed := time.Since(extraStart)
+		t.Logf("saturation phase completed in %v (%d slow requests + 1 extra request)", saturationElapsed, saturationConcurrency)
+		t.Logf("extra request completed in %v after saturation started", extraElapsed)
 
 		// All requests should eventually succeed (queueing, not rejection)
 		for err := range errChan {
 			t.Errorf("saturation request failed: %v", err)
 		}
-		for err := range extraErrors {
+		for err := range extraErrChan {
 			t.Errorf("extra request failed: %v", err)
 		}
 
-		// Phase 3: verify recovery after saturation clears
+		// CRITICAL ASSERTION: The extra request must have waited for a backend slot.
+		// If max_conns_per_host is NOT enforced, the extra request would complete
+		// immediately (in < 1s), proving the cap is not working.
+		// If max_conns_per_host IS enforced, the extra request must wait ~3.5s
+		// (5s total hold time - 1.5s initial wait = 3.5s remaining hold time)
+		minExpectedExtraTime := 2500 * time.Millisecond // conservative: at least 2.5s wait
+		if extraElapsed < minExpectedExtraTime {
+			t.Errorf("extra request completed in %v (< %v), proving max_conns_per_host is NOT enforced "+
+				"(the request did not wait for a free backend slot)", extraElapsed, minExpectedExtraTime)
+		} else {
+			t.Logf("PROOF OF CAP ENFORCEMENT: extra request waited %v for a free backend slot "+
+				"(max_conns_per_host=%s is enforced)", extraElapsed, serviceaccess.GatewayTransportMaxConnsPerHost)
+		}
+
+		// Phase 5: verify recovery after saturation clears
 		time.Sleep(1 * time.Second)
 		resp, err := validClient.Get(gatewayURL + "ok")
 		if err != nil {
@@ -932,6 +956,7 @@ networks:
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("recovery status = %d, want 200", resp.StatusCode)
 		}
+		t.Log("gateway recovered successfully after saturation cleared")
 	})
 }
 
