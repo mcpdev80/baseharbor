@@ -559,10 +559,8 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 	// and complete the upgrade to the target version using the same transaction API.
 	// This demonstrates journaled execution continuity without clearing recovery state
 	// and ensures the Compose file is in the canonical state expected by teardown.
-	retryJournal := filepath.Join(t.TempDir(), "single-provider-retry")
-	if err := os.MkdirAll(retryJournal, 0700); err != nil {
-		t.Fatalf("Single provider retry journal directory: %v", err)
-	}
+	retryJournalDir := t.TempDir()
+	retryJournal := filepath.Join(retryJournalDir, "journal.json")
 	// Reuse the same bound transaction hooks to resume from the recovered 2.7.1 state.
 	// The journal tracks this as a fresh execution attempt that must complete.
 	if err := coreupdate.ExecuteJournaled(ctx, plan, retryJournal, hooks); err != nil {
