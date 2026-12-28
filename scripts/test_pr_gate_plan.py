@@ -1253,16 +1253,20 @@ class MappingTests(unittest.TestCase):
         self.assertEqual([], result['trusted_package_fallback_sources'])
         self.assertTrue(result['package_validation_required'])
 
-    def test_unrelated_or_single_coreupdate_source_remains_package_only(self):
+    def test_unrelated_or_single_coreupdate_source_uses_the_package_route(self):
         repository = ROOT.parent
         base = git_rev_parse(repository, 'HEAD')
         paths_to_check = ('internal/coreupdate/compose_transaction.go',
                           'internal/coreupdate/plan.go',
-                          'internal/coreupdate/ha_spilo_compose.go')
-        # These are deliberately unowned/singleton cases. The checked-out
-        # candidate catalog can include #1891's exact two-file route; use an
-        # isolated fixture without ownership for these files so catalog
-        # additions cannot change the premise of this test.
+                          'internal/coreupdate/ha_spilo_compose.go',
+                          'internal/coreupdate/postgres_archive.go',
+                          'internal/coreupdate/postgres_restore.go')
+        # Card 0430-011: every ordinary internal/coreupdate/**.go source now has
+        # an explicit package-test route (coreupdate-package-tests), so a
+        # singleton or unrelated source is no longer a generic package-fallback
+        # case. Use an isolated fixture without catalog ownership so a catalog
+        # addition cannot change the premise, and assert the explicit route is
+        # selected instead of the fallback.
         catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
         removed = {row['id'] for row in catalog['components']
                    if row.get('path') in paths_to_check}
@@ -1290,7 +1294,9 @@ class MappingTests(unittest.TestCase):
                         self.assertEqual('resolved', result['coverage_status'], result)
                         self.assertFalse(result['broad_required'], result)
                         self.assertEqual([], result['selected_gates'])
-                        self.assertEqual([path], result['trusted_package_fallback_sources'])
+                        self.assertEqual([], result['trusted_package_fallback_sources'])
+                        self.assertIn('coreupdate-package-tests',
+                                      {check['id'] for check in result['required_validation_checks']})
                         self.assertTrue(result['package_validation_required'])
 
     def test_0428_351_routes_do_not_widen_application_or_capability(self):
@@ -4720,6 +4726,19 @@ class ConcreteUnitTestExecutionTests(unittest.TestCase):
         self.assertEqual('resolved', result['coverage_status'])
         self.assertEqual(['broker-package-tests'], [row['id'] for row in result['required_validation_checks']])
         self.assertEqual([], result['selected_gates'])
+
+    def test_coreupdate_archive_restore_tests_execute_the_package(self):
+        # Card 0430-011: the management-PostgreSQL physical backup/restore unit
+        # contract lives in internal/coreupdate and must actually execute under
+        # PR Selected Checks, never resolve to an empty matrix.
+        for name in ('internal/coreupdate/postgres_archive_test.go',
+                     'internal/coreupdate/postgres_restore_test.go'):
+            with self.subTest(path=name):
+                result = planner.plan(diff(paths(name)), REQ, MAP_26)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual(['coreupdate-package-tests'],
+                                 [row['id'] for row in result['required_validation_checks']])
+                self.assertEqual([], result['selected_gates'])
 
     def test_cli_engine_name_regression_executes_instead_of_guided_only(self):
         result = planner.plan(diff(paths('cmd/baha/docker_engine_podman_test.go')), REQ, MAP_26)

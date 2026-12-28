@@ -2885,7 +2885,7 @@ jobs:
               python3 -m unittest scripts/test_pr_gate_plan.py scripts/test_pr_gate_coverage.py scripts/test_pr_native_gate_plan.py scripts/test_pr_ci_fallback.py scripts/test_pre_release_runtime_reuse.py ;;
             ci-policy) bash scripts/ci-workflow-policy.sh ;;
             ci-actionlint) go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= ;;
-            ci-executor-tests|authority-package-tests|delivery-package-tests|deployment-package-tests|broker-package-tests|cli-package-tests|identity-provider-package-tests)
+            ci-executor-tests|authority-package-tests|delivery-package-tests|deployment-package-tests|broker-package-tests|cli-package-tests|identity-provider-package-tests|coreupdate-package-tests)
               if [ "$VALIDATION" = ci-executor-tests ]; then
                 git fetch --no-tags origin 088f6ef41144a0aeecbcff2586ba57cff9597608
               fi
