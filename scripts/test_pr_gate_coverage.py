@@ -734,8 +734,7 @@ class CoverageCatalogTests(unittest.TestCase):
         for policy_file in ("pr-gate-plan.py", "validate-pr-gate-coverage.py",
                             "pr-gate-coverage.json"):
             self.assertIn(policy_file, step)
-            # Card 0430-025: policy files now load from HEAD_SHA to support new production sources
-            self.assertIn('git show "$HEAD_SHA:scripts/$policy_file"', step)
+            self.assertIn('git show "$controller:scripts/$policy_file"', step)
 
     def test_copied_trusted_planner_keeps_runtime_coverage(self):
         with tempfile.TemporaryDirectory() as folder:

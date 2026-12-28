@@ -181,8 +181,7 @@ class CheckRoutingTests(unittest.TestCase):
         self.assertNotIn('--base-plan pr-plan.json', final_run)
         plan_job = workflow[workflow.index('  pr_plan:'):workflow.index('  pr_candidate_advisory:')]
         self.assertIn('for policy_file in pr-gate-plan.py', plan_job)
-        # Card 0430-025: policy files now load from HEAD_SHA to support new production sources
-        self.assertIn('git show "$HEAD_SHA:scripts/$policy_file"', plan_job)
+        self.assertIn('git show "$controller:scripts/$policy_file"', plan_job)
         self.assertIn('controller="$effective_base"', workflow)
         self.assertIn('controller="$MIGRATION_CONTROLLER"', workflow)
 
