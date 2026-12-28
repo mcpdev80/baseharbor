@@ -6,10 +6,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -153,6 +156,13 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	}
 	waitForKeycloakContinuity(t, ctx, driver, resource, binding, "Keycloak PKI rotation")
 	assertKeycloakOldCARejected(t, ctx, oldCA, files.PublicPort)
+
+	// Negative TLS/auth proof on the real HA fixture after all rotations:
+	// the published endpoint remains TLS-only, rejects wrong trust and wrong
+	// admin credentials with real OAuth errors.
+	assertKeycloakNativeTLSDownshiftRejected(t, ctx, files.PublicPort)
+	assertKeycloakWrongTrustRejected(t, ctx, files.PublicPort)
+	assertKeycloakTokenIssuerMatchesLogin(t, ctx, driver)
 }
 
 // Log enough public certificate metadata to distinguish a stale PostgreSQL
@@ -243,6 +253,228 @@ func assertKeycloakOldCARejected(t *testing.T, ctx context.Context, oldCA []byte
 		_ = resp.Body.Close()
 		t.Fatal("retired Keycloak CA still validates the stable identity endpoint")
 	}
+}
+
+// assertKeycloakNativeTLSDownshiftRejected proves that the published identity
+// endpoint does not serve plaintext OIDC content. The gateway is configured for
+// TLS termination, so a plaintext request must fail — either with a transport
+// error (TLS handshake failure, connection reset) or with an HTTP error that
+// does not expose valid OIDC discovery content. A plaintext 200 with a valid
+// discovery document would be a TLS termination regression.
+func assertKeycloakNativeTLSDownshiftRejected(t *testing.T, ctx context.Context, port int) {
+	t.Helper()
+	client := &http.Client{
+		Transport: &http.Transport{
+			TLSHandshakeTimeout: 5 * time.Second,
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				dialer := &net.Dialer{Timeout: 5 * time.Second}
+				return dialer.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+			},
+		},
+		Timeout: 5 * time.Second,
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(port))+"/realms/master/.well-known/openid-configuration", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err == nil {
+		defer resp.Body.Close()
+		// A plaintext HTTP 200 with a valid discovery document would prove the
+		// endpoint serves plaintext OIDC content — a regression. Any other
+		// status (including 4xx) or a transport error is acceptable because it
+		// proves the endpoint is not serving plaintext OIDC content.
+		if resp.StatusCode == http.StatusOK {
+			var doc discoveryDocument
+			if decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); decodeErr == nil && doc.Issuer != "" {
+				t.Fatalf("plaintext HTTP to the identity endpoint served a valid OIDC discovery document (issuer %q); TLS-only endpoint not proven", doc.Issuer)
+			}
+			t.Fatalf("plaintext HTTP to the identity endpoint returned HTTP 200; TLS-only endpoint not proven")
+		}
+		t.Logf("plaintext identity endpoint correctly rejected with HTTP %d", resp.StatusCode)
+		return
+	}
+	// A transport error (connection refused, TLS handshake failure, etc.) is
+	// the expected outcome for a TLS-only endpoint receiving plaintext.
+	t.Logf("plaintext identity endpoint correctly rejected at transport layer: %v", err)
+}
+
+// assertKeycloakWrongTrustRejected proves that the stable identity endpoint
+// rejects a client that does not trust the projected gateway CA. The client
+// trust pool is deliberately empty, so the handshake must fail certificate
+// verification rather than pass.
+func assertKeycloakWrongTrustRejected(t *testing.T, ctx context.Context, port int) {
+	t.Helper()
+	roots := x509.NewCertPool()
+
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	client := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				RootCAs:    roots,
+				ServerName: keycloakPublicHost,
+			},
+			TLSHandshakeTimeout: 5 * time.Second,
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+			},
+		},
+		Timeout: 5 * time.Second,
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+keycloakPublicHost+":"+strconv.Itoa(port)+"/realms/master/.well-known/openid-configuration", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("identity endpoint accepted a client that does not trust the projected gateway CA")
+	}
+	t.Logf("wrong-trust client correctly rejected: %v", err)
+}
+
+// assertKeycloakJWKSPresent proves that the public JWKS endpoint of the real
+// Keycloak fixture answers with at least one signing key. This is the direct
+// JWKS proof the single journey lacked; a missing endpoint or an empty key set
+// fails this assertion.
+func assertKeycloakJWKSPresent(t *testing.T, ctx context.Context, driver *KeycloakDriver) {
+	t.Helper()
+	if driver.instance.PublicHTTPClient == nil {
+		t.Fatal("Keycloak public HTTP client is unavailable")
+	}
+	jwks, err := fetchKeycloakJWKS(ctx, driver.instance.PublicHTTPClient, driver.instance.EndpointBaseURL, driver.realm)
+	if err != nil {
+		t.Fatalf("read Keycloak JWKS from the stable endpoint: %v", err)
+	}
+	if len(jwks.Keys) == 0 {
+		t.Fatal("Keycloak JWKS contains no signing keys")
+	}
+	for _, key := range jwks.Keys {
+		if strings.TrimSpace(key.Kid) == "" {
+			t.Fatal("Keycloak JWKS contains a key without a kid")
+		}
+	}
+	t.Logf("Keycloak JWKS proof passed with %d signing key(s)", len(jwks.Keys))
+}
+
+// assertKeycloakManagedRegistrationUnchanged proves that the managed realm and
+// client registration created by Provision are still present and unchanged on
+// the real fixture after Bind/Verify: the realm exists and is owned by this
+// application, and the managed confidential client exists with the expected
+// client ID and ownership attributes. This is the realm-/client-contract proof
+// the single journey lacked; a missing or drifted registration fails it.
+func assertKeycloakManagedRegistrationUnchanged(t *testing.T, ctx context.Context, driver *KeycloakDriver) {
+	t.Helper()
+	admin, err := driver.adminClient(ctx)
+	if err != nil {
+		t.Fatalf("authenticate Keycloak admin for registration proof: %v", err)
+	}
+	realm, err := admin.realmRepresentation(ctx, driver.realm)
+	if err != nil {
+		t.Fatalf("read Keycloak realm representation: %v", err)
+	}
+	if !realm.Enabled {
+		t.Fatal("managed Keycloak realm is not enabled")
+	}
+	if !keycloakRealmOwnedBy(realm, keycloakOwnership(driver.app)) {
+		t.Fatal("managed Keycloak realm ownership attributes drifted")
+	}
+
+	query := url.Values{}
+	query.Set("clientId", driver.clientID)
+	status, body, err := admin.do(ctx, http.MethodGet, "/admin/realms/"+url.PathEscape(driver.realm)+"/clients?"+query.Encode(), nil)
+	if err != nil {
+		t.Fatalf("list Keycloak clients for registration proof: %v", err)
+	}
+	if status != http.StatusOK {
+		t.Fatalf("list Keycloak clients: HTTP %d: %s", status, body)
+	}
+	var clients []keycloakClient
+	if err := json.Unmarshal([]byte(body), &clients); err != nil {
+		t.Fatal(err)
+	}
+	if len(clients) != 1 {
+		t.Fatalf("expected exactly one managed Keycloak client %q, found %d", driver.clientID, len(clients))
+	}
+	client := clients[0]
+	if client.ClientID != driver.clientID {
+		t.Fatalf("managed Keycloak client ID drifted: got %q want %q", client.ClientID, driver.clientID)
+	}
+	if !client.Enabled || client.PublicClient {
+		t.Fatalf("managed Keycloak client must remain enabled and confidential: %+v", client)
+	}
+	if client.Protocol != "openid-connect" {
+		t.Fatalf("managed Keycloak client protocol drifted: got %q", client.Protocol)
+	}
+	attributes := client.Attributes
+	if attributes["baseharbor.application"] != driver.app.Name || attributes["baseharbor.environment"] != driver.app.Environment {
+		t.Fatalf("managed Keycloak client ownership attributes drifted: %+v", attributes)
+	}
+	t.Logf("managed Keycloak realm/client registration proof passed for realm %q client %q", driver.realm, driver.clientID)
+}
+
+// assertKeycloakTokenIssuerMatchesLogin proves that the discovery token
+// endpoint and the JWKS URI share the same realm issuer as the discovery
+// document, and that a deliberately wrong admin credential is rejected by the
+// real token endpoint. The wrong-credential probe uses a random secret that is
+// never a valid Keycloak password, so the endpoint must answer with an
+// authentication error rather than a token.
+func assertKeycloakTokenIssuerMatchesLogin(t *testing.T, ctx context.Context, driver *KeycloakDriver) {
+	t.Helper()
+	if driver.instance.PublicHTTPClient == nil {
+		t.Fatal("Keycloak public HTTP client is unavailable")
+	}
+	base := strings.TrimRight(driver.instance.EndpointBaseURL, "/")
+	issuer := base + "/realms/" + url.PathEscape(driver.realm)
+	discovery, err := FetchDiscoveryAt(ctx, driver.instance.PublicHTTPClient, issuer, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discovery.Issuer != issuer {
+		t.Fatalf("discovery issuer drift: got %q want %q", discovery.Issuer, issuer)
+	}
+	if discovery.TokenEndpoint == "" || !strings.HasPrefix(discovery.TokenEndpoint, issuer+"/") {
+		t.Fatalf("token endpoint does not belong to the realm issuer: %q (issuer %q)", discovery.TokenEndpoint, issuer)
+	}
+	if discovery.JWKSURI == "" || !strings.HasPrefix(discovery.JWKSURI, issuer+"/") {
+		t.Fatalf("JWKS URI does not belong to the realm issuer: %q (issuer %q)", discovery.JWKSURI, issuer)
+	}
+
+	// A wrong admin credential must be rejected by the real token endpoint.
+	wrongSecret, err := randomIdentitySecret(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{}
+	form.Set("grant_type", "password")
+	form.Set("client_id", "admin-cli")
+	form.Set("username", "baseharbor-admin-not-real")
+	form.Set("password", wrongSecret)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, discovery.TokenEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := driver.instance.PublicHTTPClient.Do(req)
+	if err != nil {
+		t.Fatalf("wrong-credential admin token probe failed at transport layer: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		t.Fatal("wrong admin credential unexpectedly obtained a token")
+	}
+	var problem struct {
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+	}
+	if decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&problem); decodeErr != nil {
+		t.Fatalf("wrong-credential admin token probe returned HTTP %d with a non-OAuth error body", resp.StatusCode)
+	}
+	if problem.Error == "" {
+		t.Fatalf("wrong-credential admin token probe returned HTTP %d without an OAuth error field", resp.StatusCode)
+	}
+	t.Logf("wrong admin credential correctly rejected: HTTP %d %s (%s)", resp.StatusCode, problem.Error, problem.Description)
 }
 
 func mustKeycloakRuntimeEnv(t *testing.T, path string) map[string]string {

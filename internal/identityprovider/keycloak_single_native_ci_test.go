@@ -81,6 +81,17 @@ func TestKeycloakSingleNativeSQLInCI(t *testing.T) {
 	if err := driver.Verify(ctx, resource, binding); err != nil {
 		t.Fatal(err)
 	}
+	// Prove the public identity surface directly: the JWKS endpoint answers
+	// with at least one signing key, and the realm client/admin contracts are
+	// unchanged on the real fixture.
+	assertKeycloakJWKSPresent(t, ctx, driver)
+	assertKeycloakManagedRegistrationUnchanged(t, ctx, driver)
+	assertKeycloakTokenIssuerMatchesLogin(t, ctx, driver)
+	// Negative TLS/auth proof on the real fixture: the published endpoint is
+	// TLS-only, rejects a client that does not trust the projected gateway CA,
+	// and rejects wrong admin credentials with a real OAuth error.
+	assertKeycloakNativeTLSDownshiftRejected(t, ctx, files.PublicPort)
+	assertKeycloakWrongTrustRejected(t, ctx, files.PublicPort)
 	if files.SharedSQL != nil {
 		t.Fatal("dedicated Identity fixture silently reused shared Core SQL")
 	}
