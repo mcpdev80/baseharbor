@@ -4162,6 +4162,17 @@
       ]
     },
     {
+      "id": "source.cmd_baha_testdata_foreign-ca-test_pem",
+      "path": "cmd/baha/testdata/foreign-ca-test.pem",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "required_test_names": [
+        "TestSinglePostgresNativeTLSSQLAcceptance"
+      ]
+    },
+    {
       "id": "source.docs_reference_help_surface_md",
       "path": "docs/reference/help-surface.md",
       "surfaces": [
