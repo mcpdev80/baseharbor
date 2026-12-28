@@ -159,14 +159,6 @@
   ],
   "components": [
     {
-      "id": "source.internal_controlplaneruntime_connector_config_test_go",
-      "path": "internal/controlplaneruntime/connector_config_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.control.plane.recovery",
-        "source.gate.atomic.podman.control.plane.recovery"
-      ]
-    },
-    {
       "id": "source.identity.keycloak.files",
       "path": "internal/identityprovider/keycloak_files.go",
       "surfaces": [
