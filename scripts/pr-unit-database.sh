@@ -106,7 +106,15 @@ case "$mode" in
       done
     fi
     if (( ${#packages[@]} > 0 )); then
-      go test -p 1 "${packages[@]}" -count=1
+      # Emit named RUN/PASS events for the affected packages by using verbose
+      # output when the controlplane runtime integration test is in scope.
+      # This preserves package coverage and error propagation while providing
+      # the required evidence for the TLS health and protected API test.
+      if printf '%s\n' "${packages[@]}" | grep -q '^\./internal/controlplaneruntime$'; then
+        go test -v -p 1 "${packages[@]}" -count=1
+      else
+        go test -p 1 "${packages[@]}" -count=1
+      fi
     fi
     if [[ "$mode" == changed-paths ]]; then
       if (( ${#packages[@]} > 0 )); then go vet "${packages[@]}"; fi
