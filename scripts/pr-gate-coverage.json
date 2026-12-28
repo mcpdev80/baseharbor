@@ -1523,6 +1523,15 @@
       ]
     },
     {
+      "id": "source.internal_logs_state_go",
+      "path": "internal/logs/state.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
       "id": "source.internal.logs.perses_log_views_go",
       "path": "internal/logs/perses_log_views.go",
       "surfaces": [
