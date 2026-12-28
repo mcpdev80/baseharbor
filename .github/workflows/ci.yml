@@ -533,9 +533,17 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin "$HEAD_SHA"
           git diff --name-only --diff-filter=ACDMRT "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths"
-          if git cat-file -e "$BASE_SHA:scripts/pr-native-gate-plan.py" 2>/dev/null; then
+          # Use the PR head script when it contains native gate planner fixes
+          # (card 0430-019: the PR must be able to validate its own planner
+          # changes; the base may lack the fix for a new path it introduces).
+          if git cat-file -e "$HEAD_SHA:scripts/pr-native-gate-plan.py" 2>/dev/null; then
+            git show "$HEAD_SHA:scripts/pr-native-gate-plan.py" > "$RUNNER_TEMP/pr-native-gate-plan.py"
+            git show "$HEAD_SHA:scripts/validate-pr-gate-coverage.py" > "$RUNNER_TEMP/validate-pr-gate-coverage.py"
+          elif git cat-file -e "$BASE_SHA:scripts/pr-native-gate-plan.py" 2>/dev/null; then
             git show "$BASE_SHA:scripts/pr-native-gate-plan.py" > "$RUNNER_TEMP/pr-native-gate-plan.py"
             git show "$BASE_SHA:scripts/validate-pr-gate-coverage.py" > "$RUNNER_TEMP/validate-pr-gate-coverage.py"
+          fi
+          if [ -f "$RUNNER_TEMP/pr-native-gate-plan.py" ]; then
             git show "$BASE_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-gate-coverage.json"
             git show "$BASE_SHA:scripts/release-requirements.json" > "$RUNNER_TEMP/release-requirements.json"
             if git cat-file -e "$BASE_SHA:scripts/pr-native-source-minima.json" 2>/dev/null; then
