@@ -44,6 +44,12 @@ Optionale Umgebungsvariablen schränken die Control-Plane-Anfragebehandlung ein,
 
 Ungültige Werte (Nicht-Ganzzahl, negativ) führen dazu, dass `baha platform local serve` vor dem Öffnen des Listeners fehlschlägt. Die obligatorische Sicherheitskette selbst bleibt unverändert: Authentifizierung, Autorisierung und Eigentumsrichtlinien werden durch Ressourcengrenzen niemals geschwächt oder umgangen.
 
+**Wichtiges Verhalten der Grenzen:**
+
+- Bei Nebenläufigkeitssättigung kann eine Anfrage `429 Too Many Requests` erhalten, **bevor** die Authentifizierung läuft. Die middleware für Ressourcengrenzen prüft das Nebenläufigkeitsbudget, bevor sie an die Sicherheitskette delegiert.
+- Die Größenbegrenzung des Anforderungstexts wird durchgesetzt, wenn der Handler den Anforderungstext über `http.MaxBytesReader` liest. Die Middleware für Ressourcengrenzen wickelt den Text ein, aber die tatsächliche Ablehnung erfolgt, wenn der geschützte Handler versucht, über das Limit hinauszulesen.
+- Das Zeitlimit pro Anfrage setzt ein Context-Deadline. Es erfordert kooperierende Verarbeitung: Ein Handler muss `r.Context().Done()` überprüfen oder blockierende Operationen ausführen, die Context-Stornierung respektieren. Ein Handler, der Context-Stornierung ignoriert, wird durch das Zeitlimit nicht unterbrochen.
+
 Die tatsächliche Reihenfolge folgt aus `newControlPlaneServer`, das TLS auf dem Listener terminiert, und `buildServerHandler`, das die Handler darunter zusammensetzt:
 
 ```text
@@ -56,6 +62,19 @@ TLS termination (server TLSConfig)
 In Kurzform: TLS-Terminierung, dann Ressourcengrenzen (Anforderungsgröße, Nebenläufigkeit, Zeitlimit pro Anfrage), dann Authentifizierung, Mandantenauflösung, RBAC und Applikations-Eigentum, dann die geschützte Applikations-API.
 
 Die Grenzen werden somit **nach** abgeschlossener TLS-Terminierung und **vor** der Authentifizierungs-, Autorisierungs- und Eigentumsprüfung der geschützten Route erzwungen. Eine nicht authentifizierte Anfrage mit zu großem Anforderungstext wird weiterhin von der Sicherheitskette mit `401` abgelehnt; die Grenzen antworten nie in ihrem Namen und gewähren keinen Zugriff.
+
+### Server-interne HTTP-Budgets
+
+Der zugrunde liegende `http.Server` wendet diese festen Zeitlimits auf alle Verbindungen an (sowohl den Haupt-Control-Plane-Listener als auch den Runtime-Dokumentations-Listener):
+
+- `ReadHeaderTimeout`: 5 Sekunden – Zeit zum Lesen der anforderungsheader
+- `ReadTimeout`: 30 Sekunden – Zeit zum Lesen der gesamten anforderung (einschließlich text)
+- `WriteTimeout`: 30 Sekunden – Zeit zum Schreiben der antwort
+- `IdleTimeout`: 60 Sekunden – Zeit zum Warten auf die nächste anfrage auf einer keep-alive-verbindung
+
+Diese serverinternen budgets wirken unabhängig von der optionalen ressourcengrenzen-konfiguration. Eine anfrage, die die serverinternen zeitlimits überschreitet, wird vom HTTP-Server selbst beendet, bevor die middleware für ressourcengrenzen sie ablehnen kann.
+
+MCP (model context protocol)-transport bleibt nur stdio; er unterliegt weder diesen HTTP-server-budgets noch der middleware für ressourcengrenzen.
 
 Zwei ausdrückliche Ausnahmen und Grenzen:
 

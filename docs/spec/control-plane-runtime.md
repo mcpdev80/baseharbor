@@ -44,6 +44,12 @@ Optional environment variables constrain the control-plane request handling with
 
 Invalid values (non-integer, negative) cause `baha platform local serve` to fail closed before opening the listener. The mandatory security chain itself remains unchanged: authentication, authorization and ownership policies are never weakened or bypassed by resource bounds.
 
+**Important bounds behavior:**
+
+- Under concurrency saturation, a request may receive `429 Too Many Requests` **before** authentication runs. The bounds middleware checks the concurrency budget before delegating to the security chain.
+- The body-size limit is enforced when the handler reads the request body via `http.MaxBytesReader`. The bounds middleware wraps the body, but the actual rejection occurs when the protected handler attempts to read beyond the limit.
+- The per-request timeout sets a context deadline. It requires cooperative processing: a handler must check `r.Context().Done()` or perform blocking operations that respect context cancellation. A handler that ignores context cancellation will not be interrupted by the timeout.
+
 The effective request order follows from `newControlPlaneServer`, which terminates TLS on the listener, and `buildServerHandler`, which composes the handlers below it:
 
 ```text
@@ -54,6 +60,19 @@ TLS termination (server TLSConfig)
 ```
 
 Bounds are therefore enforced **after** TLS termination has completed and **before** the protected route's authentication, authorization and ownership checks. An unauthenticated oversized request is still refused by the security chain with `401`; bounds never answer on its behalf and never grant access.
+
+### Server-level HTTP budgets
+
+The underlying `http.Server` applies these fixed timeouts to all connections (both the main control-plane listener and the runtime documentation listener):
+
+- `ReadHeaderTimeout`: 5 seconds – time to read request headers
+- `ReadTimeout`: 30 seconds – time to read the entire request (including body)
+- `WriteTimeout`: 30 seconds – time to write the response
+- `IdleTimeout`: 60 seconds – time to wait for the next request on a keep-alive connection
+
+These server-level budgets operate independently from the optional resource-bounds configuration. A request that exceeds the server-level timeouts is terminated by the HTTP server itself, before the resource-bounds middleware can reject it.
+
+MCP (Model Context Protocol) transport remains stdio-only; it is not subject to these HTTP server budgets or the resource-bounds middleware.
 
 Two explicit exceptions and limits:
 
