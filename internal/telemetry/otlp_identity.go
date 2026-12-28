@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -145,4 +146,31 @@ func withOTelHostHeader(client *http.Client, host string) *http.Client {
 	copyClient := *client
 	copyClient.Transport = otelHostHeaderTransport{base: base, host: host}
 	return &copyClient
+}
+
+// ensureHAComposeWithGateway creates the gateway PKI/Caddyfile and renders
+// the HA compose YAML. The spec is shared between EnsureHTTPGateway and the
+// compose renderer so they cannot drift.
+func ensureHAComposeWithGateway(ctx context.Context, issuer serviceaccess.Issuer, memberPolicy serviceaccess.Policy, memberTLS serviceaccess.NativeTLSFiles, files ProviderFiles, traceNetwork string, members int, requireClientCertificate bool) (string, error) {
+	gatewayPolicy := memberPolicy
+	gatewayPolicy.ServerName = ManagedOTLSServerName
+	gatewaySpec := serviceaccess.HTTPGatewaySpec{
+		ServiceName:               "otel-collector-access",
+		Upstreams:                 collectorUpstreams(members),
+		PublishedPortEnv:          "BASEHARBOR_OTLP_PORT",
+		ContainerPort:             managedOTLPContainerPort,
+		Networks:                  []string{"telemetry"},
+		NetworkAliases:            []string{ManagedOTLSServerName},
+		RequireClient:             requireClientCertificate,
+		UpstreamTrustFile:         memberTLS.Material.CA,
+		UpstreamServerName:        ManagedOTLSServerName,
+		UpstreamClientCertificate: memberTLS.Material.ClientCertificate,
+		UpstreamClientKey:         memberTLS.Material.ClientKey,
+	}
+	gatewayFiles, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, gatewayPolicy, ManagedOTLPMembersDir(files.Dir), gatewaySpec)
+	if err != nil {
+		return "", fmt.Errorf("create HA OTLP gateway: %w", err)
+	}
+	gatewayFiles.ProviderDir = files.Dir
+	return providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway(traceNetwork, memberTLS, gatewayFiles, files.Network, members, gatewaySpec), nil
 }

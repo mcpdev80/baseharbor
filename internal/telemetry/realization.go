@@ -215,6 +215,13 @@ func (d *Driver) RotatePKI(ctx context.Context) error {
 		if err := d.runtime.ConfigProject(ctx, files.Project, files.Compose, files.Env); err != nil {
 			return ProviderFiles{}, err
 		}
+		// Bring down existing containers so the next UpProject starts fresh
+		// containers with the updated PKI material. Without this, running
+		// containers keep their old server certificates and the TLS handshake
+		// fails after the CA rotates.
+		if err := d.runtime.DownProject(ctx, files.Project, files.Compose, files.Env); err != nil {
+			return ProviderFiles{}, err
+		}
 		if err := d.runtime.UpProject(ctx, files.Project, files.Compose, files.Env); err != nil {
 			return ProviderFiles{}, err
 		}

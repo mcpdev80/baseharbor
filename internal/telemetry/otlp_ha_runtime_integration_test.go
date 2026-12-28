@@ -95,7 +95,7 @@ func TestOTelHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	accessPolicy.ServerName = "otel-collector"
-	accessDir := filepath.Join(files.Dir, "service-access", "pki")
+	accessDir := managedOTLPPKIDir(files.Dir)
 	oldMaterial, err := serviceaccess.ExistingTLSMaterial(accessPolicy, accessDir)
 	if err != nil {
 		t.Fatal(err)

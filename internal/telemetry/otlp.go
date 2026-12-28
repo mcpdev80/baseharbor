@@ -38,6 +38,7 @@ const (
 type Runtime interface {
 	ConfigProject(context.Context, string, string, string) error
 	UpProject(context.Context, string, string, string) error
+	DownProject(context.Context, string, string, string) error
 	DestroyProject(context.Context, string, string, string) error
 }
 
@@ -445,9 +446,14 @@ func EnsureProviderFilesWithTraceBackendForEnvironmentAt(ctx context.Context, is
 	}
 
 	// For HA mode (members > 1), use gateway for failover; otherwise direct native TLS.
-	composeContent := providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork, memberTLS, files.Network, members, requireClientCertificate)
+	var composeContent string
 	if members > 1 {
-		composeContent = providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway(traceNetwork, memberTLS, serviceaccess.HTTPGatewayFiles{Caddyfile: "./service-access/Caddyfile", Material: serviceaccess.TLSMaterial{CA: "./service-access/runtime/ca.pem", ServerCertificate: "./service-access/runtime/server.pem", ServerKey: "./service-access/runtime/server-key.pem"}}, files.Network, members, requireClientCertificate)
+		composeContent, err = ensureHAComposeWithGateway(ctx, issuer, memberPolicy, memberTLS, files, traceNetwork, members, requireClientCertificate)
+	} else {
+		composeContent = providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork, memberTLS, files.Network, members, requireClientCertificate)
+	}
+	if err != nil {
+		return ProviderFiles{}, err
 	}
 	if err := os.WriteFile(files.Compose, []byte(composeContent), 0o600); err != nil {
 		return ProviderFiles{}, err
@@ -635,7 +641,9 @@ func providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork string, member
 }
 
 // providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway generates compose for HA mode with gateway.
-func providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway(traceNetwork string, memberTLS serviceaccess.NativeTLSFiles, gatewayFiles serviceaccess.HTTPGatewayFiles, telemetryNetwork string, members int, requireClientCertificate bool) string {
+// The spec is the SAME HTTPGatewaySpec used to create the gateway via EnsureHTTPGateway,
+// so the Caddyfile upstream list, TLS projection paths and compose mounts cannot drift.
+func providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway(traceNetwork string, memberTLS serviceaccess.NativeTLSFiles, gatewayFiles serviceaccess.HTTPGatewayFiles, telemetryNetwork string, members int, spec serviceaccess.HTTPGatewaySpec) string {
 	hasTraceNetwork := strings.TrimSpace(traceNetwork) != ""
 	var b strings.Builder
 	b.WriteString("services:\n")
@@ -646,19 +654,7 @@ func providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway(traceNetwork stri
 		}
 		b.WriteString(fmt.Sprintf("  %s:\n    image: %s\n    restart: unless-stopped\n    read_only: true\n    cap_drop: [\"ALL\"]\n    security_opt: [\"no-new-privileges:true\"]\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,nodev\n    command: [\"--config=/etc/otelcol-contrib/config.yaml\"]\n%s    volumes:\n      - ./collector.yaml:/etc/otelcol-contrib/config.yaml:ro\n      - ./members/service-access/runtime:/run/baseharbor/tls:ro\n", name, ProviderImage, netLines))
 	}
-	b.WriteString(serviceaccess.HTTPGatewayComposeService(gatewayFiles, serviceaccess.HTTPGatewaySpec{
-		ServiceName:               "otel-collector-access",
-		Upstreams:                 collectorUpstreams(members),
-		PublishedPortEnv:          "BASEHARBOR_OTLP_PORT",
-		ContainerPort:             4318,
-		Networks:                  []string{"telemetry"},
-		NetworkAliases:            []string{ManagedOTLSServerName},
-		RequireClient:             requireClientCertificate,
-		UpstreamTrustFile:         "./members/service-access/runtime/ca.pem",
-		UpstreamServerName:        ManagedOTLSServerName,
-		UpstreamClientCertificate: "./members/service-access/runtime/client-cert.pem",
-		UpstreamClientKey:         "./members/service-access/runtime/client-key.pem",
-	}))
+	b.WriteString(serviceaccess.HTTPGatewayComposeService(gatewayFiles, spec))
 	b.WriteString("networks:\n")
 	fmt.Fprintf(&b, "  telemetry:\n    name: %q\n", telemetryNetwork)
 	if hasTraceNetwork {

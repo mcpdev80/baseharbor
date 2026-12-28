@@ -31,6 +31,7 @@ type noopRuntime struct{}
 
 func (noopRuntime) ConfigProject(context.Context, string, string, string) error  { return nil }
 func (noopRuntime) UpProject(context.Context, string, string, string) error      { return nil }
+func (noopRuntime) DownProject(context.Context, string, string, string) error    { return nil }
 func (noopRuntime) DestroyProject(context.Context, string, string, string) error { return nil }
 
 func TestExternalOTLPVerifySendsRealProtobufTrace(t *testing.T) {

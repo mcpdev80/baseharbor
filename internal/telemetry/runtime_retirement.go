@@ -31,8 +31,42 @@ func ExistingRuntimeInventoryAt(dataDir, namespace, traceNetwork string) (Provid
 	// Use correct renderer based on member count.
 	var canonical string
 	if members > 1 {
-		gatewayFiles := serviceaccess.HTTPGatewayFiles{Caddyfile: "./service-access/Caddyfile", Material: serviceaccess.TLSMaterial{CA: "./service-access/runtime/ca.pem", ServerCertificate: "./service-access/runtime/server.pem", ServerKey: "./service-access/runtime/server-key.pem"}}
-		canonical = providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway(traceNetwork, memberTLS, gatewayFiles, files.Network, members, true)
+		// Resolve the member PKI so the spec upstream paths are available for the
+		// canonical renderer. The existing state on disk is used — no new PKI is
+		// generated.
+		_, material, err := managedOTLSTLSMaterial("test", files)
+		if err != nil {
+			return files, nil, err
+		}
+		gatewaySpec := serviceaccess.HTTPGatewaySpec{
+			ServiceName:               "otel-collector-access",
+			Upstreams:                 collectorUpstreams(members),
+			PublishedPortEnv:          "BASEHARBOR_OTLP_PORT",
+			ContainerPort:             managedOTLPContainerPort,
+			Networks:                  []string{"telemetry"},
+			NetworkAliases:            []string{ManagedOTLSServerName},
+			RequireClient:             true,
+			UpstreamTrustFile:         material.CA,
+			UpstreamServerName:        ManagedOTLSServerName,
+			UpstreamClientCertificate: material.ClientCertificate,
+			UpstreamClientKey:         material.ClientKey,
+		}
+		// Read the existing Caddyfile and material projection that EnsureProviderFiles
+		// created, so the canonical renderer matches the actual compose.
+		gatewayDir := filepath.Join(files.Dir, "members", "service-access")
+		gatewayFiles := serviceaccess.HTTPGatewayFiles{
+			Dir:         gatewayDir,
+			ProviderDir: files.Dir,
+			Caddyfile:   filepath.Join(gatewayDir, "config", "Caddyfile"),
+			Material: serviceaccess.TLSMaterial{
+				CA:                filepath.Join(gatewayDir, "runtime", "ca.pem"),
+				ServerCertificate: filepath.Join(gatewayDir, "runtime", "server.pem"),
+				ServerKey:         filepath.Join(gatewayDir, "runtime", "server-key.pem"),
+				ClientCertificate: filepath.Join(gatewayDir, "runtime", "client-cert.pem"),
+				ClientKey:         filepath.Join(gatewayDir, "runtime", "client-key.pem"),
+			},
+		}
+		canonical = providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway(traceNetwork, memberTLS, gatewayFiles, files.Network, members, gatewaySpec)
 	} else {
 		canonical = providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork, memberTLS, files.Network, members, true)
 	}

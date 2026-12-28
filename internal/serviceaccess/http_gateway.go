@@ -23,6 +23,7 @@ const GatewayImage = "docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781
 
 type HTTPGatewayFiles struct {
 	Dir                    string
+	ProviderDir            string
 	Caddyfile              string
 	Material               TLSMaterial
 	AuthToken              string
@@ -150,9 +151,10 @@ func EnsureHTTPGateway(ctx context.Context, issuer Issuer, policy Policy, provid
 		return HTTPGatewayFiles{}, fmt.Errorf("set service access runtime config permissions: %w", err)
 	}
 	files := HTTPGatewayFiles{
-		Dir:       dir,
-		Caddyfile: filepath.Join(configDir, "Caddyfile"),
-		Material:  gatewayMaterial,
+		Dir:         dir,
+		ProviderDir: providerDir,
+		Caddyfile:   filepath.Join(configDir, "Caddyfile"),
+		Material:    gatewayMaterial,
 	}
 	authentication, err := reconcileGatewayAuthentication(dir, policy)
 	if err != nil {
@@ -416,10 +418,22 @@ func HTTPGatewayComposeService(files HTTPGatewayFiles, spec HTTPGatewaySpec) str
 	// unprivileged gateway UID; private service-access state remains owner-only.
 	// Managed files are replaced atomically, so directory mounts make replacement
 	// inodes visible to the running Caddy process and --watch can reload in place.
-	fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composeBindSource(filepath.Dir(files.Caddyfile))+":/etc/caddy:ro"))
-	fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composeBindSource(filepath.Dir(files.Material.ServerCertificate))+":/certs:ro"))
+	// When ProviderDir is set, paths are computed relative to it so the compose
+	// file uses stable relative binds instead of host-specific absolute paths.
+	composePath := func(absolute string) string {
+		if files.ProviderDir == "" {
+			return composeBindSource(absolute)
+		}
+		rel, err := filepath.Rel(files.ProviderDir, absolute)
+		if err != nil {
+			return composeBindSource(absolute)
+		}
+		return "./" + filepath.ToSlash(rel)
+	}
+	fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composePath(filepath.Dir(files.Caddyfile))+":/etc/caddy:ro"))
+	fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composePath(filepath.Dir(files.Material.ServerCertificate))+":/certs:ro"))
 	if files.AuthToken != "" {
-		fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composeBindSource(files.AuthToken)+":/run/secrets/baseharbor-access-token:ro"))
+		fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composePath(files.AuthToken)+":/run/secrets/baseharbor-access-token:ro"))
 	}
 	upstreamMaterialDir := ""
 	for _, candidate := range []string{spec.UpstreamTrustFile, spec.UpstreamClientCertificate, spec.UpstreamClientKey} {
@@ -429,7 +443,7 @@ func HTTPGatewayComposeService(files HTTPGatewayFiles, spec HTTPGatewaySpec) str
 		}
 	}
 	if upstreamMaterialDir != "" {
-		fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composeBindSource(upstreamMaterialDir)+":/upstream:ro"))
+		fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composePath(upstreamMaterialDir)+":/upstream:ro"))
 	}
 	if len(spec.Networks) > 0 {
 		b.WriteString("    networks:\n")
