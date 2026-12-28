@@ -29,9 +29,9 @@ permissions:
   contents: read
 
 jobs:
-  select_develop:
+  select_impact:
     name: Select native single-default impact
-    if: github.event_name == 'push' && github.ref_name == 'develop'
+    if: github.event_name == 'push' && github.ref_name == 'develop' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       required: ${{ steps.diff.outputs.required }}
@@ -41,11 +41,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
       - name: Classify changed control-plane sources
         id: diff
         shell: bash
         env:
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
           if [[ ! "$BEFORE" =~ ^[a-f0-9]{40}$ ]] || [[ "$BEFORE" =~ ^0{40}$ ]] || ! git cat-file -e "$BEFORE^{commit}"; then
@@ -62,8 +63,8 @@ jobs:
 
   keycloak_single_native:
     name: Native Keycloak+SQL single · Docker
-    needs: select_develop
-    if: ${{ github.event_name == 'push' && github.ref_name == 'develop' && needs.select_develop.outputs.identity_required == 'true' }}
+    needs: select_impact
+    if: ${{ (github.event_name == 'push' && github.ref_name == 'develop' || github.event_name == 'pull_request') && needs.select_impact.outputs.identity_required == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 22
     env:
@@ -103,8 +104,8 @@ jobs:
 
   single_default_native:
     name: Native single-default · Docker
-    needs: select_develop
-    if: ${{ github.event_name == 'push' && github.ref_name == 'develop' && needs.select_develop.outputs.required == 'true' }}
+    needs: select_impact
+    if: ${{ (github.event_name == 'push' && github.ref_name == 'develop' || github.event_name == 'pull_request') && needs.select_impact.outputs.required == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
