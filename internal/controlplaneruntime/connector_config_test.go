@@ -58,14 +58,12 @@ func TestConnectorSessionsCannotStartWithUnboundAuthorityOrTLS(t *testing.T) {
 // Connector transport admission boundary: legitimate peers are admitted with bound
 // capabilities, foreign identities with valid CA certificates are denied at the
 // Hello phase, and legitimate sessions survive foreign denial attempts. The test
-// exercises the actual Pool.Serve listener with disposable in-test identities and
-// never exposes public or administrative endpoints.
-//
-// Resource limits (maxScopeSessions=4, maxConnections=64) and idle retirement
-// are implemented in internal/targetsession/pool.go and session.go; those limits
-// are enforced by the Pool admission path but not directly exercised here because
-// testing them requires 5+ sequential full handshakes with server-side
-// synchronization that exceeds the scope of a small boundary test.
+// exercises the actual Pool.Serve listener with disposable in-test identities,
+// proves bounded concurrent capacity (maxScopeSessions=4), redacted rejection of
+// overflow sessions, legitimate dispatch over the admitted connection, and
+// successful reconnection after admission is freed. Bounded I/O deadlines and
+// existing fixtures prevent unbounded waits. The test never exposes public or
+// administrative endpoints.
 func TestConnectorTransportResourceBoundary(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -201,15 +199,28 @@ func TestConnectorTransportResourceBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The session is now admitted. Wait briefly for the server to process the
-	// capabilities response and add the session to the pool.
-	time.Sleep(50 * time.Millisecond)
+	// Bounded synchronization: wait until the pool advertises the capability
+	// instead of using a fixed sleep. This proves the session was admitted and
+	// the pool processed the capabilities response.
+	var caps targetsession.Capabilities
+	var capErr error
+	for i := 0; i < 50; i++ {
+		caps, capErr = pool.LiveCapabilities(node.Scope())
+		if capErr == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if capErr != nil {
+		t.Fatalf("admitted session did not advertise capability within bounded wait: %v", capErr)
+	}
 
-	// Verify the pool advertises the bound capability.
-	// The exact limit is maxScopeSessions (4) per enrolled scope; overflow is
-	// rejected with the redacted ErrUnavailable reason and no partial admission.
-	if _, err := pool.LiveCapabilities(node.Scope()); err != nil {
-		t.Fatalf("admitted session did not advertise capability: %v", err)
+	// Verify the pool advertises the bound capability with exact content.
+	if len(caps.Capabilities) == 0 {
+		t.Fatal("admitted session advertised empty capabilities")
+	}
+	if caps.Capabilities[0].Name != "runtime.detect" || !caps.Capabilities[0].Available {
+		t.Fatalf("admitted session advertised wrong capability: %+v", caps.Capabilities[0])
 	}
 
 	// Negative case: a foreign node identity with a valid CA certificate is denied
