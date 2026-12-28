@@ -163,6 +163,8 @@ PY
     fi
     run_exact_test TestDestroyRealRecoveryVolumes 5m ./cmd/baha \
       "BASEHARBOR_REAL_VOLUME_REGRESSION=$recovery_engine"
+    export BASEHARBOR_SERVICEACCESS_GATEWAY_ACCEPTANCE=1
+    run_exact_test TestServiceAccessHTTPGatewayAcceptance 6m ./internal/serviceaccess/gatewayacceptance
     ;;
   native/docker/coreless-lifecycle|native/podman/coreless-lifecycle)
     prepare_exact_runtime_image
@@ -190,10 +192,6 @@ PY
     ;;
   native/podman/service-stop)
     run_exact_test TestSelectedStopAcceptsPinnedContainerName 5m ./internal/runtime
-    ;;
-  native/docker/service-gateway-acceptance|native/podman/service-gateway-acceptance)
-    export BASEHARBOR_SERVICEACCESS_GATEWAY_ACCEPTANCE=1
-    run_exact_test TestServiceAccessHTTPGatewayAcceptance 6m ./internal/serviceaccess/gatewayacceptance
     ;;
   *)
     echo "REJECT: unsupported native PR gate $gate_id" >&2

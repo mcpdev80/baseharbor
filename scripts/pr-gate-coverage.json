@@ -5199,22 +5199,6 @@
         "source.gate.atomic.docker.backup.restore",
         "source.gate.atomic.podman.backup.restore"
       ]
-    },
-    {
-      "id": "source.internal_serviceaccess_http_gateway_go",
-      "path": "internal/serviceaccess/http_gateway.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_serviceaccess_http_gateway_test_go",
-      "path": "internal/serviceaccess/http_gateway_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
     }
   ],
   "gates": [
@@ -5513,8 +5497,7 @@
         "source.internal_serviceaccess_perses_compose_realization_go",
         "source.internal_serviceaccess_perses_config_render_go",
         "source.internal_serviceaccess_http_gateway_go",
-        "source.internal_serviceaccess_http_gateway_test_go",
-        "source.internal_serviceaccess_gatewayacceptance_gateway_acceptance_test_go"
+        "source.internal_serviceaccess_http_gateway_test_go"
       ]
     },
     {
@@ -5969,8 +5952,7 @@
         "source.internal_serviceaccess_perses_compose_realization_go",
         "source.internal_serviceaccess_perses_config_render_go",
         "source.internal_serviceaccess_http_gateway_go",
-        "source.internal_serviceaccess_http_gateway_test_go",
-        "source.internal_serviceaccess_gatewayacceptance_gateway_acceptance_test_go"
+        "source.internal_serviceaccess_http_gateway_test_go"
       ]
     },
     {
@@ -6522,54 +6504,6 @@
         "source.gate.integration.podman.coreless.lifecycle"
       ],
       "selection_scope": "focused"
-    },
-    {
-      "id": "native/docker/service-gateway-acceptance",
-      "runtime": "docker",
-      "class": "runtime",
-      "scope": "pr",
-      "covers": [
-        "capability.development-gateway",
-        "capability.runtime-mtls"
-      ],
-      "kind": "runtime",
-      "demo_contract": {
-        "profile": "development-gateway",
-        "capabilities": [
-          "development-gateway",
-          "runtime-mtls"
-        ],
-        "guided_selection": "0",
-        "management_ui": "none"
-      },
-      "selection_scope": "focused",
-      "source_components": [
-        "source.internal_serviceaccess_gatewayacceptance_gateway_acceptance_test_go"
-      ]
-    },
-    {
-      "id": "native/podman/service-gateway-acceptance",
-      "runtime": "podman",
-      "class": "runtime",
-      "scope": "pr",
-      "covers": [
-        "capability.development-gateway",
-        "capability.runtime-mtls"
-      ],
-      "kind": "runtime",
-      "demo_contract": {
-        "profile": "development-gateway",
-        "capabilities": [
-          "development-gateway",
-          "runtime-mtls"
-        ],
-        "guided_selection": "0",
-        "management_ui": "none"
-      },
-      "selection_scope": "focused",
-      "source_components": [
-        "source.internal_serviceaccess_gatewayacceptance_gateway_acceptance_test_go"
-      ]
     }
   ],
   "native_checks": [
@@ -7102,6 +7036,24 @@
         "source.canonical-cli.cmd.baha.control.plane.stop.native.test"
       ],
       "selection_scope": "focused"
+    }
+  ],
+  "source_components": [
+    {
+      "id": "source.internal_serviceaccess_http_gateway_go",
+      "path": "internal/serviceaccess/http_gateway.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_serviceaccess_http_gateway_test_go",
+      "path": "internal/serviceaccess/http_gateway_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ]
 }
