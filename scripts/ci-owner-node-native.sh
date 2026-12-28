@@ -43,3 +43,9 @@ require_pass ./cmd/baha TestNodeListStateTableDrivesProductionRedemptionPath 3m
 require_pass ./cmd/baha TestNodeEnrollmentHTTPSOneUseAndForeignScope 3m
 require_pass ./cmd/baha TestRemoteUpRealCLIPathTakesConnectorRouteNeverLocalCore 3m
 require_pass ./cmd/baha TestRemoteUpRealCLIPathBrokerRequiredFailsClosedBeforeMutation 3m
+
+# Negative TLS acceptance tests for card 0430-011: verify invalid CA/auth rejected
+export BASEHARBOR_TLS_NEGATIVE_ACCEPTANCE=1
+require_pass ./internal/runtime TestSinglePostgresRejectsInvalidCA 2m
+require_pass ./internal/runtime TestSinglePostgresRejectsSANMismatch 2m
+require_pass ./internal/runtime TestSinglePostgresRejectsWrongPassword 2m
