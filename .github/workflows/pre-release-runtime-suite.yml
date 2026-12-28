@@ -704,6 +704,23 @@ jobs:
                 | tee "$RUNNER_TEMP/prometheus-default-topology.log"
             grep -Fxq "=== RUN   TestPrometheusDefaultTopologyRuntimeAcceptanceInCI" "$RUNNER_TEMP/prometheus-default-topology.log"
             grep -Eq "^--- PASS: TestPrometheusDefaultTopologyRuntimeAcceptanceInCI([[:space:]]|$)" "$RUNNER_TEMP/prometheus-default-topology.log"
+            # Run the Prometheus HA failover acceptance test (0430-014: mandatory Prometheus HA coverage)
+            env BASEHARBOR_PROMETHEUS_HA_ACCEPTANCE=1 \
+                go test "${native_test_linker[@]}" -p 1 ./internal/metrics -run '^TestPrometheusHARuntimeFailoverAcceptanceInCI$' -count=1 -v \
+                | tee "$RUNNER_TEMP/prometheus-ha-failover.log"
+            grep -Fxq "=== RUN   TestPrometheusHARuntimeFailoverAcceptanceInCI" "$RUNNER_TEMP/prometheus-ha-failover.log"
+            grep -Eq "^--- PASS: TestPrometheusHARuntimeFailoverAcceptanceInCI([[:space:]]|$)" "$RUNNER_TEMP/prometheus-ha-failover.log"
+            # Run the managed Prometheus two-isolated-application test (0430-014: metrics integration coverage)
+            env BASEHARBOR_METRICS_INTEGRATION=1 \
+                go test "${native_test_linker[@]}" -p 1 ./internal/metrics -run '^TestManagedPrometheusScrapesTwoIsolatedApplications$' -count=1 -v \
+                | tee "$RUNNER_TEMP/prometheus-two-apps.log"
+            grep -Fxq "=== RUN   TestManagedPrometheusScrapesTwoIsolatedApplications" "$RUNNER_TEMP/prometheus-two-apps.log"
+            grep -Eq "^--- PASS: TestManagedPrometheusScrapesTwoIsolatedApplications([[:space:]]|$)" "$RUNNER_TEMP/prometheus-two-apps.log"
+            # Run the Perses Prometheus datasource runtime proxy query TLS test with named log evidence (0430-014)
+            go test "${native_test_linker[@]}" -p 1 ./internal/metrics -run '^TestPersesPrometheusDatasourceRuntimeProxyQueryTLS$' -count=1 -v \
+                | tee "$RUNNER_TEMP/perses-prometheus-query-tls.log"
+            grep -Fxq "=== RUN   TestPersesPrometheusDatasourceRuntimeProxyQueryTLS" "$RUNNER_TEMP/perses-prometheus-query-tls.log"
+            grep -Eq "^--- PASS: TestPersesPrometheusDatasourceRuntimeProxyQueryTLS([[:space:]]|$)" "$RUNNER_TEMP/perses-prometheus-query-tls.log"
           fi
         fi
     - name: Preserve demo runtime diagnostics
