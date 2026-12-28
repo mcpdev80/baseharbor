@@ -47,7 +47,7 @@ Invalid values (non-integer, negative) cause `baha platform local serve` to fail
 **Important bounds behavior:**
 
 - Under concurrency saturation, a request may receive `429 Too Many Requests` **before** authentication runs. The bounds middleware checks the concurrency budget before delegating to the security chain.
-- The body-size limit is enforced when the handler reads the request body via `http.MaxBytesReader`. The bounds middleware wraps the body, but the actual rejection occurs when the protected handler attempts to read beyond the limit.
+- The body-size limit is enforced when the handler reads the request body via `http.MaxBytesReader`. The bounds middleware wraps the body, but the actual rejection occurs when the protected handler attempts to read beyond the limit. The `ReadTimeout` of 30 seconds applies to the entire body read phase.
 - The per-request timeout sets a context deadline. It requires cooperative processing: a handler must check `r.Context().Done()` or perform blocking operations that respect context cancellation. A handler that ignores context cancellation will not be interrupted by the timeout.
 
 The effective request order follows from `newControlPlaneServer`, which terminates TLS on the listener, and `buildServerHandler`, which composes the handlers below it:
@@ -59,7 +59,11 @@ TLS termination (server TLSConfig)
   -> protected application API
 ```
 
-Bounds are therefore enforced **after** TLS termination has completed and **before** the protected route's authentication, authorization and ownership checks. An unauthenticated oversized request is still refused by the security chain with `401`; bounds never answer on its behalf and never grant access.
+Bounds are therefore enforced **after** TLS termination has completed and **before** the protected route's authentication, authorization and ownership checks.
+
+**429 before authentication:** Under concurrency saturation, a request may receive `429 Too Many Requests` before authentication runs. The bounds middleware checks the concurrency budget before delegating to the security chain.
+
+**401 on the protected route (free slot):** When the concurrency budget is free and the request passes the bounds middleware, an unauthenticated oversized request to a protected route is still refused by the security chain with `401`; bounds never answer on its behalf and never grant access.
 
 ### Server-level HTTP budgets
 
@@ -70,14 +74,20 @@ The underlying `http.Server` applies these fixed timeouts to all connections (bo
 - `WriteTimeout`: 30 seconds – time to write the response
 - `IdleTimeout`: 60 seconds – time to wait for the next request on a keep-alive connection
 
-These server-level budgets operate independently from the optional resource-bounds configuration. A request that exceeds the server-level timeouts is terminated by the HTTP server itself, before the resource-bounds middleware can reject it.
+These server-level budgets operate independently from the optional resource-bounds configuration:
+
+- **Header read phase:** `ReadHeaderTimeout: 5 seconds` applies before the bounds middleware runs. A request that exceeds this timeout is terminated by the HTTP server itself.
+- **Body read and response write phases:** The bounds middleware passes through to the protected handler. During body reads (`http.MaxBytesReader`) and response writes, the server-level `ReadTimeout` (30 seconds) and `WriteTimeout` (30 seconds) apply directly to the handler. These server timeouts fire during handler execution, **before** the per-request bounds timeout would reject the request, because the handler is actively reading or writing.
+
+The per-request bounds timeout (`BASEHARBOR_REQUEST_TIMEOUT`) sets a context deadline that the handler must respect cooperatively. It does not interrupt handler execution; it only cancels the context for handlers that check `r.Context().Done()`.
 
 MCP (Model Context Protocol) transport remains stdio-only; it is not subject to these HTTP server budgets or the resource-bounds middleware.
 
 Two explicit exceptions and limits:
 
-- `GET /healthz` and `GET /readyz` bypass bounds entirely, so orchestrator probes cannot be rejected with `429` during load or resource exhaustion. They remain unauthenticated and expose no configuration or dependency details.
+- `GET /healthz` and `GET /readyz` bypass bounds entirely, so orchestrator probes cannot be rejected with `429` during load or resource exhaustion. `GET /healthz` returns `{"status":"ok"}` and does not expose configuration or dependency details. `GET /readyz` checks dependencies (database, OpenBao, runtime executor) and on failure returns HTTP 503 with the name of the affected dependency (e.g., `"dependency": "database"`) and, when configured, optional build metadata (`"version"` and `"commit"`). Both probes remain unauthenticated and are still subject to the server-level HTTP timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`).
 - Bounds apply to every path the composed handler serves except those two probes: the protected `/api/` routes, the one-use Connector bootstrap enrollment exchange, `/runtime/` and `GET /metrics` on a bound runtime broker. The separate runtime documentation listener (`BASEHARBOR_RUNTIME_DOCS_LISTEN_ADDR`) is an independent server and is not subject to these bounds. None of these is a new public listener or a new exposure.
+- The header budget (`ReadHeaderTimeout: 5 seconds`) uses the standard `net/http` default for `MaxHeaderBytes`; it is not separately configurable through environment variables.
 - The per-request body limit is an additional `http.MaxBytesReader`, not a replacement. Handler-specific limits (for example the application-secret and runtime APIs) remain authoritative for their own endpoints; the effective bound on such an endpoint is the stricter of the two.
 
 ## HTTP boundaries
