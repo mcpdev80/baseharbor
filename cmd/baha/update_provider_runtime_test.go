@@ -152,6 +152,13 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
 	defer cancel()
+	// This acceptance drives the managed Core bootstrap through
+	// runtimeUpGuidedProviders and the owned fixture teardown, both of which
+	// authorize through the production operator seam. It is not the unauthenticated
+	// first-startup grant the Core bootstrap boundary proves separately, so the
+	// fixture states its test-operator authority explicitly instead of letting the
+	// managed operation fail closed on a missing operator.
+	ctx = testOperatorContext(ctx)
 	target := configureTestTargetEmpty(t)
 	if engine == "podman" {
 		cfg, err := deployment.LoadConfig()
@@ -190,14 +197,17 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 		t.Fatal(err)
 	}
 	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 3*time.Minute)
+		cleanup, stop := context.WithTimeout(machineNoninteractiveContext(context.Background()), 3*time.Minute)
 		defer stop()
 		if t.Failed() {
 			logCoreBootstrapFailure(t, rt, target.Name, engine)
 			logProviderBaselineDiagnostics(t, rt, target.Name, engine)
 		}
 		_ = runWithIOAsTestOperator(cleanup, []string{"app", "setup", "destroy", "--yes"}, io.Discard, io.Discard)
-		if err := approvedNativeFixtureCleanup(t, cleanup, io.Discard); err != nil {
+		// The inventory and teardown planner authorize their own control-plane
+		// operations, so they receive the same bounded test-operator authority the
+		// destroy invocation above already uses.
+		if err := approvedNativeFixtureCleanup(t, testOperatorContext(cleanup), io.Discard); err != nil {
 			t.Errorf("owned fixture cleanup: %v", err)
 		}
 	}()
