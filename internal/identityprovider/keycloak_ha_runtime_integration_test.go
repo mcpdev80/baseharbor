@@ -431,7 +431,7 @@ func assertKeycloakManagedRegistrationUnchanged(t *testing.T, ctx context.Contex
 		t.Fatalf("list Keycloak clients for registration proof: %v", err)
 	}
 	if status != http.StatusOK {
-		t.Fatalf("list Keycloak clients: HTTP %d: %s", status, body)
+		t.Fatalf("list Keycloak clients: HTTP %d", status)
 	}
 	var clients []keycloakClient
 	if err := json.Unmarshal([]byte(body), &clients); err != nil {
@@ -445,14 +445,14 @@ func assertKeycloakManagedRegistrationUnchanged(t *testing.T, ctx context.Contex
 		t.Fatalf("managed Keycloak client ID drifted: got %q want %q", client.ClientID, driver.clientID)
 	}
 	if !client.Enabled || client.PublicClient {
-		t.Fatalf("managed Keycloak client must remain enabled and confidential: %+v", client)
+		t.Fatalf("managed Keycloak client must remain enabled and confidential: enabled=%v publicClient=%v", client.Enabled, client.PublicClient)
 	}
 	if client.Protocol != "openid-connect" {
 		t.Fatalf("managed Keycloak client protocol drifted: got %q", client.Protocol)
 	}
 	attributes := client.Attributes
 	if attributes["baseharbor.application"] != driver.app.Name || attributes["baseharbor.environment"] != driver.app.Environment {
-		t.Fatalf("managed Keycloak client ownership attributes drifted: %+v", attributes)
+		t.Fatalf("managed Keycloak client ownership attributes drifted: expected application=%q environment=%q", driver.app.Name, driver.app.Environment)
 	}
 	t.Logf("managed Keycloak realm/client registration proof passed for realm %q client %q", driver.realm, driver.clientID)
 }
