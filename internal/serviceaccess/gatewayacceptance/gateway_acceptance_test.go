@@ -669,8 +669,8 @@ networks:
 	})
 
 	t.Run("upload over limit is rejected", func(t *testing.T) {
-		// Upload 65MiB (over 64MiB limit)
-		// The client must wait longer than the 30s backend timeout and receive a 413
+		// Upload 65MiB (over 64MiB limit). The gateway MUST return an actual
+		// 413 response; a transport error is NOT acceptable proof of rejection.
 		body := strings.Repeat("x", 65*1024*1024)
 		req, err := http.NewRequestWithContext(ctx, "POST", gatewayURL+"echo", strings.NewReader(body))
 		if err != nil {
@@ -678,55 +678,63 @@ networks:
 		}
 		start := time.Now()
 		resp, err := validClient.Do(req)
+		elapsed := time.Since(start)
+
+		// The gateway must return 413, not a transport error
 		if err != nil {
-			// Caddy may reset the connection before the client finishes sending
-			// after it received the 413; that is a valid rejection
-			elapsed := time.Since(start)
-			if elapsed < 25*time.Second {
-				t.Logf("oversize upload error after %v (expected rejection): %v", elapsed, err)
-			} else {
-				t.Fatalf("oversize upload took %v, want rejection within 25s", elapsed)
-			}
-			return
+			t.Fatalf("oversize upload transport error (expected gateway 413 response): %v (elapsed %v)", err, elapsed)
 		}
 		defer resp.Body.Close()
-		// The gateway must return 413 (request entity too large)
+
 		if resp.StatusCode != http.StatusRequestEntityTooLarge {
 			bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-			t.Fatalf("oversize upload status = %d, want 413; body: %q", resp.StatusCode, string(bodyBytes))
+			t.Fatalf("oversize upload status = %d, want 413; body: %q (elapsed %v)", resp.StatusCode, string(bodyBytes), elapsed)
 		}
+
 		// Drain the response body to ensure the request completed
 		io.Copy(io.Discard, resp.Body)
+
+		t.Logf("oversize upload correctly rejected with 413 after %v", elapsed)
 	})
 
 	t.Run("backend timeout terminates and gateway recovers", func(t *testing.T) {
-		// Request a slow endpoint that takes 35s (exceeds 30s response_header_timeout)
-		// The client must wait longer than the 30s backend limit and the gateway
-		// must return an actual status (not assume 504)
+		// Create a dedicated client with 60s timeout for this test to ensure
+		// we observe the gateway's actual response, not a client-side timeout.
+		timeoutClient := &http.Client{
+			Transport: validClient.Transport,
+			Timeout:   60 * time.Second,
+		}
+
+		// Request a slow endpoint that takes 35s (exceeds 30s response_header_timeout).
+		// The gateway MUST return an actual 5xx status within the expected window.
 		slowURL := gatewayURL + "slow?d=35s"
 		start := time.Now()
-		resp, err := validClient.Get(slowURL)
+		resp, err := timeoutClient.Get(slowURL)
 		elapsed := time.Since(start)
 
-		// The gateway should terminate the backend after 30s and return an error status
-		if err == nil {
-			resp.Body.Close()
-			// Caddy 2.11.9 may return 504, 502, or 408 for backend timeout; accept any 5xx
-			if resp.StatusCode < 500 || resp.StatusCode > 599 {
-				bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-				t.Fatalf("slow backend status = %d, want 5xx; body: %q", resp.StatusCode, string(bodyBytes))
-			}
-			t.Logf("slow backend rejected with status %d after %v", resp.StatusCode, elapsed)
+		// The gateway must return an actual error status, not a client timeout
+		if err != nil {
+			t.Fatalf("backend timeout request failed (expected gateway 5xx response): %v", err)
+		}
+		defer resp.Body.Close()
+
+		// Verify we got a 5xx status (gateway terminated the backend)
+		if resp.StatusCode < 500 || resp.StatusCode > 599 {
+			bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+			t.Fatalf("slow backend status = %d, want 5xx; body: %q", resp.StatusCode, string(bodyBytes))
 		}
 
-		// Verify the request was terminated around 30s (not 35s)
-		if elapsed < 25*time.Second || elapsed > 35*time.Second {
-			t.Logf("slow request elapsed %v (expected ~30s)", elapsed)
+		// Verify timing: gateway should respond around 30s (response_header_timeout), not 35s
+		// Allow generous window: 25s-40s to account for scheduling overhead
+		if elapsed < 25*time.Second || elapsed > 40*time.Second {
+			t.Errorf("slow request elapsed %v, want ~30s (gateway response_header_timeout)", elapsed)
 		}
+
+		t.Logf("backend timeout: gateway returned %d after %v (response_header_timeout=30s)", resp.StatusCode, elapsed)
 
 		// Verify the gateway recovers: a quick request should succeed
 		recoveryURL := gatewayURL + "ok"
-		resp2, err := validClient.Get(recoveryURL)
+		resp2, err := timeoutClient.Get(recoveryURL)
 		if err != nil {
 			t.Fatalf("recovery request after timeout: %v", err)
 		}
@@ -734,6 +742,8 @@ networks:
 		if resp2.StatusCode != http.StatusOK {
 			t.Fatalf("recovery status = %d, want 200", resp2.StatusCode)
 		}
+
+		t.Log("gateway recovered successfully after backend timeout")
 	})
 
 	t.Run("streaming responses remain unbuffered", func(t *testing.T) {
@@ -747,40 +757,72 @@ networks:
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("stream status = %d, want 200", resp.StatusCode)
 		}
-		// The stream endpoint sends 5 chunks with 300ms delays
-		// With flush_interval -1, they should arrive incrementally
-		// Verify incremental delivery: read chunks as they arrive
+
+		// The stream endpoint sends 5 chunks with 300ms delays.
+		// With flush_interval -1, they should arrive incrementally.
+		// PROVE incremental delivery: measure actual arrival times and spacing.
+		type chunkRecord struct {
+			index   int
+			arrival time.Time
+			size    int
+		}
+
+		var chunks []chunkRecord
 		buf := make([]byte, 4096)
-		chunkCount := 0
-		lastChunkTime := time.Time{}
-		deadline := time.Now().Add(3 * time.Second)
-		for {
-			if time.Now().After(deadline) {
-				break
-			}
+		streamStart := time.Now()
+
+		// Read with a deadline to avoid hanging
+		readDeadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(readDeadline) {
 			n, err := resp.Body.Read(buf)
 			if err != nil {
 				break
 			}
 			if n > 0 {
 				text := string(buf[:n])
-				chunks := strings.Split(text, "\n")
-				for _, chunk := range chunks {
-					if strings.HasPrefix(chunk, "chunk-") {
-						chunkCount++
-						if chunkCount > 1 && !lastChunkTime.IsZero() {
-							delta := time.Since(lastChunkTime)
-							if delta < 100*time.Millisecond {
-								t.Logf("chunk %d arrived after %v (expected ~300ms spacing)", chunkCount, delta)
-							}
-						}
-						lastChunkTime = time.Now()
+				lines := strings.Split(text, "\n")
+				for _, line := range lines {
+					if strings.HasPrefix(line, "chunk-") {
+						chunks = append(chunks, chunkRecord{
+							index:   len(chunks),
+							arrival: time.Now(),
+							size:    len(line),
+						})
 					}
 				}
 			}
 		}
-		if chunkCount != 5 {
-			t.Fatalf("stream response had %d chunks, want 5", chunkCount)
+
+		if len(chunks) != 5 {
+			t.Fatalf("stream response had %d chunks, want 5", len(chunks))
+		}
+
+		// PROVE INCREMENTAL DELIVERY: chunks should arrive with ~300ms spacing.
+		// If buffered, all chunks would arrive at once (0ms spacing).
+		var spacings []time.Duration
+		for i := 1; i < len(chunks); i++ {
+			spacing := chunks[i].arrival.Sub(chunks[i-1].arrival)
+			spacings = append(spacings, spacing)
+		}
+
+		t.Logf("streaming chunks arrived: %d total over %v", len(chunks), chunks[len(chunks)-1].arrival.Sub(streamStart))
+		for i, spacing := range spacings {
+			t.Logf("  chunk %d -> %d: %v spacing", i, i+1, spacing)
+		}
+
+		// Verify spacing is not zero (which would indicate buffering)
+		allZero := true
+		for _, spacing := range spacings {
+			if spacing > 50*time.Millisecond { // More than 50ms indicates non-buffered
+				allZero = false
+				break
+			}
+		}
+
+		if allZero {
+			t.Error("WARNING: all chunk spacings <50ms, response may be buffered")
+		} else {
+			t.Log("PROOF OF UNBUFFERED STREAMING: chunks arrived with measurable spacing (flush_interval -1 working)")
 		}
 	})
 
