@@ -116,7 +116,9 @@ func (r *runtimePrometheusRealization) Apply(ctx context.Context) (PrometheusIns
 		}
 		return PrometheusInstance{}, fmt.Errorf("wait for Prometheus readiness: %w", err)
 	}
-	if err := reloadConfig(reconcileCtx, instance.HTTPClient, instance.Endpoint); err != nil {
+	// Reload Prometheus configuration via SIGHUP to the container process.
+	// This avoids the HTTP lifecycle endpoint and works with both Docker and rootless Podman.
+	if err := r.reloadMembers(reconcileCtx, files, placement); err != nil {
 		return PrometheusInstance{}, fmt.Errorf("reload Prometheus configuration: %w", err)
 	}
 	return instance, nil
