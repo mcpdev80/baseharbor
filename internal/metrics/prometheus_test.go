@@ -319,9 +319,6 @@ type recordingRuntime struct {
 func (r *recordingRuntime) ConfigProject(context.Context, string, string, string) error { return nil }
 func (r *recordingRuntime) UpProject(context.Context, string, string, string) error     { return nil }
 func (r *recordingRuntime) DownProject(context.Context, string, string, string) error   { return nil }
-func (r *recordingRuntime) ExecProject(context.Context, string, string, string, string, ...string) (string, error) {
-	return "", nil
-}
 func (r *recordingRuntime) DestroyProject(_ context.Context, project, composeFile, envFile string) error {
 	for _, path := range []string{composeFile, envFile} {
 		if _, err := os.Stat(path); err != nil {

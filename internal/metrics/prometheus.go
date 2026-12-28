@@ -121,7 +121,6 @@ type Runtime interface {
 	UpProject(context.Context, string, string, string) error
 	DownProject(context.Context, string, string, string) error
 	DestroyProject(context.Context, string, string, string) error
-	ExecProject(ctx context.Context, project, composeFile, envFile, service string, args ...string) (string, error)
 }
 
 type runtimeDiagnostics interface {
