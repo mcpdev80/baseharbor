@@ -454,6 +454,34 @@
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
       ]
+    },
+    {
+      "path": "internal/traces/pki_reload_test.go",
+      "surfaces": [
+        "capability.tempo",
+        "gate.tempo-runtime"
+      ]
+    },
+    {
+      "path": "internal/traces/tempo_test.go",
+      "surfaces": [
+        "capability.tempo",
+        "gate.tempo-runtime"
+      ]
+    },
+    {
+      "path": "internal/traces/tempo_integration_test.go",
+      "surfaces": [
+        "capability.tempo",
+        "gate.tempo-runtime"
+      ]
+    },
+    {
+      "path": "internal/traces/tempo_ha_runtime_integration_test.go",
+      "surfaces": [
+        "capability.tempo",
+        "gate.tempo-runtime"
+      ]
     }
   ]
 }
