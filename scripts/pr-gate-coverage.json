@@ -471,42 +471,6 @@
       ]
     },
     {
-      "id": "source.internal_coreupdate_releases_v0_4_24_json",
-      "path": "internal/coreupdate/releases/v0.4.24.json",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_runtime_control_plane_inventory_go",
-      "path": "internal/runtime/control_plane_inventory.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_runtime_control_plane_profile_go",
-      "path": "internal/runtime/control_plane_profile.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_runtime_stack_go",
-      "path": "internal/runtime/stack.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
       "id": "source.cmd.baha.app.apply.go",
       "path": "cmd/baha/app_apply.go",
       "surfaces": [
@@ -6779,11 +6743,7 @@
         "source.canonical-cli.cmd.baha.target.definition.native.test",
         "source.internal_application_assets_valkey-image_dockerfile",
         "source.internal_application_management_ui_go",
-        "source.internal_providerui_application_go",
-        "source.internal_coreupdate_releases_v0_4_24_json",
-        "source.internal_runtime_control_plane_inventory_go",
-        "source.internal_runtime_control_plane_profile_go",
-        "source.internal_runtime_stack_go"
+        "source.internal_providerui_application_go"
       ],
       "selection_scope": "focused"
     },
@@ -6872,11 +6832,7 @@
         "source.canonical-cli.cmd.baha.target.definition.native.test",
         "source.internal_application_assets_valkey-image_dockerfile",
         "source.internal_application_management_ui_go",
-        "source.internal_providerui_application_go",
-        "source.internal_coreupdate_releases_v0_4_24_json",
-        "source.internal_runtime_control_plane_inventory_go",
-        "source.internal_runtime_control_plane_profile_go",
-        "source.internal_runtime_stack_go"
+        "source.internal_providerui_application_go"
       ],
       "selection_scope": "focused"
     },
