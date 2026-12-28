@@ -588,19 +588,21 @@ func providerComposeYAMLWithTraceNetworkAndAccessForNetwork(traceNetwork string,
 // providerComposeYAMLWithTraceNetworkAndNativeTLS generates compose configuration
 // for OTel Collector with native TLS termination. No gateway proxy is used.
 func providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork string, memberTLS serviceaccess.NativeTLSFiles, telemetryNetwork string, members int, requireClientCertificate bool) string {
-	var memberNetworks = "      telemetry:\n        aliases:\n          - otel-collector-metrics\n"
-	var networkDecl string
-	if strings.TrimSpace(traceNetwork) != "" {
-		memberNetworks += "      traces: {}\n"
-		networkDecl = fmt.Sprintf("  traces:\n    external: true\n    name: %q\n", strings.TrimSpace(traceNetwork))
-	}
-
-	// For HA with multiple members, each member gets its own port mapping.
-	// The first member (otel-collector) gets the published port.
-	member := func(name string, publishedPort bool) string {
+	// Each member gets a stable alias so workload bindings and the reader verify the
+	// same DNS name the certificate carries, independent of the member index. The
+	// first member also gets the published host port.
+	member := func(name string, publishedPort bool, aliases []string, includeTraces bool) string {
 		ports := ""
 		if publishedPort {
 			ports = fmt.Sprintf("    ports:\n      - \"127.0.0.1:${BASEHARBOR_OTLP_PORT}:4318\"\n")
+		}
+		var networkLines strings.Builder
+		networkLines.WriteString("    networks:\n      telemetry:\n        aliases:\n")
+		for _, alias := range aliases {
+			fmt.Fprintf(&networkLines, "          - %s\n", alias)
+		}
+		if includeTraces {
+			networkLines.WriteString("      traces: {}\n")
 		}
 		return fmt.Sprintf(`  %s:
     image: %s
@@ -614,19 +616,32 @@ func providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork string, member
 %s    volumes:
       - ./collector.yaml:/etc/otelcol-contrib/config.yaml:ro
       - ./members/service-access/runtime:/run/baseharbor/tls:ro
-    networks:
-%s`, name, ProviderImage, ports, memberNetworks)
+%s`, name, ProviderImage, ports, networkLines.String())
+	}
+
+	var traceNetworkDecl string
+	hasTraceNetwork := strings.TrimSpace(traceNetwork) != ""
+	if hasTraceNetwork {
+		traceNetworkDecl = fmt.Sprintf("  traces:\n    external: true\n    name: %q\n", strings.TrimSpace(traceNetwork))
 	}
 
 	var b strings.Builder
 	b.WriteString("services:\n")
-	memberNames := providertopology.Names("otel-collector", members)
+	memberNames := providertopology.Names(ProviderService, members)
 	for i, name := range memberNames {
-		b.WriteString(member(name, i == 0)) // Only first member gets published port
+		// First member gets the stable alias and the published port; remaining members
+		// only get the metrics alias.
+		aliases := []string{"otel-collector-metrics"}
+		if i == 0 {
+			// The first member is the stable ingress point; add the canonical service name
+			// so workload bindings and the reader verify one DNS identity.
+			aliases = append([]string{ManagedOTLSServerName}, aliases...)
+		}
+		b.WriteString(member(name, i == 0, aliases, hasTraceNetwork))
 	}
 	b.WriteString("networks:\n")
 	fmt.Fprintf(&b, "  telemetry:\n    name: %q\n", telemetryNetwork)
-	b.WriteString(networkDecl)
+	b.WriteString(traceNetworkDecl)
 	return b.String()
 }
 
