@@ -1378,8 +1378,11 @@ jobs:
           done
           git show "$controller:scripts/pr-check-runner.py" > "$RUNNER_TEMP/pr-check-runner.py"
           git show "$effective_base:scripts/pr-diff-base.py" > "$RUNNER_TEMP/pr-diff-base.py"
+          # Load native source minima: prefer controller, fall back to HEAD for new sources
           if git cat-file -e "$controller:scripts/pr-native-source-minima.json" 2>/dev/null; then
             git show "$controller:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima.json"
+          elif git cat-file -e "$HEAD_SHA:scripts/pr-native-source-minima.json" 2>/dev/null; then
+            git show "$HEAD_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima.json"
           fi
           # Keep old stacked branches compatible during rollout.
           candidate_args=()
