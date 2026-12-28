@@ -1196,7 +1196,14 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin "$HEAD_SHA"
           git diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/owner-node-paths"
+          # Check owner/node paths AND single-default impact
+          owner_node_match=false
           if grep -Eq '^(cmd/baha/(onboarding|operator_|node|serve_operator_oidc|control_plane_single_native_ci_test[.]go$)|internal/(onboardingwizard/|targetenrollment/|database/operator_bootstrap|identityprovider/operator))' "$RUNNER_TEMP/owner-node-paths"; then
+            owner_node_match=true
+          fi
+          # Also check single-default impact (e.g., compose-single.yaml, stack_test.go)
+          single_default_match="$(bash scripts/ci-single-default-impact.sh < "$RUNNER_TEMP/owner-node-paths")"
+          if [[ "$owner_node_match" == "true" || "$single_default_match" == "true" ]]; then
             echo 'required=true' >> "$GITHUB_OUTPUT"
           else
             echo 'required=false' >> "$GITHUB_OUTPUT"
