@@ -2164,6 +2164,14 @@ def targeted_plan(diff, requirements, mapping, repository='.',
               path.startswith('baseharbor-plan/evidence/')):
             area = 'ci-executor'
             require(CI_CHECKS)
+        elif path.startswith('internal/coreupdate/releases/') and path.endswith('.json'):
+            # Release manifest data files are catalog-owned and affect data-capabilities
+            # gates. These are version-pinned provider metadata (v0.4.24.json, etc.) that
+            # must be qualified on both Docker and Podman atomic data-capabilities gates.
+            area = 'coreupdate-release-manifest'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                           'atomic/podman/data-capabilities'))
         else:
             area = 'unresolved'
             unresolved.append('unknown impact for ' + path)
