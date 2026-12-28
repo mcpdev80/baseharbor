@@ -407,7 +407,7 @@ func providerComposeYAMLForModeAndAccess(placement Placement, registrations []Re
 			b.WriteString("      - ./loki.yaml:/etc/loki/loki.yaml:ro\n")
 			b.WriteString("      - ./object-storage-ca.pem:/run/baseharbor/object-storage/ca.pem:ro\n")
 			fmt.Fprintf(&b, "      - loki-data-%d:/loki\n", ordinal)
-			b.WriteString("    networks:\n      logs-internal: {}\n      object-storage: {}\n")
+			b.WriteString("    networks:\n      logs-internal: {}\n      object-storage-internal: {}\n")
 		}
 	}
 	b.WriteString(serviceaccess.HTTPGatewayComposeService(access, accessSpec))
@@ -457,8 +457,12 @@ func providerComposeYAMLForModeAndAccess(placement Placement, registrations []Re
 	b.WriteString("    internal: true\n")
 	fmt.Fprintf(&b, "    name: %s\n", strconv.Quote(placement.Network))
 	if storageNetwork != "" {
-		b.WriteString("  object-storage:\n    external: true\n")
-		fmt.Fprintf(&b, "    name: %s\n", strconv.Quote(storageNetwork))
+		// Loki HA members reach the S3 gateway through the provider's internal
+		// network only. The shared object-storage network is deliberately NOT
+		// joined: it is not internal, so any workload attached to it could
+		// otherwise reach the members' 0.0.0.0:3100 listener without mTLS.
+		b.WriteString("  object-storage-internal:\n    external: true\n")
+		fmt.Fprintf(&b, "    name: %s\n", strconv.Quote(storageNetwork+"-internal"))
 	}
 	b.WriteString("  logs-publish:\n")
 	b.WriteString("    driver: bridge\n")

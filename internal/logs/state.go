@@ -196,7 +196,15 @@ func ensureProviderFilesForModeAt(ctx context.Context, issuer serviceaccess.Issu
 	config := lokiConfig()
 	storageNetwork := ""
 	if storage != nil {
-		fmt.Fprintf(&env, "BASEHARBOR_LOKI_S3_ENDPOINT=%s\n", strings.TrimPrefix(storage.Endpoint, "https://"))
+		// Loki HA members join the provider's internal network only, so they
+		// resolve the S3 gateway by its Compose service name there. The shared
+		// object-storage network is deliberately not joined (see render.go):
+		// the gateway certificate covers this service name through
+		// serviceaccess.HTTPGatewaySpec.ServiceName, so the TLS identity and
+		// trust bundle are unchanged.
+		endpoint := strings.TrimPrefix(storage.Endpoint, "https://")
+		endpoint = strings.Replace(endpoint, "seaweedfs:", "seaweedfs-access:", 1)
+		fmt.Fprintf(&env, "BASEHARBOR_LOKI_S3_ENDPOINT=%s\n", endpoint)
 		fmt.Fprintf(&env, "BASEHARBOR_LOKI_S3_BUCKET=%s\n", storage.Name)
 		fmt.Fprintf(&env, "BASEHARBOR_LOKI_S3_ACCESS_KEY_ID=%s\n", storage.AccessKeyID)
 		fmt.Fprintf(&env, "BASEHARBOR_LOKI_S3_SECRET_ACCESS_KEY=%s\n", storage.SecretAccessKey)
