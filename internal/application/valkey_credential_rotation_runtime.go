@@ -56,7 +56,7 @@ func valkeyRollbackCredentialConsumers(ctx context.Context, runtime bhruntime.Ru
 	}
 	for ordinal := 0; ordinal < valkeyMemberCount(m, instance); ordinal++ {
 		service := valkeyMemberServiceName(instance, ordinal)
-		_ = valkeyRemovePassword(ctx, runtime, files, service, oldPassword, newPassword)
+		_ = valkeyRemovePassword(ctx, runtime, files, m, instance, service, oldPassword, newPassword)
 	}
 	return nil
 }
