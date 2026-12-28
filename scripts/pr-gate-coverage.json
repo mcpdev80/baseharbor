@@ -6829,7 +6829,13 @@
         "source.internal_application_backend_tls_go",
         "source.internal_application_valkey_ha_go",
         "source.internal_application_management_ui_go",
-        "source.internal_providerui_application_go"
+        "source.internal_providerui_application_go",
+        "source.internal_application_provider_pki_rotation_runtime_go",
+        "source.internal_application_runtime_backend_probe_go",
+        "source.internal_application_runtime_lifecycle_go",
+        "source.internal_application_valkey_credential_rotation_go",
+        "source.internal_application_valkey_credential_rotation_helpers_go",
+        "source.internal_application_valkey_credential_rotation_runtime_go"
       ],
       "selection_scope": "focused"
     },
@@ -6920,7 +6926,13 @@
         "source.internal_application_backend_tls_go",
         "source.internal_application_valkey_ha_go",
         "source.internal_application_management_ui_go",
-        "source.internal_providerui_application_go"
+        "source.internal_providerui_application_go",
+        "source.internal_application_provider_pki_rotation_runtime_go",
+        "source.internal_application_runtime_backend_probe_go",
+        "source.internal_application_runtime_lifecycle_go",
+        "source.internal_application_valkey_credential_rotation_go",
+        "source.internal_application_valkey_credential_rotation_helpers_go",
+        "source.internal_application_valkey_credential_rotation_runtime_go"
       ],
       "selection_scope": "focused"
     },
