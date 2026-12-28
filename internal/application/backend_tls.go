@@ -110,25 +110,44 @@ func EnsureBackendServiceAccess(ctx context.Context, issuer serviceaccess.Issuer
 				return err
 			}
 			root := backendAccessRoot(files, "valkey", instance)
-			material, err := serviceaccess.EnsureTLSMaterial(
-				ctx,
-				issuer,
-				policy,
-				filepath.Join(root, "service-access", "pki"),
-				runtimeServiceName("valkey", instance),
-				"127.0.0.1",
-			)
-			if err != nil {
-				return fmt.Errorf("prepare Valkey native TLS for %s: %w", instance, err)
+			// Native TLS is only for app-local single Valkey (count == 1).
+			// HA (count > 1) continues using the HAProxy TCP gateway.
+			if valkeyMemberCount(m, instance) == 1 {
+				material, err := serviceaccess.EnsureTLSMaterial(
+					ctx,
+					issuer,
+					policy,
+					filepath.Join(root, "service-access", "pki"),
+					runtimeServiceName("valkey", instance),
+					"127.0.0.1",
+				)
+				if err != nil {
+					return fmt.Errorf("prepare Valkey native TLS for %s: %w", instance, err)
+				}
+				if err := projectValkeyServerMaterial(root, material); err != nil {
+					return fmt.Errorf("project Valkey native TLS for %s: %w", instance, err)
+				}
+				ca, err := projectBackendCA(files, "valkey", instance, material.CA)
+				if err != nil {
+					return err
+				}
+				values[valkeyTLSCAKey(instance)] = ca
+			} else {
+				// HA: use TCP gateway with upstream health checks.
+				_, err = serviceaccess.EnsureTCPGateway(ctx, issuer, policy, root, valkeyGatewaySpec(m, instance))
+				if err != nil {
+					return fmt.Errorf("prepare Valkey TLS access for %s: %w", instance, err)
+				}
+				material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(root, "service-access", "pki"))
+				if err != nil {
+					return err
+				}
+				ca, err := projectBackendCA(files, "valkey", instance, material.CA)
+				if err != nil {
+					return err
+				}
+				values[valkeyTLSCAKey(instance)] = ca
 			}
-			if err := projectValkeyServerMaterial(root, material); err != nil {
-				return fmt.Errorf("project Valkey native TLS for %s: %w", instance, err)
-			}
-			ca, err := projectBackendCA(files, "valkey", instance, material.CA)
-			if err != nil {
-				return err
-			}
-			values[valkeyTLSCAKey(instance)] = ca
 		}
 	}
 	for _, instance := range RabbitMQInstanceNames(m) {

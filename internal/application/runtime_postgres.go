@@ -618,6 +618,10 @@ func runtimeComposeYAMLForProject(m Manifest, resourceProject string, files Runt
 	}
 	for _, instance := range cacheInstances {
 		writeValkeyHAComposeServices(&b, m, instance)
+		// Gateway only for HA (count > 1); single uses native TLS.
+		if valkeyMemberCount(m, instance) > 1 {
+			b.WriteString(valkeyGatewayCompose(m, instance))
+		}
 	}
 	for _, instance := range rabbitInstances {
 		writeRabbitMQComposeService(&b, m, instance)
