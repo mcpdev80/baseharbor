@@ -82,9 +82,10 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 	})
 
 	// Negative case 2: Hostname/SAN mismatch (connecting to wrong host).
-	// Use "localhost" which resolves but is not in the server certificate SAN list.
+	// Use "postgres" which is the HAProxy service name (resolvable) but test SAN validation.
+	// The server cert has SANs for postgres-member-1/2/3, not for the HAProxy frontend.
 	t.Run("reject_connection_with_wrong_hostname", func(t *testing.T) {
-		result := verifyTLSConnection(t, rt, files, credentials, "localhost", true, true, true)
+		result := verifyTLSConnection(t, rt, files, credentials, "postgres", true, true, true)
 		if result.success {
 			t.Fatalf("expected connection to fail with wrong hostname/SAN, but it succeeded: %s", result.output)
 		}
