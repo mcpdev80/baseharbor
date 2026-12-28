@@ -236,6 +236,12 @@ func TestAppLocalValkeyNativeTLSEndToEnd(t *testing.T) {
 	)); err != nil || strings.TrimSpace(got) != value {
 		t.Fatalf("value not accessible after PKI rotation and restart: got=%q err=%v", got, err)
 	}
+
+	// Verify the specific key is also readable via host-side TLS/RESP (projected consumer binding).
+	// This proves the durable value is accessible from outside the container via the projected endpoint.
+	if err := verifyValkeyDataEndpoint(ctx, m, files, kvInstance, key, value); err != nil {
+		t.Fatalf("host-side TLS/RESP data verification failed after PKI rotation and restart: %v", err)
+	}
 	t.Logf("verified data persistence after PKI rotation and restart")
 
 	t.Logf("verified authenticated native TLS data write/read, restart recovery, foreign-credential rejection, plaintext rejection, credential rotation, and PKI rotation with data persistence for %q", valkeyService)
@@ -421,5 +427,65 @@ func testRotatedCredentialRejection(ctx context.Context, m Manifest, files Runti
 		return fmt.Errorf("unexpected error for rotated credential rejection: %v", err)
 	}
 
+	return nil
+}
+
+// verifyValkeyDataEndpoint verifies that a specific key-value pair is readable
+// via the projected consumer binding (host-side TLS/RESP). This proves that
+// durable data written to Valkey is accessible from outside the container
+// through the projected endpoint after PKI rotation and restart.
+func verifyValkeyDataEndpoint(ctx context.Context, m Manifest, files RuntimeFiles, instance string, key string, expectedValue string) error {
+	values, err := readRuntimeEnv(files.Env)
+	if err != nil {
+		return err
+	}
+	port, err := requireRuntimeValue(values, valkeyRuntimeKey(instance, "HOST_PORT"))
+	if err != nil {
+		return err
+	}
+	password, err := requireRuntimeValue(values, valkeyRuntimeKey(instance, "PASSWORD"))
+	if err != nil {
+		return err
+	}
+	caPath, err := requireRuntimeValue(values, valkeyTLSCAKey(instance))
+	if err != nil {
+		return err
+	}
+	ca, err := os.ReadFile(caPath)
+	if err != nil {
+		return fmt.Errorf("read Valkey trust bundle: %w", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(ca) {
+		return fmt.Errorf("Valkey trust bundle contains no certificate")
+	}
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(loopbackHost, port), &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    roots,
+		ServerName: loopbackHost,
+	})
+	if err != nil {
+		return fmt.Errorf("connect Valkey data endpoint: %w", err)
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	}
+
+	reader := bufio.NewReader(conn)
+	if err := valkeyRESPCommand(conn, reader, "AUTH", password); err != nil {
+		return fmt.Errorf("authenticate Valkey data endpoint: %w", err)
+	}
+
+	got, err := valkeyRESPBulk(conn, reader, "GET", key)
+	if err != nil {
+		return fmt.Errorf("read Valkey data endpoint: %w", err)
+	}
+	if got != expectedValue {
+		return fmt.Errorf("Valkey data endpoint returned %q, want %q", got, expectedValue)
+	}
 	return nil
 }
