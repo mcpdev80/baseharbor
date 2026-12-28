@@ -62,10 +62,10 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 	})
 
 	// Negative case 1: Invalid CA (different certificate authority).
-	// Use a non-existent CA path to trigger certificate validation error.
+	// Use a genuinely foreign CA file to trigger certificate validation error.
 	t.Run("reject_connection_with_invalid_ca", func(t *testing.T) {
-		// Use verify-full with a CA path that doesn't exist or doesn't match the server cert.
-		result := verifyTLSConnectionWithNonexistentCA(t, rt, files, credentials)
+		// Use verify-full with a foreign CA that doesn't match the server cert.
+		result := verifyTLSConnectionWithForeignCA(t, rt, files, credentials)
 		if result.success {
 			t.Fatalf("expected connection to fail with invalid CA, but it succeeded: %s", result.output)
 		}
@@ -81,20 +81,23 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 		t.Logf("✓ Negative case 1: Connection with invalid CA rejected: %s", result.error)
 	})
 
-	// Negative case 2: Hostname/SAN mismatch (connecting via IP instead of hostname).
-	// Use the IP address 127.0.0.1 which resolves to the host, but the server cert
-	// has SANs for hostnames (postgres-member-1/2/3), not necessarily for 127.0.0.1.
-	// Note: The cert does include 127.0.0.1 as IP SAN, so this won't trigger SAN mismatch.
-	// Instead, we verify the test infrastructure works; SAN validation is covered by static tests.
+	// Negative case 2: Hostname/SAN mismatch (connecting to a hostname not in the certificate SAN).
+	// Use a hostname that is definitely not in the certificate (postgres-member-999).
+	// This should trigger a hostname verification failure with verify-full mode.
 	t.Run("reject_connection_with_wrong_hostname", func(t *testing.T) {
-		// This test is informational - SAN validation is thoroughly tested in internal/runtime.
-		// We verify the connection path works, but don't require SAN mismatch failure.
-		result := verifyTLSConnection(t, rt, files, credentials, "postgres-member-1", true, true, true)
-		if !result.success {
-			t.Logf("Note: Connection failed (expected in some environments): %s", result.error)
-		} else {
-			t.Logf("✓ Connection via postgres-member-1 succeeded (SAN includes this hostname)")
+		// Use verify-full with a hostname that is not in the server certificate SAN.
+		result := verifyTLSConnection(t, rt, files, credentials, "postgres-member-999", true, true, true)
+		if result.success {
+			t.Fatalf("expected connection to fail with wrong hostname, but it succeeded: %s", result.output)
 		}
+		// Verify the error indicates a hostname/SAN verification failure.
+		errLower := strings.ToLower(result.error)
+		if !strings.Contains(errLower, "hostname") &&
+			!strings.Contains(errLower, "subject alternative name") &&
+			!strings.Contains(errLower, "certificate is not valid for") {
+			t.Fatalf("expected hostname/SAN verification error, got: %s", result.error)
+		}
+		t.Logf("✓ Negative case 2: Connection with wrong hostname rejected: %s", result.error)
 	})
 
 	// Negative case 3: Wrong password.
@@ -199,9 +202,9 @@ exec psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -At
 	return result
 }
 
-// verifyTLSConnectionWithNonexistentCA attempts a connection with a non-existent CA path.
-// This triggers certificate validation failure without needing openssl in the container.
-func verifyTLSConnectionWithNonexistentCA(
+// verifyTLSConnectionWithForeignCA attempts a connection with a genuinely foreign CA file.
+// This triggers certificate validation failure with a real CA mismatch, not just a missing file.
+func verifyTLSConnectionWithForeignCA(
 	t *testing.T,
 	rt bhruntime.RuntimeProvider,
 	files bhruntime.Files,
@@ -209,10 +212,11 @@ func verifyTLSConnectionWithNonexistentCA(
 ) tlsTestResult {
 	t.Helper()
 
-	// Build script that uses a non-existent CA path to trigger validation error.
+	// Build script that uses a foreign CA file to trigger validation error.
 	const script = `IFS= read -r PGPASSWORD
 export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full
-export PGSSLROOTCERT=/tmp/nonexistent-ca-for-test.pem
+# Use the OpenBao CA as a foreign CA that doesn't match the PostgreSQL server certificate
+export PGSSLROOTCERT=/run/baseharbor/openbao/ca.pem
 exec psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc 'SELECT 1'`
 
 	// Pass password via stdin (safe pattern).
