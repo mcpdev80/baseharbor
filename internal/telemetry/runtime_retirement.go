@@ -28,7 +28,14 @@ func ExistingRuntimeInventoryAt(dataDir, namespace, traceNetwork string) (Provid
 			ServerCertificate: filepath.Join(files.Dir, "members", "service-access", "runtime", "server.pem"),
 		},
 	}
-	canonical := providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork, memberTLS, files.Network, members, true)
+	// Use correct renderer based on member count.
+	var canonical string
+	if members > 1 {
+		gatewayFiles := serviceaccess.HTTPGatewayFiles{Caddyfile: "./service-access/Caddyfile", Material: serviceaccess.TLSMaterial{CA: "./service-access/runtime/ca.pem", ServerCertificate: "./service-access/runtime/server.pem", ServerKey: "./service-access/runtime/server-key.pem"}}
+		canonical = providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway(traceNetwork, memberTLS, gatewayFiles, files.Network, members, true)
+	} else {
+		canonical = providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork, memberTLS, files.Network, members, true)
+	}
 	resources, err := bhruntime.ExistingCanonicalProjectInventory(files.Project, files.Compose, canonical, files.Env)
 	return files, resources, err
 }
