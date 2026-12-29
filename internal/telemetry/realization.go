@@ -454,25 +454,30 @@ func (d *Driver) regenerateRuntimeProjection(files ProviderFiles) error {
 	}
 
 	// Regenerate member runtime projection.
-	memberAccessDir := managedOTLPPKIDir(files.Dir)
-	memberMaterial, err := serviceaccess.ExistingTLSMaterial(policy, memberAccessDir)
+	// The PKI is at files.Dir/members/service-access/pki
+	// The runtime projection must be at files.Dir/members/service-access/runtime
+	memberServiceAccessDir := filepath.Join(files.Dir, "members", "service-access")
+	memberPKIDir := filepath.Join(memberServiceAccessDir, "pki")
+	memberMaterial, err := serviceaccess.ExistingTLSMaterial(policy, memberPKIDir)
 	if err != nil {
 		return fmt.Errorf("resolve member PKI material: %w", err)
 	}
-	if _, err := serviceaccess.ProjectGatewayMaterial(files.Dir, memberMaterial); err != nil {
+	if _, err := serviceaccess.ProjectGatewayMaterial(memberServiceAccessDir, memberMaterial); err != nil {
 		return fmt.Errorf("project member runtime material: %w", err)
 	}
 
 	// Regenerate gateway runtime projection.
+	// The PKI is at files.Dir/gateway/service-access/pki
+	// The runtime projection must be at files.Dir/gateway/service-access/runtime
+	gatewayServiceAccessDir := filepath.Join(files.Dir, "gateway", "service-access")
+	gatewayPKIDir := filepath.Join(gatewayServiceAccessDir, "pki")
 	gatewayPolicy := policy
 	gatewayPolicy.ServerName = ManagedOTLSServerName
-	gatewayAccessDir := managedOTLPGatewayPKIDir(files.Dir)
-	gatewayMaterial, err := serviceaccess.ExistingTLSMaterial(gatewayPolicy, gatewayAccessDir)
+	gatewayMaterial, err := serviceaccess.ExistingTLSMaterial(gatewayPolicy, gatewayPKIDir)
 	if err != nil {
 		return fmt.Errorf("resolve gateway PKI material: %w", err)
 	}
-	gatewayDir := filepath.Dir(gatewayAccessDir)
-	if _, err := serviceaccess.ProjectGatewayMaterial(gatewayDir, gatewayMaterial); err != nil {
+	if _, err := serviceaccess.ProjectGatewayMaterial(gatewayServiceAccessDir, gatewayMaterial); err != nil {
 		return fmt.Errorf("project gateway runtime material: %w", err)
 	}
 
