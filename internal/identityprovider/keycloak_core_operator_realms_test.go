@@ -83,21 +83,27 @@ func TestCoreOperatorRealmsBruteForceProtected(t *testing.T) {
 		t.Fatal("core realm was created without BruteForceProtected=true")
 	}
 
-	// Assert Core realm ownership attributes.
+	// Assert Core realm ownership attributes. The installation-owned Core realm
+	// is stamped by EnsureCoreIdentity in core.go with owner=baseharbor,
+	// scope=installation and the concrete baseharbor.installation ID.
 	if coreRealm.Attributes == nil {
 		t.Fatal("core realm has no ownership attributes")
 	}
 	if coreRealm.Attributes["baseharbor.owner"] != "baseharbor" {
 		t.Fatalf("core realm owner attribute mismatch: got %q, want %q", coreRealm.Attributes["baseharbor.owner"], "baseharbor")
 	}
-	if coreRealm.Attributes["baseharbor.scope"] != "core" {
-		t.Fatalf("core realm scope attribute mismatch: got %q, want %q", coreRealm.Attributes["baseharbor.scope"], "core")
+	if coreRealm.Attributes["baseharbor.scope"] != "installation" {
+		t.Fatalf("core realm scope attribute mismatch: got %q, want %q", coreRealm.Attributes["baseharbor.scope"], "installation")
+	}
+	if coreRealm.Attributes["baseharbor.installation"] != installationID {
+		t.Fatalf("core realm installation attribute mismatch: got %q, want %q", coreRealm.Attributes["baseharbor.installation"], installationID)
 	}
 
-	t.Logf("core realm verified: bruteforce=%v owner=%s scope=%s",
+	t.Logf("core realm verified: bruteforce=%v owner=%s scope=%s installation=%s",
 		coreRealm.BruteForceProtected,
 		coreRealm.Attributes["baseharbor.owner"],
-		coreRealm.Attributes["baseharbor.scope"])
+		coreRealm.Attributes["baseharbor.scope"],
+		coreRealm.Attributes["baseharbor.installation"])
 
 	// Step 2: Realize managed Operator realm through the production path.
 	t.Logf("step 2: EnsureManagedOperatorOIDC namespace=%s target=%s env=dev", namespace, namespace)
