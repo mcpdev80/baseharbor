@@ -4,7 +4,7 @@
   "repository": "mcpdev80/baseharbor",
   "pull_request": 2285,
   "public_base": "e39caa6b92fe95b01fb684ddf6a8a2f91c692a2a",
-  "public_head": "364eb0cc34eeabaec4c099165fe660da84903c37",
+  "public_head": "bc80038d6001ae7e78de375f826c6f15d20591b7",
   "integration_sha": "badc8d16a2ad21dc545dba26b0b8b4f7349dd778",
   "pre_release_ready": false,
   "complete_native_acceptance": true,
