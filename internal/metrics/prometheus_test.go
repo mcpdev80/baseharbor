@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -312,13 +313,22 @@ func TestSharedPlacementBoundariesReuseOnePhysicalProvider(t *testing.T) {
 }
 
 type recordingRuntime struct {
-	destroyed    []string
-	missingState bool
+	destroyed       []string
+	missingState    bool
+	execCalls       []string
+	execFailService string
 }
 
 func (r *recordingRuntime) ConfigProject(context.Context, string, string, string) error { return nil }
 func (r *recordingRuntime) UpProject(context.Context, string, string, string) error     { return nil }
-func (r *recordingRuntime) DownProject(context.Context, string, string, string) error   { return nil }
+func (r *recordingRuntime) ExecProject(_ context.Context, _, _, _, service string, args ...string) (string, error) {
+	r.execCalls = append(r.execCalls, service+" "+strings.Join(args, " "))
+	if service == r.execFailService {
+		return "", errors.New("fixture config validation failed")
+	}
+	return "", nil
+}
+func (r *recordingRuntime) DownProject(context.Context, string, string, string) error { return nil }
 func (r *recordingRuntime) DestroyProject(_ context.Context, project, composeFile, envFile string) error {
 	for _, path := range []string{composeFile, envFile} {
 		if _, err := os.Stat(path); err != nil {
@@ -567,5 +577,88 @@ func TestPrometheusHAFrontendUsesBindMountedMemberTrust(t *testing.T) {
 	}
 	if strings.Contains(got, "      - members/service-access/runtime:/upstream:ro") {
 		t.Fatalf("Prometheus HA frontend rendered member trust as named volume:\n%s", got)
+	}
+}
+
+func TestManagedPrometheusUnregisterRetainsAdminBoundary(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(application.MetricsEnabledEnv, "true")
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderPrometheus), "shared")
+	alpha := application.New("alpha-retained", "prod", false, false, false)
+	alpha.Services.SQL = false
+	alpha = application.WithWorkloadComponents(alpha, "api")
+	alpha = application.WithMetricsSource(alpha, "application", "api", 8080, "/metrics")
+	beta := alpha
+	beta.Name = "beta-retained"
+	issuer := serviceissuer.New(t)
+	for _, app := range []application.Manifest{alpha, beta} {
+		if _, err := EnsureProviderFilesWithRuntimeCAAt(t.Context(), issuer, root, "retained", app, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := application.ReconcileReferenceProviderRegistryAt(root, app); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := ExistingProviderFilesAt(root, "retained", beta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caddy := filepath.Join(files.Dir, "service-access", "config", "Caddyfile")
+	assertPolicy := func() {
+		t.Helper()
+		b, err := os.ReadFile(caddy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/-/quit*", "/-/reload*", "/api/v1/admin/*", "/api/v1/status/flags*", "/api/v1/status/config*"} {
+			if !strings.Contains(string(b), "path "+path) {
+				t.Fatalf("managed retained gateway lost denial %s", path)
+			}
+		}
+		compose, err := os.ReadFile(files.Compose)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(compose), "--web.enable-lifecycle") {
+			t.Fatal("managed member exposes HTTP lifecycle")
+		}
+	}
+	assertPolicy()
+	runtime := &recordingRuntime{}
+	if err := UnregisterSharedApplicationAt(t.Context(), runtime, issuer, root, "retained", alpha); err != nil {
+		t.Fatal(err)
+	}
+	assertPolicy()
+	regs, err := readRegistrations(files.Registrations)
+	if err != nil || len(regs) != 1 || regs[0].Application != beta.Name {
+		t.Fatalf("retained registrations: %v / %v", regs, err)
+	}
+	if len(runtime.execCalls) < 2 || !strings.Contains(runtime.execCalls[0], "promtool check config") || !strings.Contains(runtime.execCalls[len(runtime.execCalls)-1], "kill -HUP 1") {
+		t.Fatalf("internal reload not established: %v", runtime.execCalls)
+	}
+}
+
+func TestPrometheusInternalReloadValidatesAllMembersBeforeSignal(t *testing.T) {
+	root := t.TempDir()
+	files := ProviderFiles{Compose: filepath.Join(root, "compose.yml"), Env: filepath.Join(root, "runtime.env")}
+	placement := Placement{Scope: capability.ScopeShared, Project: "metrics-test", Volume: "metrics-data", Dir: root, Members: 2}
+	if err := os.WriteFile(files.Compose, []byte(providerComposeYAML(placement, nil)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	if err := reloadPrometheusMembers(t.Context(), runtime, placement.Project, files); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"prometheus-1 /bin/promtool check config /etc/prometheus/prometheus.yml", "prometheus-2 /bin/promtool check config /etc/prometheus/prometheus.yml", "prometheus-1 /bin/sh -ec kill -HUP 1", "prometheus-2 /bin/sh -ec kill -HUP 1"}
+	if strings.Join(runtime.execCalls, "|") != strings.Join(want, "|") {
+		t.Fatalf("reload sequence %v", runtime.execCalls)
+	}
+	runtime = &recordingRuntime{execFailService: "prometheus-2"}
+	if err := reloadPrometheusMembers(t.Context(), runtime, placement.Project, files); err == nil {
+		t.Fatal("failed member validation accepted")
+	}
+	if len(runtime.execCalls) != 2 {
+		t.Fatalf("signal attempted after failed validation: %v", runtime.execCalls)
 	}
 }

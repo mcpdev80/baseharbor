@@ -487,6 +487,11 @@ func EnsureProviderFilesWithRuntimeCAAt(ctx context.Context, issuer serviceacces
 		values["BASEHARBOR_PROMETHEUS_UI_USER"] = credentials.Username
 		values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"] = credentials.Password
 	}
+	if accessEnvironment != "dev" {
+		delete(values, "BASEHARBOR_PROMETHEUS_UI_USER")
+		delete(values, "BASEHARBOR_PROMETHEUS_UI_PASSWORD")
+		delete(values, "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION")
+	}
 	var envBuilder strings.Builder
 	if username, password := strings.TrimSpace(values["BASEHARBOR_PROMETHEUS_UI_USER"]), values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"]; username != "" && password != "" {
 		values["BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"] = "Basic " + base64.StdEncoding.EncodeToString([]byte(username+":"+password))
@@ -685,13 +690,15 @@ func UnregisterSharedApplicationAt(ctx context.Context, runtime Runtime, issuer 
 	if err != nil {
 		return err
 	}
+	if accessEnvironment != "dev" {
+		if err := clearManagedPrometheusCredentials(files.Env, values); err != nil {
+			return err
+		}
+	}
 	if err := writePrometheusWebConfig(files.WebConfig, memberPolicy, values); err != nil {
 		return err
 	}
-	accessSpec := prometheusHAAccessSpec(memberTLS.Material.CA, placement.Members)
-	if values["BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"] != "" {
-		accessSpec.HealthAuthorizationEnv = "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"
-	}
+	accessSpec := buildPrometheusAccessSpec(accessEnvironment, memberTLS.Material.CA, placement.Members, values)
 	accessFiles, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, accessPolicy, files.Dir, accessSpec)
 	if err != nil {
 		return err
@@ -708,22 +715,10 @@ func UnregisterSharedApplicationAt(ctx context.Context, runtime Runtime, issuer 
 	if err := runtime.UpProject(ctx, placement.Project, files.Compose, files.Env); err != nil {
 		return fmt.Errorf("reconcile shared Prometheus after application unregister: %w", err)
 	}
+	if err := reloadPrometheusMembers(ctx, runtime, placement.Project, files); err != nil {
+		return fmt.Errorf("reload retained Prometheus configuration: %w", err)
+	}
 	return nil
-}
-
-// buildPrometheusAccessSpec constructs the HTTP gateway access specification for Prometheus.
-// In managed (non-dev) mode, it denies admin-only paths to enforce strict separation.
-// The /-/reload endpoint remains accessible for internal reconciliation.
-// In development mode, all paths are allowed so the management UI can function.
-func buildPrometheusAccessSpec(env, ca string, members int, values map[string]string) serviceaccess.HTTPGatewaySpec {
-	spec := prometheusHAAccessSpec(ca, members)
-	if env != "dev" {
-		spec.DenyPaths = []string{"/api/v1/admin/", "/flags"}
-	}
-	if values["BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"] != "" {
-		spec.HealthAuthorizationEnv = "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"
-	}
-	return spec
 }
 
 func prometheusHAAccessSpec(memberCA string, requested ...int) serviceaccess.HTTPGatewaySpec {

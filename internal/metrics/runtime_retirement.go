@@ -71,11 +71,20 @@ func ExistingRuntimeInventoryAt(dataDir, namespace string, m application.Manifes
 		return files, p, nil, err
 	}
 	access := serviceaccess.HTTPGatewayFiles{Caddyfile: filepath.Join(dir, "config", "Caddyfile"), Material: serviceaccess.TLSMaterial{ServerName: "prometheus", ServerCertificate: filepath.Join(dir, "runtime", "server.pem")}}
+	legacyAccess := access
 	if values["BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"] != "" {
-		access.HealthAuthorizationEnv = "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"
+		legacyAccess.HealthAuthorizationEnv = "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"
 	}
+	access.HealthAuthorizationEnv = buildPrometheusAccessSpec(prometheusAccessEnvironment(m, registrations), "", p.Members, values).HealthAuthorizationEnv
 	canonical := providerComposeYAMLWithProviderNetworksAndAccess(p, registrations, providerMetricNetworks(sources), caErr == nil, hasSecureProviderMetrics(sources), access, sources)
 	resources, err := bhruntime.ExistingCanonicalProjectInventory(p.Project, files.Compose, canonical, protected...)
+	if err != nil {
+		// A previously installed owner may still have the exact old renderer
+		// with lifecycle enabled. Only match the entire previous canonical
+		// definition; never infer ownership from a partially similar Compose.
+		legacy := providerComposeYAMLWithLifecycle(p, registrations, providerMetricNetworks(sources), caErr == nil, hasSecureProviderMetrics(sources), legacyAccess, true, sources)
+		resources, err = bhruntime.ExistingCanonicalProjectInventory(p.Project, files.Compose, legacy, protected...)
+	}
 	// Consumer networks also host workloads. They are access dependencies, not
 	// exclusively owned Prometheus resources even when Compose creates them.
 	consumerNetworks := map[string]bool{}

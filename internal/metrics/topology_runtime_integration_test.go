@@ -493,7 +493,7 @@ func TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate(t *testing.T
 //     successfully through the stable endpoint while admin-only paths are
 //     demonstrably refused with 401/403. No development management credential
 //     is materialized, proving the managed profile enforces strict separation.
-//     The /-/reload endpoint remains accessible for internal reconciliation.
+//     HTTP lifecycle is denied; internal runtime signals reconcile configuration.
 //
 //  2. Development profile: the legitimate development management path (native
 //     Basic Auth over the gateway) stays authorized and can execute lifecycle
@@ -507,7 +507,7 @@ func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 	defer cancel()
 
 	t.Run("managed", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		defer cancel()
 
 		runtime, err := testruntime.Resolve(ctx)
@@ -529,9 +529,12 @@ func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 		namespace := "prometheus-tls-managed-admin"
 		t.Setenv("BASEHARBOR_STATE_DIR", stateDir)
 		t.Setenv(application.MetricsEnabledEnv, "true")
+		t.Setenv(application.ProviderScopeEnv(capability.ProviderPrometheus), "shared")
 		// Managed profile: non-development environment, no management UI enabled.
 		// No development management credentials are materialized.
 		app := application.New("prometheus-tls-managed-admin", "prod", false, false, false)
+		single := false
+		app = application.WithAvailabilityOverride(app, "metrics", &single, 0)
 		app.Services.SQL = false
 		app.Services.ObservabilityManagementUI = false
 		driver := NewDriverAt(runtime, app, issuer, dataDir, namespace, runtimeCAPath)
@@ -601,38 +604,117 @@ func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 		// 401/403 proves the member demands a management identity the managed
 		// profile never materializes; any other non-success status is not the
 		// documented management refusal and fails the boundary proof closed.
-		// Note: /-/reload is NOT blocked in managed mode because it is needed
-		// for internal reconciliation.
-		for _, admin := range []struct {
-			method string
-			path   string
-		}{
-			{http.MethodPost, "/api/v1/admin/tsdb/delete_series?match[]=__name__!=\"\""},
-			{http.MethodGet, "/flags"},
-		} {
-			request, err := http.NewRequestWithContext(ctx, admin.method, endpoint+admin.path, nil)
-			if err != nil {
-				t.Fatal(err)
+		// Managed lifecycle endpoints are denied; internal reload is not HTTP.
+		assertManagedDenied := func() {
+			t.Helper()
+			for _, admin := range []struct {
+				method string
+				path   string
+			}{
+				{http.MethodPost, "/api/v1/admin/tsdb/delete_series?match[]=__name__!=\"\""},
+				{http.MethodGet, "/flags"},
+				{http.MethodGet, "/api/v1/status/flags"},
+				{http.MethodGet, "/api/v1/status/config"},
+				{http.MethodPost, "/-/reload"},
+				{http.MethodPost, "/-/quit"},
+			} {
+				request, err := http.NewRequestWithContext(ctx, admin.method, endpoint+admin.path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response, err := consumer.Do(request)
+				if err != nil {
+					t.Fatalf("consumer admin request %s %s must reach the boundary: %v", admin.method, admin.path, err)
+				}
+				status := response.StatusCode
+				_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<16))
+				response.Body.Close()
+				if status == http.StatusOK {
+					t.Fatalf("consumer identity executed admin-only request %s %s (HTTP 200); the managed boundary must refuse it", admin.method, admin.path)
+				}
+				// 404 (gateway deny), 401/403 (authentication/authorization failure) are all valid refusals.
+				if status != http.StatusNotFound && status != http.StatusUnauthorized && status != http.StatusForbidden {
+					t.Fatalf("consumer admin request %s %s returned HTTP %d, want 404/401/403", admin.method, admin.path, status)
+				}
+				t.Logf("managed consumer identity refused %s %s with HTTP %d", admin.method, admin.path, status)
 			}
-			response, err := consumer.Do(request)
-			if err != nil {
-				t.Fatalf("consumer admin request %s %s must reach the boundary: %v", admin.method, admin.path, err)
-			}
-			status := response.StatusCode
-			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<16))
-			response.Body.Close()
-			if status == http.StatusOK {
-				t.Fatalf("consumer identity executed admin-only request %s %s (HTTP 200); the managed boundary must refuse it", admin.method, admin.path)
-			}
-			// 404 (gateway deny), 401/403 (authentication/authorization failure) are all valid refusals.
-			if status != http.StatusNotFound && status != http.StatusUnauthorized && status != http.StatusForbidden {
-				t.Fatalf("consumer admin request %s %s returned HTTP %d, want 404/401/403", admin.method, admin.path, status)
-			}
-			t.Logf("managed consumer identity refused %s %s with HTTP %d", admin.method, admin.path, status)
+
+		}
+		assertManagedDenied()
+
+		// Reconcile a second actual shared consumer, remove the first, and
+		// verify the remaining public gateway retains the security policy.
+		beta := app
+		beta.Name = app.Name + "-retained"
+		betaDriver := NewDriverAt(runtime, beta, issuer, dataDir, namespace, runtimeCAPath)
+		if err := application.ReconcileReferenceProviderRegistryAt(dataDir, app); err != nil {
+			t.Fatal(err)
+		}
+		betaResource := resource
+		betaResource.Application = beta.Name
+		betaBinding := binding
+		betaBinding.Resource = betaResource
+		if err := betaDriver.Provision(ctx, betaResource, betaBinding); err != nil {
+			t.Fatal(err)
+		}
+		if err := application.ReconcileReferenceProviderRegistryAt(dataDir, beta); err != nil {
+			t.Fatal(err)
+		}
+		// In this disposable single-member fixture establish a genuine
+		// valid runtime config difference before unregister. An unchanged
+		// config may legitimately skip Prometheus' reload timestamp update.
+		filesBefore, err := ExistingProviderFilesAt(dataDir, namespace, beta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config, err := os.ReadFile(filesBefore.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(config), "  scrape_interval: 5s\n") != 1 {
+			t.Fatal("unexpected disposable config")
+		}
+		changedConfig := strings.Replace(string(config), "  scrape_interval: 5s\n", "  scrape_interval: 7s\n", 1)
+		initialReload, err := prometheusReloadTimestamp(ctx, consumer, endpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filesBefore.Config, []byte(changedConfig), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		placement, err := betaDriver.placement()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := reloadPrometheusMembers(ctx, runtime, placement.Project, filesBefore); err != nil {
+			t.Fatal(err)
+		}
+		beforeReload := waitPrometheusReloadAfter(t, ctx, consumer, endpoint, initialReload)
+		if err := UnregisterSharedApplicationAt(ctx, runtime, issuer, dataDir, namespace, app); err != nil {
+			t.Fatal(err)
+		}
+		if err := waitReady(ctx, consumer, endpoint); err != nil {
+			t.Fatal(err)
+		}
+		// The provider itself reports a later successful configuration
+		// reload when ordinary unregister restores the managed config.
+		waitPrometheusReloadAfter(t, ctx, consumer, endpoint, beforeReload)
+		if restored, err := os.ReadFile(filesBefore.Config); err != nil || strings.Contains(string(restored), "  scrape_interval: 7s\n") {
+			t.Fatal("ordinary unregister did not restore the managed config")
 		}
 
+		retained, err := consumer.Get(endpoint + "/api/v1/query?query=up")
+		if err != nil {
+			t.Fatal(err)
+		}
+		retained.Body.Close()
+		if retained.StatusCode != http.StatusOK {
+			t.Fatalf("retained consumer query HTTP %d", retained.StatusCode)
+		}
+		assertManagedDenied()
+
 		// Verify that no management credentials were materialized in the managed profile.
-		files, err := ExistingProviderFilesAt(dataDir, namespace, app)
+		files, err := ExistingProviderFilesAt(dataDir, namespace, beta)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -757,5 +839,79 @@ func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 			t.Fatalf("authorized management request returned HTTP %d, want 200", managementResp.StatusCode)
 		}
 		t.Logf("authorized development management identity executed lifecycle request with HTTP %d", managementResp.StatusCode)
+		quit, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/-/quit", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quit.SetBasicAuth(username, password)
+		quitResp, err := manager.Do(quit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quitResp.Body.Close()
+		if quitResp.StatusCode != http.StatusNotFound {
+			t.Fatalf("development gateway quit status %d, want explicit 404", quitResp.StatusCode)
+		}
+
 	})
+}
+
+// prometheusReloadTimestamp reads only Prometheus' own reload success/time
+// metrics through the authenticated consumer gateway, not private config.
+func prometheusReloadTimestamp(ctx context.Context, client *http.Client, endpoint string) (float64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/metrics", nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, errors.New("Prometheus self metrics unavailable")
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return 0, err
+	}
+	var success bool
+	var timestamp float64
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			continue
+		}
+		switch f[0] {
+		case "prometheus_config_last_reload_successful":
+			success = f[1] == "1"
+		case "prometheus_config_last_reload_success_timestamp_seconds":
+			timestamp, err = strconv.ParseFloat(f[1], 64)
+			if err != nil {
+				return 0, err
+			}
+		}
+	}
+	if !success || timestamp <= 0 {
+		return 0, errors.New("Prometheus has no successful reload metric")
+	}
+	return timestamp, nil
+}
+
+func waitPrometheusReloadAfter(t *testing.T, ctx context.Context, client *http.Client, endpoint string, before float64) float64 {
+	t.Helper()
+	reloadCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for {
+		after, err := prometheusReloadTimestamp(reloadCtx, client, endpoint)
+		if err == nil && after > before {
+			t.Log("Prometheus reported a later successful configuration reload")
+			return after
+		}
+		select {
+		case <-reloadCtx.Done():
+			t.Fatalf("Prometheus did not report new successful reload (before %.6f, after %.6f): %v", before, after, err)
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
