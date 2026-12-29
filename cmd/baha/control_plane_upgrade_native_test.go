@@ -119,21 +119,25 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("failed to create legacy configuration - no changes applied")
 	}
 
-	err = os.WriteFile(files.Compose, []byte(legacyStr), 0o600)
-	if err != nil {
-		t.Fatalf("write legacy compose file: %v", err)
-	}
-
-	t.Logf("✓ Phase 2: Patched compose file to LEGACY configuration (postgres-init via postgres/HAProxy)")
-
-	// Phase 3: Stop Core and restart with legacy configuration.
+	// Phase 3: Stop Core with the CURRENT (canonical) configuration before patching.
+	// The inventory validation requires the compose file to match the canonical
+	// renderer shape, so we must stop while the file is still in its original state.
 	stopOut := &bytes.Buffer{}
 	if err := approvedNativeCoreStop(t, ctx, stopOut); err != nil {
 		t.Fatalf("approved native core stop: %v\n%s", err, stopOut.String())
 	}
 
-	t.Logf("✓ Phase 3a: Core stopped")
+	t.Logf("✓ Phase 3: Core stopped with current configuration")
 
+	// Now patch the compose file to LEGACY configuration (postgres-init via postgres/HAProxy).
+	err = os.WriteFile(files.Compose, []byte(legacyStr), 0o600)
+	if err != nil {
+		t.Fatalf("write legacy compose file: %v", err)
+	}
+
+	t.Logf("✓ Phase 4: Patched compose file to LEGACY configuration")
+
+	// Restart with legacy configuration.
 	restartLegacyOut := &bytes.Buffer{}
 	if err := runtimeUpExisting(ctx, restartLegacyOut, ""); err != nil {
 		t.Fatalf("restart control plane with legacy config: %v\n%s", err, restartLegacyOut.String())
@@ -142,7 +146,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("restart output did not report verified readiness: %q", restartLegacyOut.String())
 	}
 
-	t.Logf("✓ Phase 3b: Core restarted with LEGACY configuration")
+	t.Logf("✓ Phase 5: Core restarted with LEGACY configuration")
 
 	// Reload runtime files after legacy restart.
 	legacyFiles, err := existingTargetRuntimeFiles(ctx)
@@ -160,9 +164,9 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("expected legacy config (PGHOST: postgres) after restart, got:\n%s", legacyComposeStr)
 	}
 
-	t.Logf("✓ Phase 3c: Verified legacy configuration (PGHOST: postgres) is active")
+	t.Logf("✓ Phase 6: Verified legacy configuration (PGHOST: postgres) is active")
 
-	// Phase 4: Write marker via legacy route.
+	// Phase 7: Write marker via legacy route.
 	marker := fmt.Sprintf("upgrade-test-%d", time.Now().Unix())
 
 	const insertSQL = `CREATE TABLE IF NOT EXISTS upgrade_marker (
@@ -193,24 +197,28 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("write upgrade marker via legacy route: %v", err)
 	}
 
-	t.Logf("✓ Phase 4: Wrote marker %q via legacy route (postgres-init → postgres → HAProxy)", marker)
+	t.Logf("✓ Phase 8: Wrote marker %q via legacy route (postgres-init → postgres → HAProxy)", marker)
 
-	// Phase 5: Patch compose file back to NEW configuration.
+	// Phase 9: Stop Core with LEGACY configuration, then restore compose file.
+	// The inventory validation requires the compose file to match the canonical
+	// renderer shape, so we must stop while the file is still in legacy state,
+	// then restore it before the restart.
+	stopOut2 := &bytes.Buffer{}
+	if err := approvedNativeCoreStop(t, ctx, stopOut2); err != nil {
+		t.Fatalf("approved native core stop (legacy): %v\n%s", err, stopOut2.String())
+	}
+
+	t.Logf("✓ Phase 9a: Core stopped with LEGACY configuration")
+
+	// Restore compose file to NEW (canonical) configuration.
 	err = os.WriteFile(legacyFiles.Compose, originalCompose, 0o600)
 	if err != nil {
 		t.Fatalf("restore compose file to new config: %v", err)
 	}
 
-	t.Logf("✓ Phase 5: Restored compose file to NEW configuration (postgres-member-1)")
+	t.Logf("✓ Phase 9b: Restored compose file to NEW configuration (postgres-member-1)")
 
-	// Phase 6: Stop and restart with new configuration (simulates upgrade/apply).
-	stopOut2 := &bytes.Buffer{}
-	if err := approvedNativeCoreStop(t, ctx, stopOut2); err != nil {
-		t.Fatalf("approved native core stop (upgrade): %v\n%s", err, stopOut2.String())
-	}
-
-	t.Logf("✓ Phase 6a: Core stopped for upgrade")
-
+	// Phase 10: Restart with new configuration (simulates upgrade/apply).
 	restartUpgradeOut := &bytes.Buffer{}
 	if err := runtimeUpExisting(ctx, restartUpgradeOut, ""); err != nil {
 		t.Fatalf("restart control plane with new config (upgrade): %v\n%s", err, restartUpgradeOut.String())
@@ -219,7 +227,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("upgrade restart output did not report verified readiness: %q", restartUpgradeOut.String())
 	}
 
-	t.Logf("✓ Phase 6b: Core restarted with NEW configuration (upgrade complete)")
+	t.Logf("✓ Phase 10: Core restarted with NEW configuration (upgrade complete)")
 
 	// Reload runtime files after upgrade restart.
 	upgradedFiles, err := existingTargetRuntimeFiles(ctx)
@@ -227,7 +235,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("load runtime files after upgrade restart: %v", err)
 	}
 
-	// Phase 7: Verify marker survived the upgrade transition.
+	// Phase 11: Verify marker survived the upgrade transition.
 	selectSQL := fmt.Sprintf("SELECT value FROM upgrade_marker WHERE id = '%s'", marker)
 	readbackDeadline := time.Now().Add(30 * time.Second)
 	var readbackSucceeded bool
@@ -275,9 +283,9 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("marker readback after upgrade did not succeed within 30s: %v", lastErr)
 	}
 
-	t.Logf("✓ Phase 7: Verified marker %q survived upgrade transition", marker)
+	t.Logf("✓ Phase 12: Verified marker %q survived upgrade transition", marker)
 
-	// Phase 8: Verify the new endpoint is active.
+	// Phase 13: Verify the new endpoint is active.
 	upgradedComposeCheck, err := os.ReadFile(upgradedFiles.Compose)
 	if err != nil {
 		t.Fatalf("read compose file after upgrade: %v", err)
@@ -288,9 +296,9 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("expected NEW config (PGHOST: postgres-member-1) after upgrade, got:\n%s", upgradedComposeStr)
 	}
 
-	t.Logf("✓ Phase 8: Confirmed NEW endpoint (postgres-member-1) is active after upgrade")
+	t.Logf("✓ Phase 14: Confirmed NEW endpoint (postgres-member-1) is active after upgrade")
 
-	// Phase 9: Verify OpenBao is ready.
+	// Phase 15: Verify OpenBao is ready.
 	openbaoCheckDeadline := time.Now().Add(60 * time.Second)
 	var openbaoReady bool
 	var openbaoErr error
@@ -324,7 +332,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("OpenBao did not become ready after upgrade within 60s: %v", openbaoErr)
 	}
 
-	t.Logf("✓ Phase 9: Verified OpenBao is ready after upgrade")
+	t.Logf("✓ Phase 15: Verified OpenBao is ready after upgrade")
 
 	t.Logf("✓ Upgrade test completed successfully:")
 	t.Logf("  - Transitioned from LEGACY (postgres-init via postgres/HAProxy) to NEW (postgres-member-1)")
