@@ -568,7 +568,7 @@ jobs:
         fi
         if [ "$GATE" = data-capabilities ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"
-          bash scripts/ci-openbao-follow-ups.sh
+          follow_up_base="$follow_up_base" bash scripts/ci-openbao-follow-ups.sh
         fi
         if [ "$GATE" = observability ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"
