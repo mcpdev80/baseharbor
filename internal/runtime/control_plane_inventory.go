@@ -131,7 +131,8 @@ func ExistingControlPlaneRuntimeInventory(stateDir, project string) (ControlPlan
 //
 // After a verified provider upgrade transaction, images legitimately carry
 // digest pins (tag@sha256:...). This function recognizes such transaction
-// artifacts by accepting digest-pinned variants of the exact expected images.
+// artifacts by accepting digest-pinned variants of the exact expected images,
+// but only when all other Compose content matches the canonical shape exactly.
 func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 	if bytes.Equal(actual, []byte(canonical)) {
 		return true
@@ -167,9 +168,9 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		delete(service, "user")
 	}
 
-	// Second pass: verify all images are either exact matches or digest-pinned
-	// variants of expected images. This accepts legitimate transaction output
-	// while rejecting arbitrary modifications.
+	// Second pass: check for digest pins and verify they are variants of expected images.
+	// This accepts legitimate transaction output while rejecting arbitrary modifications.
+	hasDigestPin := false
 	for _, rawService := range services {
 		service, ok := rawService.(map[string]any)
 		if !ok {
@@ -180,8 +181,9 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 			continue
 		}
 		// Check if image is a digest-pinned variant of an expected image
-		baseImage, hasDigest := splitImageDigest(image)
-		if hasDigest {
+		baseImage, isDigestPinned := splitImageDigest(image)
+		if isDigestPinned {
+			hasDigestPin = true
 			// Must be a known expected image
 			_, supported := legacyControlPlaneUserForImage(baseImage)
 			if !supported {
@@ -192,11 +194,35 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		}
 	}
 
+	// Strict ownership check: if we have no legacy users AND no digest pins,
+	// this is a completely foreign Compose and must be rejected.
+	if len(legacyUsers) == 0 && !hasDigestPin {
+		return false
+	}
+
 	var expected map[string]any
 	if yaml.Unmarshal([]byte(canonical), &expected) != nil {
 		return false
 	}
 	return reflect.DeepEqual(observed, expected)
+}
+
+// hasDigestPins checks if any service in the map has a digest-pinned image.
+func hasDigestPins(services map[string]any) bool {
+	for _, rawService := range services {
+		service, ok := rawService.(map[string]any)
+		if !ok {
+			continue
+		}
+		image, exists := service["image"].(string)
+		if !exists {
+			continue
+		}
+		if _, hasDigest := splitImageDigest(image); hasDigest {
+			return true
+		}
+	}
+	return false
 }
 
 // splitImageDigest splits an image reference into base and digest components.
