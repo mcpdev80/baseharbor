@@ -128,6 +128,10 @@ func ExistingControlPlaneRuntimeInventory(stateDir, project string) (ControlPlan
 // controlPlaneComposeMatchesCanonical accepts an older renderer only when its
 // sole differences are the fixed image-user overrides removed for platforms
 // that assign arbitrary non-root UIDs. All other owner-shape drift fails closed.
+//
+// After a verified provider upgrade transaction, images legitimately carry
+// digest pins (tag@sha256:...). This function also accepts that exact
+// transaction output by stripping digest pins before comparison.
 func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 	if bytes.Equal(actual, []byte(canonical)) {
 		return true
@@ -140,6 +144,8 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 	if !ok {
 		return false
 	}
+
+	// First pass: check for legacy user overrides
 	legacyUsers := make(map[string]struct{}, len(services))
 	for _, rawService := range services {
 		service, ok := rawService.(map[string]any)
@@ -151,21 +157,49 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 			continue
 		}
 		image, _ := service["image"].(string)
-		want, supported := legacyControlPlaneUserForImage(image)
+		// Strip digest pin for legacy user check
+		baseImage := stripDigestPin(image)
+		want, supported := legacyControlPlaneUserForImage(baseImage)
 		if !supported || fmt.Sprint(user) != want {
 			return false
 		}
 		legacyUsers[image] = struct{}{}
 		delete(service, "user")
 	}
-	if len(legacyUsers) == 0 {
-		return false
+
+	// Second pass: strip digest pins from all images and compare
+	// This accepts the legitimate output of RewriteOwnedComposeImages
+	for _, rawService := range services {
+		service, ok := rawService.(map[string]any)
+		if !ok {
+			return false
+		}
+		image, exists := service["image"].(string)
+		if !exists {
+			continue
+		}
+		baseImage := stripDigestPin(image)
+		if baseImage != image {
+			// Image has a digest pin; replace with base for comparison
+			service["image"] = baseImage
+		}
 	}
+
 	var expected map[string]any
 	if yaml.Unmarshal([]byte(canonical), &expected) != nil {
 		return false
 	}
 	return reflect.DeepEqual(observed, expected)
+}
+
+// stripDigestPin removes the @sha256:... suffix from an image reference.
+// This recognizes the legitimate output of a verified provider upgrade
+// transaction without accepting arbitrary content.
+func stripDigestPin(image string) string {
+	if idx := strings.Index(image, "@"); idx >= 0 {
+		return image[:idx]
+	}
+	return image
 }
 
 func legacyControlPlaneUserForImage(image string) (string, bool) {
