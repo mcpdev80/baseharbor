@@ -36,6 +36,31 @@ func TestRetainedPrometheusInventoryPreservesCredentialsAndConsumerNetworks(t *t
 						t.Fatal("consumer network adopted as exclusive provider owner")
 					}
 				}
+				// Exact pre-hardening managed/no-UI renderer remains an owner
+				// definition for retirement, without accepting arbitrary edits.
+				currentCompose, err := os.ReadFile(files.Compose)
+				if err != nil {
+					t.Fatal(err)
+				}
+				legacyCompose := bytes.ReplaceAll(currentCompose, []byte("      - --web.config.file=/etc/prometheus/web-config.yml\n"), []byte("      - --web.enable-lifecycle\n      - --web.config.file=/etc/prometheus/web-config.yml\n"))
+				if bytes.Equal(currentCompose, legacyCompose) {
+					t.Fatal("fixture did not reconstruct old renderer")
+				}
+				if err := os.WriteFile(files.Compose, legacyCompose, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, oldResources, err := ExistingRuntimeInventoryAt(root, "isolated", m, placement); err != nil || len(oldResources) != len(resources) {
+					t.Fatalf("exact legacy owner not recognized: %v", err)
+				}
+				if err := os.WriteFile(files.Compose, append(append([]byte(nil), legacyCompose...), []byte("\n# not canonical\n")...), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, _, err := ExistingRuntimeInventoryAt(root, "isolated", m, placement); err == nil {
+					t.Fatal("modified old renderer accepted")
+				}
+				if err := os.WriteFile(files.Compose, currentCompose, 0600); err != nil {
+					t.Fatal(err)
+				}
 				placement.Ownership = capability.OwnershipExternal
 				if _, _, _, err := ExistingRuntimeInventoryAt(root, "isolated", m, placement); err == nil {
 					t.Fatal("foreign owner accepted")
