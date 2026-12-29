@@ -6862,28 +6862,6 @@
       "selection_scope": "focused"
     },
     {
-      "id": "native/docker/observability",
-      "runtime": "docker",
-      "covers": [
-        "source.gate.atomic.docker.observability"
-      ],
-      "source_components": [
-        "source.internal_telemetry_otlp_identity_go"
-      ],
-      "selection_scope": "focused"
-    },
-    {
-      "id": "native/podman/observability",
-      "runtime": "podman",
-      "covers": [
-        "source.gate.atomic.podman.observability"
-      ],
-      "source_components": [
-        "source.internal_telemetry_otlp_identity_go"
-      ],
-      "selection_scope": "focused"
-    },
-    {
       "id": "native/docker/guided",
       "runtime": "docker",
       "covers": [
