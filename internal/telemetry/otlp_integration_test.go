@@ -221,10 +221,13 @@ func TestManagedCollectorRealOTLPExport(t *testing.T) {
 		runtimeDir := managedOTLPServiceAccessDir(providerFiles.Dir) + "/runtime"
 
 		// The client trusts the WRONG CA (not the real one the server uses).
+		// Get the wrong issuer's CA certificate (not a certificate signed by it).
 		wrongRoots := x509.NewCertPool()
-		// Get the wrong CA's certificate bytes.
-		wrongIssuerCert := wrongIssuer.CertificateFor(t, "wrong-ca", []string{}, nil)
-		if !wrongRoots.AppendCertsFromPEM(wrongIssuerCert.Certificate[0]) {
+		wrongCABytes, err := wrongIssuer.TrustBundle(ctx)
+		if err != nil {
+			t.Fatalf("get wrong issuer CA: %v", err)
+		}
+		if !wrongRoots.AppendCertsFromPEM(wrongCABytes.PEM) {
 			t.Fatal("could not add wrong CA to trust pool")
 		}
 
