@@ -125,7 +125,7 @@ func TestApplicationRegistrationTeardownReadOnly(t *testing.T) {
 // Retained sibling unregister must validate complete real topology and external
 // storage before any registration or provider files can be changed.
 type retainedUnregisterRuntime struct {
-	config, up, reloads                                        int
+	config, up, reloads, readies                               int
 	project, compose, collectorID, reloadStatus, mountedDigest string
 }
 
@@ -156,8 +156,15 @@ func (r *retainedUnregisterRuntime) ExecProject(_ context.Context, project, comp
 	if len(args) == 2 && args[0] == "sha256sum" && args[1] == "/etc/alloy/config.alloy" {
 		return digest + "  /etc/alloy/config.alloy\n", nil
 	}
-	if len(args) != 5 || args[0] != "/bin/bash" || args[1] != "-c" || !strings.Contains(args[2], "POST /-/reload") || args[3] != "reload" || args[4] != digest {
-		return "", errors.New("unexpected reload command")
+	if len(args) != 6 || args[0] != "/bin/bash" || args[1] != "-c" || !strings.Contains(args[2], "POST /-/reload") || !strings.Contains(args[2], "GET /-/ready") || args[3] != "collector" || args[4] != digest {
+		return "", errors.New("unexpected collector command")
+	}
+	if args[5] == "ready" {
+		r.readies++
+		return "HTTP/1.1 200 OK\r\n", nil
+	}
+	if args[5] != "reload" {
+		return "", errors.New("unexpected collector operation")
 	}
 	r.reloads++
 	if r.reloadStatus != "" {
@@ -297,9 +304,9 @@ func TestLokiCollectorReloadTracksExactMountedDigestAndIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	apply := func() {
+	apply := func(previous string) {
 		t.Helper()
-		if err := reconcileLokiCollector(ctx, runtime, placement, files); err != nil {
+		if err := reconcileLokiCollector(ctx, runtime, placement, files, previous); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -313,45 +320,46 @@ func TestLokiCollectorReloadTracksExactMountedDigestAndIdentity(t *testing.T) {
 		return data
 	}
 	write("first graph")
-	apply()
-	apply()
-	if runtime.reloads != 1 {
-		t.Fatalf("identical verified collector digest reloaded %d times", runtime.reloads)
+	apply("")
+	apply("one")
+	if runtime.reloads != 0 || runtime.readies != 1 {
+		t.Fatal("fresh collector sent redundant reload or duplicate readiness")
 	}
 	if info, err := os.Lstat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatal("collector receipt not owner protected")
 	}
 	write("changed graph")
-	apply()
-	apply()
-	if runtime.reloads != 2 {
-		t.Fatalf("changed graph was not applied exactly once: %d", runtime.reloads)
+	apply("one")
+	apply("one")
+	if runtime.reloads != 1 || runtime.readies != 1 {
+		t.Fatal("changed existing graph was not applied exactly once")
 	}
 	runtime.collectorID = "two"
-	apply()
-	apply()
-	if runtime.reloads != 3 {
-		t.Fatalf("new collector identity did not verify config exactly once: %d", runtime.reloads)
+	write("new process graph")
+	apply("one")
+	apply("two")
+	if runtime.reloads != 1 || runtime.readies != 2 {
+		t.Fatal("replacement collector did not verify ready without POST")
 	}
 	previous := readReceipt()
 	write("rejected graph")
 	runtime.reloadStatus = "HTTP/1.1 400 Bad Request"
-	if err := reconcileLokiCollector(ctx, runtime, placement, files); err == nil || runtime.reloads != 4 || !bytes.Equal(previous, readReceipt()) {
+	if err := reconcileLokiCollector(ctx, runtime, placement, files, "two"); err == nil || runtime.reloads != 2 || !bytes.Equal(previous, readReceipt()) {
 		t.Fatal("failed reload was repeated or recorded as applied")
 	}
-	runtime.reloadStatus = "UNKNOWN_RELOAD_RESPONSE"
-	if err := reconcileLokiCollector(ctx, runtime, placement, files); err == nil || runtime.reloads != 5 || !bytes.Equal(previous, readReceipt()) {
+	runtime.reloadStatus = "UNKNOWN_RESPONSE"
+	if err := reconcileLokiCollector(ctx, runtime, placement, files, "two"); err == nil || runtime.reloads != 3 || !bytes.Equal(previous, readReceipt()) {
 		t.Fatal("uncertain reload incorrectly repeated or recorded")
 	}
 	runtime.reloadStatus = ""
 	runtime.mountedDigest = strings.Repeat("0", 64)
-	if err := reconcileLokiCollector(ctx, runtime, placement, files); err == nil || runtime.reloads != 5 || !bytes.Equal(previous, readReceipt()) {
+	if err := reconcileLokiCollector(ctx, runtime, placement, files, "two"); err == nil || runtime.reloads != 3 || !bytes.Equal(previous, readReceipt()) {
 		t.Fatal("mismatched mounted config triggered reload or falsely recorded success")
 	}
 	runtime.mountedDigest = ""
-	apply()
-	apply()
-	if runtime.reloads != 6 || bytes.Equal(previous, readReceipt()) {
+	apply("two")
+	apply("two")
+	if runtime.reloads != 4 || bytes.Equal(previous, readReceipt()) {
 		t.Fatal("fresh verified reload not reconciled")
 	}
 }

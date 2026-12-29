@@ -107,7 +107,7 @@ func TestLokiSharedHAUnregisterRetainsProtectedSiblingInCI(t *testing.T) {
 	workload := fmt.Sprintf(`services:
   api:
     image: docker.io/library/busybox:1.37
-    command: ["sh", "-c", "while true; do echo baseharbor-loki-sibling-before; sleep 1; done"]
+    command: ["sh", "-c", "echo baseharbor-loki-sibling-before > /tmp/marker; while true; do cat /tmp/marker; sleep 1; done"]
     logging:
       driver: syslog
       options:
@@ -119,7 +119,7 @@ func TestLokiSharedHAUnregisterRetainsProtectedSiblingInCI(t *testing.T) {
 		workload = `services:
   api:
     image: docker.io/library/busybox:1.37
-    command: ["sh", "-c", "while true; do echo baseharbor-loki-sibling-before; sleep 1; done"]
+    command: ["sh", "-c", "echo baseharbor-loki-sibling-before > /tmp/marker; while true; do cat /tmp/marker; sleep 1; done"]
     logging:
       driver: journald
 `
@@ -190,7 +190,7 @@ func TestLokiSharedHAUnregisterRetainsProtectedSiblingInCI(t *testing.T) {
 	if afterIDs := retainedLokiNativeMemberIDs(t, ctx, runtime, placement.Project); !maps.Equal(beforeIDs, afterIDs) {
 		t.Fatal("unregister replaced retained native Loki/S3 members")
 	}
-	if output, err := runtime.ExecProject(ctx, project, composeFile, envFile, "api", "sh", "-c", "echo baseharbor-loki-sibling-after >/proc/1/fd/1"); err != nil {
+	if output, err := runtime.ExecProject(ctx, project, composeFile, envFile, "api", "sh", "-c", "echo baseharbor-loki-sibling-after > /tmp/marker"); err != nil {
 		t.Fatalf("emit retained sibling line: %v %s", err, output)
 	}
 	waitRetainedLokiLine(t, ctx, client, endpoint, policy.ServerName, sibling, "baseharbor-loki-sibling-after")

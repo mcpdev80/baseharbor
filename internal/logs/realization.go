@@ -232,10 +232,14 @@ func (r *runtimeLokiRealization) Apply(ctx context.Context) (LokiInstance, error
 	if err := r.runtime.ConfigProject(ctx, placement.Project, files.Compose, files.Env); err != nil {
 		return LokiInstance{}, fmt.Errorf("validate Loki provider configuration: %w", err)
 	}
+	previousCollector, err := lokiCollectorIdentity(ctx, r.runtime, placement, true)
+	if err != nil {
+		return LokiInstance{}, err
+	}
 	if err := r.startProvider(ctx, placement, files); err != nil {
 		return LokiInstance{}, err
 	}
-	if err := reconcileLokiCollector(ctx, r.runtime, placement, files); err != nil {
+	if err := reconcileLokiCollector(ctx, r.runtime, placement, files, previousCollector); err != nil {
 		return LokiInstance{}, err
 	}
 	instance, err := r.instance(files)
