@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"os"
 	"strings"
@@ -120,6 +122,108 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 			t.Fatalf("expected authentication error, got: %s", result.error)
 		}
 		t.Logf("✓ Negative case 3: Connection with wrong password rejected: %s", result.error)
+	})
+
+	// Persistence proof: write marker, stop, restart, verify marker survives.
+	t.Run("restart_preserves_postgres_data", func(t *testing.T) {
+		marker := fmt.Sprintf("persist-test-%d", time.Now().Unix())
+
+		// Write a unique marker via authenticated verify-full SQL.
+		const insertSQL = `CREATE TABLE IF NOT EXISTS persistence_marker (
+			id TEXT PRIMARY KEY,
+			value TEXT NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);
+		INSERT INTO persistence_marker (id, value)
+		VALUES ($1, $2)
+		ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`
+
+		// Password goes via stdin; marker and SQL go via script arguments.
+		_, err := rt.ExecProjectInput(
+			context.Background(),
+			files.Project,
+			files.Compose,
+			files.Env,
+			[]byte(credentials.PostgresPassword+"\n"),
+			"postgres-admin",
+			"sh",
+			"-ec",
+			`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3" "$4" "$5"`,
+			"--", "postgres-member-1", credentials.PostgresUser, insertSQL, marker, marker,
+		)
+		if err != nil {
+			t.Fatalf("write persistence marker before stop: %v", err)
+		}
+
+		// Stop the Core with data-preserving plan (approvedNativeCoreStop).
+		stopOut := &bytes.Buffer{}
+		if err := approvedNativeCoreStop(t, ctx, stopOut); err != nil {
+			t.Fatalf("approved native core stop: %v\n%s", err, stopOut.String())
+		}
+
+		// Restart the same isolated Core.
+		restartOut := &bytes.Buffer{}
+		if err := runtimeUpExisting(ctx, restartOut, ""); err != nil {
+			t.Fatalf("restart control plane: %v\n%s", err, restartOut.String())
+		}
+		if !strings.Contains(restartOut.String(), "control-plane runtime started and ready") {
+			t.Fatalf("restart output did not report verified readiness: %q", restartOut.String())
+		}
+
+		// Reload runtime files after restart.
+		restartedFiles, err := existingTargetRuntimeFiles(ctx)
+		if err != nil {
+			t.Fatalf("load runtime files after restart: %v", err)
+		}
+
+		// Read back the marker and compare exactly.
+		readbackDeadline := time.Now().Add(30 * time.Second)
+		var readbackSucceeded bool
+		var lastErr error
+		for time.Now().Before(readbackDeadline) {
+			const selectSQL = `SELECT value FROM persistence_marker WHERE id = $1`
+			output, err := rt.ExecProjectInput(
+				context.Background(),
+				restartedFiles.Project,
+				restartedFiles.Compose,
+				restartedFiles.Env,
+				[]byte(credentials.PostgresPassword+"\n"),
+				"postgres-admin",
+				"sh",
+				"-ec",
+				`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3" "$4"`,
+				"--", "postgres-member-1", credentials.PostgresUser, selectSQL, marker,
+			)
+			if err != nil {
+				lastErr = err
+				select {
+				case <-ctx.Done():
+					break
+				case <-time.After(250 * time.Millisecond):
+				}
+				continue
+			}
+
+			value := strings.TrimSpace(output)
+			if value != marker {
+				lastErr = fmt.Errorf("marker mismatch: wrote %q, read %q", marker, value)
+				select {
+				case <-ctx.Done():
+					break
+				case <-time.After(250 * time.Millisecond):
+				}
+				continue
+			}
+
+			readbackSucceeded = true
+			break
+		}
+
+		if !readbackSucceeded {
+			t.Fatalf("persistence marker readback did not succeed within 30s: %v", lastErr)
+		}
+
+		t.Logf("✓ Persistence verified: marker %q survived Core stop and restart", marker)
 	})
 }
 
