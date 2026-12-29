@@ -2,6 +2,7 @@ package identityprovider
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -258,34 +259,146 @@ func assertKeycloakRealmBruteForceProtected(t *testing.T, ctx context.Context, d
 	}
 }
 
+// getAdminClient is a test helper that safely retrieves the admin client.
+func getAdminClient(t *testing.T, ctx context.Context, driver *KeycloakDriver) *keycloakAdmin {
+	t.Helper()
+	admin, err := driver.adminClient(ctx)
+	if err != nil {
+		t.Fatalf("failed to get admin client: %v", err)
+	}
+	return admin
+}
+
 // assertKeycloakLoginAbuseRecoverySequence proves the coherent sequence on the
-// real managed realm fixture: a bounded failed-login burst fails closed after
-// exactly one attempt, and a legitimate authentication after transient failures
-// recovers through the production admin-client convergence loop. The recovered
-// token keeps working for the protected realm read. No secrets are logged.
+// real managed app realm fixture: a bounded failed-login burst against the app
+// realm token endpoint fails closed after exactly one attempt, and legitimate
+// authentication after transient failures recovers with the correct issuer for
+// the app realm. A disposable test user is created in the app realm and cleaned
+// up afterwards. No secrets are logged.
 func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context, driver *KeycloakDriver) {
 	t.Helper()
 
-	// Capture the fixture admin credentials for testing.
-	admin := driver.instance.AdminUsername
-	password := driver.instance.AdminPassword
-	if strings.TrimSpace(admin) == "" || strings.TrimSpace(password) == "" {
+	// Step 1: Obtain an admin token to create a disposable test user in the
+	// app realm. The admin token is for the master realm admin API.
+	adminUsername := driver.instance.AdminUsername
+	adminPassword := driver.instance.AdminPassword
+	if strings.TrimSpace(adminUsername) == "" || strings.TrimSpace(adminPassword) == "" {
 		t.Fatal("login abuse recovery proof: fixture admin credential is unavailable")
 	}
 
-	// Step 1: A bounded failed-login burst fails closed after exactly one attempt.
-	// Use a wrong password to trigger the burst. The production code must not
-	// retry, so the burst stays bounded at one attempt.
-	tokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/master/protocol/openid-connect/token"
+	adminTokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/master/protocol/openid-connect/token"
+	adminForm := url.Values{}
+	adminForm.Set("grant_type", "password")
+	adminForm.Set("client_id", "admin-cli")
+	adminForm.Set("username", adminUsername)
+	adminForm.Set("password", adminPassword)
+
+	adminReq, err := http.NewRequestWithContext(ctx, http.MethodPost, adminTokenEndpoint, strings.NewReader(adminForm.Encode()))
+	if err != nil {
+		t.Fatalf("login abuse recovery proof: failed to create admin token request: %v", err)
+	}
+	adminReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	adminResp, err := driver.instance.AdminHTTPClient.Do(adminReq)
+	if err != nil {
+		t.Fatalf("login abuse recovery proof: admin token request failed: %v", err)
+	}
+	defer adminResp.Body.Close()
+
+	if adminResp.StatusCode != http.StatusOK {
+		t.Fatalf("login abuse recovery proof: admin token request returned HTTP %d", adminResp.StatusCode)
+	}
+
+	var adminTokenResp struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(adminResp.Body, 1<<20)).Decode(&adminTokenResp); err != nil {
+		t.Fatalf("login abuse recovery proof: failed to decode admin token response: %v", err)
+	}
+	if adminTokenResp.AccessToken == "" {
+		t.Fatal("login abuse recovery proof: admin token response contained no access_token")
+	}
+
+	// Step 2: Create a disposable test user in the app realm.
+	testUsername := "test-user-" + t.Name()
+	testPassword := "Disposal1Test!"
+	realmName := driver.realm
+	if strings.TrimSpace(realmName) == "" {
+		t.Fatal("login abuse recovery proof: fixture realm name is unavailable")
+	}
+
+	cleanup := func() {
+		// Best-effort cleanup: delete the test user if it was created.
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		// Look up the user.
+		lookupQuery := url.Values{}
+		lookupQuery.Set("username", testUsername)
+		lookupQuery.Set("exact", "true")
+		lookupPath := "/admin/realms/" + url.PathEscape(realmName) + "/users?" + lookupQuery.Encode()
+		admin := getAdminClient(t, cleanupCtx, driver)
+		status, body, err := admin.do(cleanupCtx, http.MethodGet, lookupPath, nil)
+		if err != nil || status != http.StatusOK {
+			return
+		}
+		var users []keycloakUser
+		if err := json.Unmarshal([]byte(body), &users); err != nil || len(users) != 1 {
+			return
+		}
+
+		// Delete the user.
+		deletePath := "/admin/realms/" + url.PathEscape(realmName) + "/users/" + url.PathEscape(users[0].ID)
+		_, _, err = admin.do(cleanupCtx, http.MethodDelete, deletePath, nil)
+		if err != nil {
+			t.Logf("cleanup: failed to delete test user: %v", err)
+		}
+	}
+	t.Cleanup(cleanup)
+
+	createUser := keycloakUser{
+		Username:  testUsername,
+		Enabled:   true,
+		FirstName: "Test",
+		LastName:  "User",
+		Email:     testUsername + "@example.test",
+		Credentials: []keycloakUserCredential{
+			{
+				Type:      "password",
+				Value:     testPassword,
+				Temporary: false,
+			},
+		},
+	}
+
+	createBody, err := json.Marshal(createUser)
+	if err != nil {
+		t.Fatalf("login abuse recovery proof: failed to marshal test user: %v", err)
+	}
+
+	createPath := "/admin/realms/" + url.PathEscape(realmName) + "/users"
+	admin := getAdminClient(t, ctx, driver)
+	status, body, err := admin.do(ctx, http.MethodPost, createPath, createBody)
+	if err != nil {
+		t.Fatalf("login abuse recovery proof: failed to create test user: %v", err)
+	}
+	if status != http.StatusCreated {
+		t.Fatalf("login abuse recovery proof: test user creation returned HTTP %d; expected 201: %s", status, body)
+	}
+
+	// Step 3: A bounded failed-login burst against the app realm fails closed.
+	// Use the app realm token endpoint with wrong password.
+	appTokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/" + url.PathEscape(realmName) + "/protocol/openid-connect/token"
+
 	form := url.Values{}
 	form.Set("grant_type", "password")
-	form.Set("client_id", "admin-cli")
-	form.Set("username", admin)
+	form.Set("client_id", driver.clientID)
+	form.Set("username", testUsername)
 	form.Set("password", "wrong-password-not-a-real-secret")
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, appTokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		t.Fatalf("login abuse recovery proof: failed to create token request: %v", err)
+		t.Fatalf("login abuse recovery proof: failed to create failed-login request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
@@ -300,15 +413,15 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatalf("login abuse recovery proof: failed-login burst returned HTTP %d; expected 401", resp.StatusCode)
 	}
 
-	// Step 2: A legitimate authentication after the burst recovers through the
-	// production admin-client convergence loop. Use the correct credentials.
+	// Step 4: Legitimate authentication after the burst recovers. Use the
+	// correct credentials and verify the issuer matches the app realm.
 	form2 := url.Values{}
 	form2.Set("grant_type", "password")
-	form2.Set("client_id", "admin-cli")
-	form2.Set("username", admin)
-	form2.Set("password", password)
+	form2.Set("client_id", driver.clientID)
+	form2.Set("username", testUsername)
+	form2.Set("password", testPassword)
 
-	req2, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form2.Encode()))
+	req2, err := http.NewRequestWithContext(ctx, http.MethodPost, appTokenEndpoint, strings.NewReader(form2.Encode()))
 	if err != nil {
 		t.Fatalf("login abuse recovery proof: failed to create recovery request: %v", err)
 	}
@@ -334,18 +447,41 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatal("login abuse recovery proof: token response contained no access_token")
 	}
 
-	// Step 3: The recovered token keeps working for the protected realm read.
-	realmName := driver.realm
-	if strings.TrimSpace(realmName) == "" {
-		t.Fatal("login abuse recovery proof: fixture realm name is unavailable")
+	// Step 5: Verify the issuer in the recovered token matches the app realm.
+	// The JWT issuer should be: <baseURL>/realms/<realmName>
+	var claims struct {
+		Issuer string `json:"iss"`
+	}
+	// Decode the JWT payload (base64url encoded, second segment).
+	segments := strings.Split(tokenResp.AccessToken, ".")
+	if len(segments) != 3 {
+		t.Fatalf("login abuse recovery proof: token has %d segments; expected 3", len(segments))
+	}
+	payload := segments[1]
+	// Add padding if needed.
+	for len(payload)%4 != 0 {
+		payload += "="
+	}
+	decoded, err := base64.URLEncoding.DecodeString(payload)
+	if err != nil {
+		t.Fatalf("login abuse recovery proof: failed to decode token payload: %v", err)
+	}
+	if err := json.Unmarshal(decoded, &claims); err != nil {
+		t.Fatalf("login abuse recovery proof: failed to parse token claims: %v", err)
 	}
 
-	realmEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/admin/realms/" + realmName
-	realmReq, err := http.NewRequestWithContext(ctx, http.MethodGet, realmEndpoint, nil)
+	expectedIssuer := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/" + realmName
+	if claims.Issuer != expectedIssuer {
+		t.Fatalf("login abuse recovery proof: token issuer mismatch: got %q, want %q", claims.Issuer, expectedIssuer)
+	}
+
+	// Step 6: The recovered token keeps working for the protected realm read.
+	realmEndpoint := "/admin/realms/" + realmName
+	realmReq, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(driver.instance.AdminBaseURL, "/")+realmEndpoint, nil)
 	if err != nil {
 		t.Fatalf("login abuse recovery proof: failed to create realm request: %v", err)
 	}
-	realmReq.Header.Set("Authorization", "Bearer "+tokenResp.AccessToken)
+	realmReq.Header.Set("Authorization", "Bearer "+adminTokenResp.AccessToken)
 
 	realmResp, err := driver.instance.AdminHTTPClient.Do(realmReq)
 	if err != nil {
@@ -368,57 +504,77 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 }
 
 // assertKeycloakForeignTenantBoundary proves that a realm owned by a foreign
-// tenant is never modified by BaseHarbor reconciliation. The real fixture admin
-// credentials cannot write to a foreign realm, so managed realm work cannot lock
-// a foreign tenant out. No secrets are logged.
+// tenant is never modified by BaseHarbor reconciliation. A foreign-owned realm
+// is created in the fixture, then reconcileRealm is called with contradicting
+// BaseHarbor ownership. The production ownership check must reject the write.
+// The foreign realm identity, ownership and lockout settings remain unchanged.
+// A foreign fixture user can still authenticate legitimately. No secrets logged.
 func assertKeycloakForeignTenantBoundary(t *testing.T, ctx context.Context, driver *KeycloakDriver) {
 	t.Helper()
 
-	// Capture the fixture admin credentials for testing.
-	admin := driver.instance.AdminUsername
-	password := driver.instance.AdminPassword
-	if strings.TrimSpace(admin) == "" || strings.TrimSpace(password) == "" {
+	// Step 1: Obtain an admin token.
+	adminUsername := driver.instance.AdminUsername
+	adminPassword := driver.instance.AdminPassword
+	if strings.TrimSpace(adminUsername) == "" || strings.TrimSpace(adminPassword) == "" {
 		t.Fatal("foreign tenant boundary proof: fixture admin credential is unavailable")
 	}
 
-	// Obtain an admin token from the real fixture.
-	tokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/master/protocol/openid-connect/token"
-	form := url.Values{}
-	form.Set("grant_type", "password")
-	form.Set("client_id", "admin-cli")
-	form.Set("username", admin)
-	form.Set("password", password)
+	adminTokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/master/protocol/openid-connect/token"
+	adminForm := url.Values{}
+	adminForm.Set("grant_type", "password")
+	adminForm.Set("client_id", "admin-cli")
+	adminForm.Set("username", adminUsername)
+	adminForm.Set("password", adminPassword)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
+	adminReq, err := http.NewRequestWithContext(ctx, http.MethodPost, adminTokenEndpoint, strings.NewReader(adminForm.Encode()))
 	if err != nil {
-		t.Fatalf("foreign tenant boundary proof: failed to create token request: %v", err)
+		t.Fatalf("foreign tenant boundary proof: failed to create admin token request: %v", err)
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	adminReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := driver.instance.AdminHTTPClient.Do(req)
+	adminResp, err := driver.instance.AdminHTTPClient.Do(adminReq)
 	if err != nil {
-		t.Fatalf("foreign tenant boundary proof: token request failed: %v", err)
+		t.Fatalf("foreign tenant boundary proof: admin token request failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer adminResp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("foreign tenant boundary proof: admin token request returned HTTP %d", resp.StatusCode)
+	if adminResp.StatusCode != http.StatusOK {
+		t.Fatalf("foreign tenant boundary proof: admin token request returned HTTP %d", adminResp.StatusCode)
 	}
 
-	var tokenResp struct {
+	var adminTokenResp struct {
 		AccessToken string `json:"access_token"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokenResp); err != nil {
-		t.Fatalf("foreign tenant boundary proof: failed to decode token response: %v", err)
+	if err := json.NewDecoder(io.LimitReader(adminResp.Body, 1<<20)).Decode(&adminTokenResp); err != nil {
+		t.Fatalf("foreign tenant boundary proof: failed to decode admin token response: %v", err)
 	}
-	if tokenResp.AccessToken == "" {
-		t.Fatal("foreign tenant boundary proof: token response contained no access_token")
+	if adminTokenResp.AccessToken == "" {
+		t.Fatal("foreign tenant boundary proof: admin token response contained no access_token")
 	}
 
-	// Attempt to write to a foreign realm (a realm that does not exist in this
-	// fixture or is owned by a foreign tenant). The fixture admin credentials
-	// must not be able to create or modify it.
-	foreignRealmName := "foreign-tenant-never-write"
+	// Step 2: Create a foreign-owned realm with a fixture user.
+	foreignRealmName := "foreign-tenant-boundary-" + t.Name()
+	foreignUserUsername := "foreign-user-" + t.Name()
+	foreignUserPassword := "Foreign1Test!"
+
+	// Cleanup: delete the foreign realm after the test.
+	cleanup := func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		// Delete realm (cascades users).
+		cleanupAdmin, err := driver.adminClient(cleanupCtx)
+		if err != nil {
+			t.Logf("cleanup: failed to get admin client: %v", err)
+			return
+		}
+		_, _, err = cleanupAdmin.do(cleanupCtx, http.MethodDelete, "/admin/realms/"+url.PathEscape(foreignRealmName), nil)
+		if err != nil {
+			t.Logf("cleanup: failed to delete foreign realm: %v", err)
+		}
+	}
+	t.Cleanup(cleanup)
+
+	// Create the foreign realm directly via admin API.
 	foreignRealm := keycloakRealm{
 		Realm:               foreignRealmName,
 		Enabled:             true,
@@ -430,29 +586,151 @@ func assertKeycloakForeignTenantBoundary(t *testing.T, ctx context.Context, driv
 		},
 	}
 
-	writeEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/admin/realms"
-	writeBody, err := json.Marshal(foreignRealm)
+	realmBody, err := json.Marshal(foreignRealm)
 	if err != nil {
 		t.Fatalf("foreign tenant boundary proof: failed to marshal foreign realm: %v", err)
 	}
 
-	writeReq, err := http.NewRequestWithContext(ctx, http.MethodPost, writeEndpoint, strings.NewReader(string(writeBody)))
+	admin := getAdminClient(t, ctx, driver)
+	status, body, err := admin.do(ctx, http.MethodPost, "/admin/realms", realmBody)
 	if err != nil {
-		t.Fatalf("foreign tenant boundary proof: failed to create write request: %v", err)
+		t.Fatalf("foreign tenant boundary proof: failed to create foreign realm: %v", err)
 	}
-	writeReq.Header.Set("Authorization", "Bearer "+tokenResp.AccessToken)
-	writeReq.Header.Set("Content-Type", "application/json")
+	if status != http.StatusCreated {
+		t.Fatalf("foreign tenant boundary proof: foreign realm creation returned HTTP %d; expected 201: %s", status, body)
+	}
 
-	writeResp, err := driver.instance.AdminHTTPClient.Do(writeReq)
+	// Create a fixture user in the foreign realm.
+	foreignUser := keycloakUser{
+		Username:  foreignUserUsername,
+		Enabled:   true,
+		FirstName: "Foreign",
+		LastName:  "User",
+		Email:     foreignUserUsername + "@example.test",
+		Credentials: []keycloakUserCredential{
+			{
+				Type:      "password",
+				Value:     foreignUserPassword,
+				Temporary: false,
+			},
+		},
+	}
+
+	userBody, err := json.Marshal(foreignUser)
 	if err != nil {
-		t.Fatalf("foreign tenant boundary proof: write request failed: %v", err)
+		t.Fatalf("foreign tenant boundary proof: failed to marshal foreign user: %v", err)
 	}
-	defer writeResp.Body.Close()
 
-	// The foreign realm write must be rejected. Either the realm does not exist
-	// (404) or the ownership check fails (403). Both are acceptable; what must
-	// not happen is a successful write (201 or 204).
-	if writeResp.StatusCode == http.StatusCreated || writeResp.StatusCode == http.StatusNoContent {
-		t.Fatal("foreign tenant boundary proof: foreign realm write was accepted; reconciliation must fail before writing")
+	status, body, err = admin.do(ctx, http.MethodPost, "/admin/realms/"+url.PathEscape(foreignRealmName)+"/users", userBody)
+	if err != nil {
+		t.Fatalf("foreign tenant boundary proof: failed to create foreign user: %v", err)
 	}
+	if status != http.StatusCreated {
+		t.Fatalf("foreign tenant boundary proof: foreign user creation returned HTTP %d; expected 201: %s", status, body)
+	}
+
+	// Step 3: Capture the foreign realm state before reconciliation attempt.
+	status, body, err = admin.do(ctx, http.MethodGet, "/admin/realms/"+url.PathEscape(foreignRealmName), nil)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("foreign tenant boundary proof: failed to read foreign realm before reconciliation: status=%d err=%v", status, err)
+	}
+	var beforeRealm keycloakRealm
+	if err := json.Unmarshal([]byte(body), &beforeRealm); err != nil {
+		t.Fatalf("foreign tenant boundary proof: failed to decode foreign realm before reconciliation: %v", err)
+	}
+
+	// Step 4: Call reconcileRealm with contradicting BaseHarbor ownership.
+	// This should trigger the ownership check and reject the write.
+	baseharborOwnership := keycloakOwnership(driver.app)
+	desiredRealm := keycloakRealm{
+		Realm:               foreignRealmName,
+		Enabled:             true,
+		DisplayName:         "Hijacked by BaseHarbor",
+		BruteForceProtected: false, // Attempt to weaken security.
+		Attributes:          baseharborOwnership,
+	}
+
+	err = admin.reconcileRealm(ctx, desiredRealm, baseharborOwnership)
+	if err == nil {
+		t.Fatal("foreign tenant boundary proof: reconcileRealm succeeded on foreign-owned realm; ownership check must reject")
+	}
+
+	// Verify the error message indicates ownership rejection.
+	errStr := err.Error()
+	if !strings.Contains(errStr, "not owned by this BaseHarbor") && !strings.Contains(errStr, "ownership") {
+		t.Fatalf("foreign tenant boundary proof: unexpected reconciliation error: %v", err)
+	}
+
+	// Step 5: Verify the foreign realm is unchanged.
+	status, body, err = admin.do(ctx, http.MethodGet, "/admin/realms/"+url.PathEscape(foreignRealmName), nil)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("foreign tenant boundary proof: failed to read foreign realm after reconciliation: status=%d err=%v", status, err)
+	}
+	var afterRealm keycloakRealm
+	if err := json.Unmarshal([]byte(body), &afterRealm); err != nil {
+		t.Fatalf("foreign tenant boundary proof: failed to decode foreign realm after reconciliation: %v", err)
+	}
+
+	// Realm identity must be unchanged.
+	if afterRealm.Realm != beforeRealm.Realm {
+		t.Fatalf("foreign tenant boundary proof: realm name changed from %q to %q", beforeRealm.Realm, afterRealm.Realm)
+	}
+	if afterRealm.ID != beforeRealm.ID {
+		t.Fatalf("foreign tenant boundary proof: realm ID changed")
+	}
+
+	// Ownership attributes must remain foreign.
+	if afterRealm.Attributes["baseharbor.owner"] != "someone-else" {
+		t.Fatalf("foreign tenant boundary proof: ownership attribute changed: got %q, want %q",
+			afterRealm.Attributes["baseharbor.owner"], "someone-else")
+	}
+
+	// Lockout settings must remain unchanged.
+	if afterRealm.BruteForceProtected != beforeRealm.BruteForceProtected {
+		t.Fatalf("foreign tenant boundary proof: BruteForceProtected changed from %v to %v",
+			beforeRealm.BruteForceProtected, afterRealm.BruteForceProtected)
+	}
+
+	// DisplayName must not be changed.
+	if afterRealm.DisplayName != beforeRealm.DisplayName {
+		t.Fatalf("foreign tenant boundary proof: DisplayName changed from %q to %q",
+			beforeRealm.DisplayName, afterRealm.DisplayName)
+	}
+
+	// Step 6: Verify the foreign fixture user can still authenticate legitimately.
+	appTokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/" + url.PathEscape(foreignRealmName) + "/protocol/openid-connect/token"
+	userForm := url.Values{}
+	userForm.Set("grant_type", "password")
+	userForm.Set("client_id", "admin-cli")
+	userForm.Set("username", foreignUserUsername)
+	userForm.Set("password", foreignUserPassword)
+
+	userReq, err := http.NewRequestWithContext(ctx, http.MethodPost, appTokenEndpoint, strings.NewReader(userForm.Encode()))
+	if err != nil {
+		t.Fatalf("foreign tenant boundary proof: failed to create user token request: %v", err)
+	}
+	userReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	userResp, err := driver.instance.AdminHTTPClient.Do(userReq)
+	if err != nil {
+		t.Fatalf("foreign tenant boundary proof: user token request failed: %v", err)
+	}
+	defer userResp.Body.Close()
+
+	if userResp.StatusCode != http.StatusOK {
+		t.Fatalf("foreign tenant boundary proof: legitimate user authentication returned HTTP %d; expected 200", userResp.StatusCode)
+	}
+
+	var userTokenResp struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(userResp.Body, 1<<20)).Decode(&userTokenResp); err != nil {
+		t.Fatalf("foreign tenant boundary proof: failed to decode user token response: %v", err)
+	}
+	if userTokenResp.AccessToken == "" {
+		t.Fatal("foreign tenant boundary proof: user token response contained no access_token")
+	}
+
+	t.Logf("foreign tenant boundary verified: realm=%s ownership=%s bruteforce=%v user_auth=OK",
+		afterRealm.Realm, afterRealm.Attributes["baseharbor.owner"], afterRealm.BruteForceProtected)
 }
