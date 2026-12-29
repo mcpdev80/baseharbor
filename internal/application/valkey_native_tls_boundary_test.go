@@ -127,11 +127,15 @@ func TestValkeyCredentialRotationHelpersBoundary(t *testing.T) {
 	// and the manifest is correctly passed to the helpers.
 
 	useApplicationScopedDataProviders(t)
-	store := Store{Root: filepath.Join(t.TempDir(), "apps")}
+	// Separate app roots: the runtime topology guard intentionally blocks
+	// changing a retained Valkey data topology, so the single and HA cases
+	// need independent stores.
+	storeSingle := Store{Root: filepath.Join(t.TempDir(), "apps-single")}
+	storeHA := Store{Root: filepath.Join(t.TempDir(), "apps-ha")}
 
 	// Test single instance.
 	mSingle := New("cache", "dev", false, true, false)
-	filesSingle, err := EnsureRuntime(context.Background(), serviceissuer.New(t), store, mSingle)
+	filesSingle, err := EnsureRuntime(context.Background(), serviceissuer.New(t), storeSingle, mSingle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +148,7 @@ func TestValkeyCredentialRotationHelpersBoundary(t *testing.T) {
 	mHA := New("cache", "dev", false, true, false)
 	ha := true
 	mHA = WithAvailabilityOverride(mHA, "cache", &ha, 3)
-	filesHA, err := EnsureRuntime(context.Background(), serviceissuer.New(t), store, mHA)
+	filesHA, err := EnsureRuntime(context.Background(), serviceissuer.New(t), storeHA, mHA)
 	if err != nil {
 		t.Fatal(err)
 	}

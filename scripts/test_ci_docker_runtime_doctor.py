@@ -104,6 +104,7 @@ class HostedRootlessDockerTests(unittest.TestCase):
             ('cmd/baha', 'TestRepositoryComposeWorkloadOnlyLifecycleInCI'),
             ('cmd/baha', 'TestRepositoryBuildWorkloadRebuildsSourceChangesInCI'),
             ('internal/application', 'TestMultiInstanceComposeLifecycleInCI'),
+            ('internal/application', 'TestAppLocalValkeyNativeTLSEndToEnd'),
         ],
         'recovery': [('cmd/baha', 'TestExistingControlPlaneRestartRequiresAndUsesRecoveryFile')],
         'logs': [('internal/logs', 'TestManagedLokiIngestsRealComposeWorkloadLogs')],
@@ -121,7 +122,7 @@ class HostedRootlessDockerTests(unittest.TestCase):
         return result
 
     def execute(self, receipts):
-        code = workflow_python('Verify all eight executed runtime tests')
+        code = workflow_python('Verify all nine executed runtime tests')
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / 'docker-runtime-checks/tests'
             folder.mkdir(parents=True)
@@ -130,8 +131,8 @@ class HostedRootlessDockerTests(unittest.TestCase):
             return subprocess.run(['python3', '-c', code], capture_output=True,
                                   text=True, env={**os.environ, 'RUNNER_TEMP': tmp})
 
-    def test_actual_parser_requires_all_eight_test_and_package_passes(self):
-        self.assertEqual(8, sum(len(tests) for tests in self.required.values()))
+    def test_actual_parser_requires_all_nine_test_and_package_passes(self):
+        self.assertEqual(9, sum(len(tests) for tests in self.required.values()))
         passed = self.execute(self.events())
         self.assertEqual(0, passed.returncode, passed.stderr)
         for name, required in self.required.items():
@@ -174,8 +175,8 @@ class HostedRootlessDockerTests(unittest.TestCase):
         # The empty-host preflight must read the verified selected engine via the
         # platform doctor, never `app doctor` (which fails rc2 without an app).
         self.assertNotIn('app doctor', workflow)
-        verify = workflow.split('      - name: Verify all eight executed runtime tests', 1)[1]
-        # The eight-test verdict must stay scheduled even when an earlier
+        verify = workflow.split('      - name: Verify all nine executed runtime tests', 1)[1]
+        # The nine-test verdict must stay scheduled even when an earlier
         # runtime step fails; the condition may gate on prior outcomes.
         folded = __import__('re').search(
             r'(?m)^        if: >-\n((?:^          [^\n]*\n)+)', verify)

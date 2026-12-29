@@ -147,7 +147,7 @@ class CheckRoutingTests(unittest.TestCase):
         self.assertNotIn('default:', dispatch)
         self.assertNotIn('release/v0.4.21', dispatch)
         self.assertIn('ref: ${{ inputs.ref || github.sha }}', workflow)
-        check = workflow.split('      - name: Verify all eight executed runtime tests\n', 1)[1]
+        check = workflow.split('      - name: Verify all nine executed runtime tests\n', 1)[1]
         for step in ['runtime_preflight', 'runtime_integration', 'recovery',
                      'log_ingestion', 'trace_ingestion']:
             self.assertIn(f"steps.{step}.outcome == 'success'", check)
