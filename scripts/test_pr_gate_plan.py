@@ -6263,8 +6263,20 @@ class TrustedValkeyTLSAcceptanceTestFamilyTests(unittest.TestCase):
         tests = set(planner.VALKEY_TLS_TEST_COMPANIONS)
         present = companion | tests
         statuses = dict.fromkeys(present, 'modified')
-        coverage, inherited = v.inherit_native_source_families(
-            sorted(companion), json.loads((ROOT / 'pr-gate-coverage.json').read_text()))
+        scenario = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        # The catalog may already bind the exact E2E acceptance row; the
+        # family resolver fails closed on duplicate or dangling bindings, so
+        # the fixture normalizes the scenario to exactly one exact row that
+        # it appends last, independent of the catalog's current binding.
+        bound_ids = {row.get('id') for row in scenario.get('components', [])
+                     if row.get('path') == planner.VALKEY_TLS_E2E_TEST}
+        scenario['components'] = [row for row in scenario.get('components', [])
+                                  if row.get('path') != planner.VALKEY_TLS_E2E_TEST]
+        for native in scenario.get('native_checks', []):
+            if native.get('source_components'):
+                native['source_components'] = [
+                    ref for ref in native['source_components'] if ref not in bound_ids]
+        coverage, inherited = v.inherit_native_source_families(sorted(companion), scenario)
         row = {'id': 'test.fixture.valkey.tls.e2e',
                'path': planner.VALKEY_TLS_E2E_TEST,
                'surfaces': ['source.gate.atomic.docker.data.capabilities',
