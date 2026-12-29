@@ -134,14 +134,7 @@ func (p *Pool) Serve(ctx context.Context, listener net.Listener, configuration *
 				return
 			}
 			defer p.remove(session)
-			// Wait for the session context to be cancelled (session retirement).
-			// This unblocks when the peer disconnects or the session expires.
-			select {
-			case <-session.ctx.Done():
-			case <-lifetime.Done():
-				// Serve context cancelled; retire this session.
-				_ = session.Close()
-			}
+			<-session.ctx.Done()
 		}()
 	}
 }
