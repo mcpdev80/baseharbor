@@ -34,6 +34,10 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
+	// The restart persistence subtest drives control-plane stop/restart, which
+	// authorizes through the managed-environment operator boundary. Carry the
+	// same explicit test-operator context the other native lifecycle tests use.
+	ctx = testOperatorContext(ctx)
 
 	// Reuse the existing trust plane fixture that started the control plane.
 	ensureRuntimeIntegrationTrustPlane(t, ctx)
