@@ -26,6 +26,28 @@ func valkeyAccessService(instance string) string {
 	return runtimeServiceName("valkey", instance) + "-access"
 }
 
+// valkeySingleUIAccessAlias reports whether an app-local single Valkey
+// realization (count == 1, not shared) must carry its existing internal access
+// name as a Compose network alias and certificate DNS subject alternative name.
+//
+// The application management UI (cache/key-value) configures its backend
+// connection with valkeyAccessService(instance) as both the host and the TLS
+// server name. For an app-local single Valkey the native realization has no
+// separate TCP gateway container: the only running service is the native Valkey
+// member itself. Without an alias that name does not resolve on the shared
+// backend network and is absent from the issued certificate, so the UI's
+// backend connection can never reach Valkey even though the UI's own HTTP
+// readiness passes. Returning true for exactly that realization keeps the
+// existing internal name meaningful as a Compose alias and SAN, and leaves the
+// no-UI and HA realizations untouched (HA already owns a real gateway service
+// with that name; a UI-less single Valkey has no consumer that needs it).
+func valkeySingleUIAccessAlias(m Manifest, instance string) bool {
+	if UsesSharedValkey(m) || valkeyMemberCount(m, instance) != 1 {
+		return false
+	}
+	return m.Services.CacheManagementUI || m.Services.KeyValueManagementUI
+}
+
 func rabbitmqAccessService(instance string) string {
 	return runtimeServiceName("rabbitmq", instance) + "-access"
 }
@@ -113,13 +135,22 @@ func EnsureBackendServiceAccess(ctx context.Context, issuer serviceaccess.Issuer
 			// Native TLS is only for app-local single Valkey (count == 1).
 			// HA (count > 1) continues using the HAProxy TCP gateway.
 			if valkeyMemberCount(m, instance) == 1 {
+				// The application management UI connects to the native Valkey member
+				// under its existing internal access name. Keep that name a valid
+				// certificate subject alternative name for exactly the realization
+				// that owns a Compose alias for it (valkeySingleUIAccessAlias), so
+				// the UI's TLS backend connection verifies against the issued
+				// certificate instead of failing name verification.
+				dnsNames := []string{runtimeServiceName("valkey", instance), "127.0.0.1"}
+				if valkeySingleUIAccessAlias(m, instance) {
+					dnsNames = append(dnsNames, valkeyAccessService(instance))
+				}
 				material, err := serviceaccess.EnsureTLSMaterial(
 					ctx,
 					issuer,
 					policy,
 					filepath.Join(root, "service-access", "pki"),
-					runtimeServiceName("valkey", instance),
-					"127.0.0.1",
+					dnsNames...,
 				)
 				if err != nil {
 					return fmt.Errorf("prepare Valkey native TLS for %s: %w", instance, err)

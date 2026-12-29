@@ -194,6 +194,14 @@ func writeValkeyHAComposeServices(b *strings.Builder, m Manifest, instance strin
 		}
 		if count > 1 {
 			fmt.Fprintf(b, "    networks:\n      default: {}\n      %s: {}\n", haNetwork)
+		} else if valkeySingleUIAccessAlias(m, instance) {
+			// The application management UI connects to the native Valkey member under
+			// its existing internal access name. The native realization has no separate
+			// gateway container, so expose that name as a network alias on the member
+			// itself; otherwise the name does not resolve on the shared backend network
+			// and the UI's backend connection cannot reach Valkey. The matching DNS
+			// subject alternative name is issued in EnsureBackendServiceAccess.
+			fmt.Fprintf(b, "    networks:\n      default:\n        aliases:\n          - %s\n", valkeyAccessService(instance))
 		}
 		b.WriteString("    healthcheck:\n")
 		// HA members use plaintext; the gateway handles TLS termination for consumers.
