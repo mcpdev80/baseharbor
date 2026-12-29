@@ -246,16 +246,21 @@ func (d *Driver) RotatePKI(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("reconcile replacement OTLP PKI with overlap: %w", err)
 	}
-	// Native TLS leaves exactly ONE managed identity to retire: the shared
-	// member identity. There is no gateway identity to retire beside it, so the
-	// overlap check names the member tree only — the same tree Ensure wrote and
-	// the reader resolves.
+	// HA mode creates two managed identities: the member tree and the gateway
+	// tree. Both must retire after successful verification to complete rotation.
 	memberPolicy, err := managedOTLSPolicy(d.app.Environment)
 	if err != nil {
 		return err
 	}
 	if err := serviceaccess.RetireTLSOverlap(ctx, d.issuer, memberPolicy, managedOTLPPKIDir(files.Dir)); err != nil {
 		return fmt.Errorf("retire previous OTLP members CA: %w", err)
+	}
+	// The gateway reconciles under its own state tree with the same policy but
+	// different server name. Retire it as well so both old CAs are removed.
+	gatewayPolicy := memberPolicy
+	gatewayPolicy.ServerName = ManagedOTLSServerName
+	if err := serviceaccess.RetireTLSOverlap(ctx, d.issuer, gatewayPolicy, managedOTLPGatewayPKIDir(files.Dir)); err != nil {
+		return fmt.Errorf("retire previous OTLP gateway CA: %w", err)
 	}
 	if _, err := reconcile(); err != nil {
 		return fmt.Errorf("reconcile OTLP after CA retirement: %w", err)

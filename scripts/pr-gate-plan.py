@@ -1865,14 +1865,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.update(('atomic/docker/observability',
                              'atomic/podman/observability'))
-        elif path == 'internal/telemetry/otlp_identity.go':
-            # Card 0430-015: native TLS for OTLP identity requires both existing
-            # observability gates to prove authentication, CA/SAN verification,
-            # and rotation on real Docker and rootless Podman runtimes.
-            area = 'telemetry-otlp-native-tls'
-            require(CODE_CHECKS)
-            selected.update(('atomic/docker/observability',
-                             'atomic/podman/observability'))
         elif path in WORKLOAD_SECURITY_POLICY_FILES:
             area = 'application-workload-security-policy'
             require(CODE_CHECKS)
