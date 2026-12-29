@@ -106,7 +106,7 @@ case "$mode" in
       done
     fi
     if (( ${#packages[@]} > 0 )); then
-      go test -p 1 "${packages[@]}" -count=1
+      go test -v -p 1 "${packages[@]}" -count=1
     fi
     if [[ "$mode" == changed-paths ]]; then
       if (( ${#packages[@]} > 0 )); then go vet "${packages[@]}"; fi
