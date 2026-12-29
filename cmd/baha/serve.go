@@ -157,6 +157,7 @@ func runtimeExecutorConfigFromEnv() runtimeexecutor.Config {
 
 func controlPlaneConfigFromEnv() (controlplaneruntime.Config, error) {
 	audiences := splitNonEmpty(os.Getenv("BASEHARBOR_API_OIDC_AUDIENCES"))
+
 	return controlplaneruntime.Config{
 		ListenAddr:                   os.Getenv("BASEHARBOR_API_LISTEN_ADDR"),
 		DatabaseURL:                  os.Getenv("BASEHARBOR_API_DATABASE_URL"),

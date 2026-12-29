@@ -31,6 +31,38 @@ BASEHARBOR_API_LISTEN_ADDR
 
 Secret-bearing database URLs must be injected through the runtime environment or another trusted process boundary and must not be committed to source control.
 
+### Server-level HTTP budgets
+
+The underlying `http.Server` applies these fixed timeouts to all connections (both the main control-plane listener and the runtime documentation listener):
+
+- `ReadHeaderTimeout`: 5 seconds – time to read request headers
+- `ReadTimeout`: 30 seconds – time to read the entire request (including body)
+- `WriteTimeout`: 30 seconds – time to write the response
+- `IdleTimeout`: 60 seconds – time to wait for the next request on a keep-alive connection
+
+These server-level budgets apply to all requests before the security chain runs:
+
+- **Header read phase:** `ReadHeaderTimeout: 5 seconds` applies to every incoming request. A request that exceeds this timeout is terminated by the HTTP server itself before authentication.
+- **Body read and response write phases:** During handler execution, the server-level `ReadTimeout` (30 seconds) and `WriteTimeout` (30 seconds) apply directly to the protected handler. These server timeouts fire during handler execution.
+- **Idle connection timeout:** `IdleTimeout: 60 seconds` applies to keep-alive connections between requests.
+
+MCP (Model Context Protocol) transport remains stdio-only; it is not subject to these HTTP server budgets.
+
+### Endpoint-level body limits
+
+Individual API handlers apply `http.MaxBytesReader` to enforce per-endpoint request body size limits. For example, the application-secret API uses `(1<<20)+(64<<10)` (1 MiB + 64 KiB) for dynamic secret operations and `64<<10` (64 KiB) for static secret operations. These limits are enforced when the handler reads the request body, after authentication has completed.
+
+Handler-specific limits remain authoritative for their own endpoints; they are never weakened by server-level budgets. The two bounds act independently and are never compared: the server-level `ReadTimeout` (30 seconds) is a whole-request time budget, while the endpoint's own `http.MaxBytesReader` limit is a request-size bound. An endpoint is bounded by whichever applies first for that request, not by a stricter of the two. `ReadHeaderTimeout` bounds only the header read phase and ends with the server closing the connection before the handler runs; it is a separate budget from the endpoint byte limit.
+
+### Probe endpoints
+
+`GET /healthz` and `GET /readyz` are process-liveness and dependency-readiness probes registered on the same control-plane mux:
+
+- `GET /healthz` returns `{"status":"ok"}` and does not expose configuration or dependency details.
+- `GET /readyz` checks dependencies (database, OpenBao, runtime executor) and on failure returns HTTP 503 with the name of the affected dependency (e.g., `"dependency": "database"`) and, when configured, optional build metadata (`"version"` and `"commit"`).
+
+These probes do not run the bearer-token or OIDC middleware that protects `/api/...` endpoints. In bound runtime they are still reached through the main listener TLS configuration, so client-certificate verification continues to apply at the transport boundary; the probes only omit their own additional HTTP bearer check. Both probes remain subject to the server-level HTTP timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`).
+
 ## HTTP boundaries
 
 The runtime exposes:
@@ -40,7 +72,7 @@ GET /healthz
 /api/v1/...
 ```
 
-`/healthz` is an unauthenticated process-liveness endpoint and does not expose configuration or dependency details.
+`/healthz` is a process-liveness endpoint on the control-plane listener and does not expose configuration or dependency details.
 
 Every `/api/` request passes through the mandatory security chain:
 
