@@ -508,12 +508,12 @@ class WorkflowWiring(unittest.TestCase):
 
     def test_observability_path_dependent_follow_up_triggers(self):
         """Test that observability follow-up triggers correctly when metrics/helper files change.
-        
+
         Verifies that the workflow's fail-closed diff filter correctly includes:
         - HA test file (internal/metrics/prometheus_ha_runtime_integration_test.go)
         - Helper script (scripts/ci-observability-prometheus-follow-up.sh)
         - Topology test file (internal/metrics/topology_runtime_integration_test.go)
-        
+
         This test validates that changes to any of these files will trigger
         the observability follow-up execution.
         """
@@ -521,24 +521,24 @@ class WorkflowWiring(unittest.TestCase):
         condition = 'if [ "$GATE" = observability ] && [ -n "$follow_up_base" ]; then'
         gate = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'runtime_gate')
         run_content = gate['run']
-        
+
         # Check that all expected paths are present in the observability follow-up block
         block_start = run_content.find(condition)
         self.assertGreater(block_start, 0, "Observability follow-up block not found")
-        
+
         # Extract the relevant section
         block = run_content[block_start:block_start + 3000]
-        
+
         # Verify the new paths are included in the git diff check
         expected_paths = [
             'internal/metrics/topology_runtime_integration_test.go',
             'internal/metrics/prometheus_ha_runtime_integration_test.go',
             'scripts/ci-observability-prometheus-follow-up.sh',
         ]
-        
+
         for path in expected_paths:
             with self.subTest(path=path):
-                self.assertIn(path, block, 
+                self.assertIn(path, block,
                             f"Path {path} not found in observability follow-up diff filter")
 
     def test_lifecycle_native_test_source_changes_execute_real_tests(self):
