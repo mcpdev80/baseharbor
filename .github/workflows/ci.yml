@@ -2381,9 +2381,36 @@ jobs:
           (cd "$GITHUB_WORKSPACE/candidate-connector" && go build -trimpath -o "$binary" ./cmd/baseharbor-node-connector)
           test -x "$binary"
           echo "BASEHARBOR_TEST_CONNECTOR_BIN=$binary" >> "$GITHUB_ENV"
-          docker pull docker.io/library/alpine:3.23
-          image="$(docker image inspect docker.io/library/alpine:3.23 --format '{{index .RepoDigests 0}}')"
+          # The rootless daemon uses the containerd image store, which may omit
+          # RepoDigests for a tag pulled through a registry mirror. Resolve the
+          # public manifest digest independently, verify its bytes, then pull and
+          # run that immutable reference so the test remains digest-pinned.
+          image="$(python3 - <<'PY'
+          import hashlib
+          import json
+          import urllib.parse
+          import urllib.request
+
+          image = 'docker.io/library/alpine:3.23'
+          reference = '3.23'
+          repository = 'library/alpine'
+          token_url = 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:' + urllib.parse.quote(repository, safe='') + ':pull'
+          with urllib.request.urlopen(token_url, timeout=30) as response:
+              token = json.load(response)['token']
+          manifest_url = 'https://registry-1.docker.io/v2/' + repository + '/manifests/' + reference
+          accept = 'application/vnd.oci.image.index.v1+json'
+          request = urllib.request.Request(manifest_url, headers={'Authorization': 'Bearer ' + token, 'Accept': accept})
+          with urllib.request.urlopen(request, timeout=30) as response:
+              body = response.read()
+              reported = response.headers.get('Docker-Content-Digest')
+          actual = 'sha256:' + hashlib.sha256(body).hexdigest()
+          if reported != actual:
+              raise SystemExit('Docker Hub manifest digest differs from manifest bytes')
+          print(image.split(':', 1)[0] + '@' + actual)
+          PY
+          )"
           [[ "$image" =~ ^docker\.io/library/alpine@sha256:[0-9a-f]{64}$ ]]
+          docker pull "$image"
           echo "BASEHARBOR_CONNECTOR_RUNTIME_IMAGE=$image" >> "$GITHUB_ENV"
           echo "Connector transport test image: $image" >> "$GITHUB_STEP_SUMMARY"
       - name: Run candidate gate
