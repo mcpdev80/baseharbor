@@ -86,11 +86,7 @@ func TestDurableValkeyManagementUIRuntimeAcceptanceInCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(running)
-	// The application-local single Valkey realization runs exactly three
-	// services: the native Valkey member, the cache UI, and the UI access
-	// gateway. There is no separate valkey-access service; the UI reaches the
-	// member through its network alias, which is not a running service.
-	want := []string{"cache-ui", "cache-ui-access", "valkey"}
+	want := []string{"cache-ui", "cache-ui-access", "valkey", "valkey-access"}
 	if len(running) != len(want) {
 		t.Fatalf("unexpected durable Valkey UI runtime services: got %#v want %#v", running, want)
 	}

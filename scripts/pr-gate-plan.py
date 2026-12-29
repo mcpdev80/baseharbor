@@ -3052,33 +3052,6 @@ def trusted_application_provider_reasons(coverage, changed_statuses, present, se
     return resolved
 
 
-# Catalog-bound application integration tests. A native-suffixed test file is
-# normally source-unowned and trips the application catch-all, but when the
-# trusted catalog owns the exact file, binds one of its Go test names to a
-# release gate, and that catalog row resolves the file to a gate with no
-# unowned owner, the catalog is the authority for its runtime routing. Retire
-# only that exact catch-all reason so the package test runs under the gate the
-# catalog selected; every other application source stays fail-closed.
-def trusted_catalog_integration_test_reasons(coverage, changed_statuses, present):
-    """Retire the application catch-all for catalog-bound integration tests."""
-    validator = _coverage_module()
-    resolved = set()
-    rows = {row.get('path'): row for row in coverage.get('components', [])
-            if isinstance(row, dict) and isinstance(row.get('path'), str)}
-    for path in present:
-        if (not path.endswith('_integration_test.go')
-                or changed_statuses.get(path) not in ('added', 'modified')):
-            continue
-        row = rows.get(path)
-        if row is None or not row.get('required_test_names'):
-            continue
-        gates, unowned = validator.resolve_covered_gates([path], coverage)
-        if unowned or not gates:
-            continue
-        resolved.add(APPLICATION_LIFECYCLE_UNRESOLVED + path)
-    return resolved
-
-
 # Exact Valkey native TLS acceptance families. Ordinary application tests do
 # not automatically acquire lifecycle authority from a candidate mapping.
 VALKEY_TLS_E2E_TEST = 'internal/application/valkey_native_tls_runtime_test.go'
@@ -3828,13 +3801,6 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 legacy_path_reasons.update(trusted_application_provider_reasons(
                     base_coverage, changed_statuses,
                     _candidate_tree_paths(repository, diff.get('head_sha'), provider_paths), covered))
-            integration_test_paths = {path for path in changed_statuses
-                                      if path.endswith('_integration_test.go')}
-            if (integration_test_paths and context_repository == 'mcpdev80/baseharbor'
-                    and supported_pr_target_branch(context_target_branch)):
-                legacy_path_reasons.update(trusted_catalog_integration_test_reasons(
-                    coverage, changed_statuses,
-                    _candidate_tree_paths(repository, diff.get('head_sha'), integration_test_paths)))
             valkey_test_paths = set(VALKEY_TLS_TEST_COMPANIONS) | set(VALKEY_TLS_TEST_COMPANIONS.values())
             if (valkey_test_paths & changed_statuses.keys()
                     and context_repository == 'mcpdev80/baseharbor'
