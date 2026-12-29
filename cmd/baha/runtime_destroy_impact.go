@@ -93,7 +93,7 @@ func buildRuntimeDestroyImpact(ctx context.Context, plans []targetDestroyInvento
 	}
 	for _, plan := range plans {
 		if err := authorizeMCPOperation(ctx, operation, plan.Target.Name, "dev", "", ""); err != nil {
-			return p, err
+			return p, runtimeDestroyImpactError(p, err)
 		}
 		records, err := deployment.ListDeployments(plan.Target.Name)
 		if err != nil {
@@ -101,7 +101,7 @@ func buildRuntimeDestroyImpact(ctx context.Context, plans []targetDestroyInvento
 		}
 		for _, record := range records {
 			if err := authorizeMCPOperation(ctx, operation, plan.Target.Name, record.Identity.Environment, record.Identity.ApplicationID, ""); err != nil {
-				return p, err
+				return p, runtimeDestroyImpactError(p, err)
 			}
 			owners["deployment/"+record.Identity.DeploymentID] = runtimeMutationRevision(record)
 			if all {
