@@ -88,6 +88,8 @@ jobs:
         run: |
           set -euo pipefail
           go test -p 1 ./cmd/baha -run '^TestObservabilityFullStackAcceptanceInCI$' -count=1 -v
+          env BASEHARBOR_PROVIDER_TOPOLOGY_ACCEPTANCE=1 \
+              go test -p 1 ./internal/metrics -run '^TestPrometheusDefaultTopologyRuntimeAcceptanceInCI$' -count=1 -v
 
       - name: Show observability diagnostics on failure
         if: failure()
@@ -208,6 +210,8 @@ jobs:
         run: |
           set -euo pipefail
           go test -p 1 ./cmd/baha -run '^TestObservabilityFullStackAcceptanceInCI$' -count=1 -v
+          env BASEHARBOR_PROVIDER_TOPOLOGY_ACCEPTANCE=1 \
+              go test -p 1 ./internal/metrics -run '^TestPrometheusDefaultTopologyRuntimeAcceptanceInCI$' -count=1 -v
 
       - name: Show Quadlet observability diagnostics on failure
         if: failure()

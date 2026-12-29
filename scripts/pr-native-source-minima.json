@@ -8,6 +8,38 @@
       ]
     },
     {
+      "path": "internal/logs/lifecycle.go",
+      "surfaces": [
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "path": "internal/logs/credential_rotation.go",
+      "surfaces": [
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "path": "internal/logs/rolling_rotation.go",
+      "surfaces": [
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "path": "internal/logs/realization.go",
+      "surfaces": [
+        "gate.loki-runtime",
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ]
+    },
+    {
+      "path": "internal/logs/state.go",
+      "surfaces": [
+        "gate.loki-runtime"
+      ]
+    },
+    {
       "path": "internal/logs/testdata/perses-loki-datasource/loki.json",
       "surfaces": [
         "gate.perses-runtime-smoke"

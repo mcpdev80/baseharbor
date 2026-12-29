@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	runtimecontract "github.com/mcpdev80/baseharbor/internal/runtime/contract"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 	testruntime "github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
@@ -103,9 +103,15 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 `
 	network := application.MetricsProviderNetworkNameForNamespace(app, namespace)
-	cmd := exec.CommandContext(
+	// Use metricsFixtureCommand so this raw runtime call resolves the same
+	// rootless Podman storage as the provider adapter and its native Quadlet
+	// units. The observability gate exports application-scoped
+	// XDG_CONFIG_HOME/XDG_DATA_HOME; inheriting them here would make Podman
+	// look in an empty store and report the provider network as not found.
+	// Docker is unaffected because the helper passes its environment through.
+	cmd := metricsFixtureCommand(
 		ctx,
-		string(runtime.Kind()), "run", "-d", "--rm",
+		runtime.Kind(), "run", "-d", "--rm",
 		"--name", containerName,
 		"--network", network,
 		"--network-alias", application.MetricsTargetAlias(app, "api"),
@@ -113,12 +119,12 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 		"python", "-c", script,
 	)
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("start Prometheus HA target: %v\\n%s", err, output)
+		t.Fatalf("start Prometheus HA target: %v\n%s", err, output)
 	}
 	defer func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cleanupCancel()
-		_ = exec.CommandContext(cleanupCtx, string(runtime.Kind()), "rm", "-f", containerName).Run()
+		_ = metricsFixtureCommand(cleanupCtx, runtime.Kind(), "rm", "-f", containerName).Run()
 	}()
 
 	if err := driver.Bind(ctx, resource, binding); err != nil {
@@ -183,7 +189,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 	for _, member := range members {
 		preRestartSamples[member] = waitPrometheusMemberMetric(t, ctx, string(runtime.Kind()), network, files, oldMaterial, member)
 	}
-	if output, err := exec.CommandContext(ctx, string(runtime.Kind()), "exec", containerName, "touch", "/tmp/down").CombinedOutput(); err != nil {
+	if output, err := metricsFixtureCommand(ctx, runtime.Kind(), "exec", containerName, "touch", "/tmp/down").CombinedOutput(); err != nil {
 		t.Fatalf("mark test metrics target unavailable: %v\n%s", err, output)
 	}
 	waitPrometheusAlertFiring(t, ctx, client, endpoint)
@@ -201,7 +207,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 	for _, member := range members {
 		waitPrometheusMemberAlertFiring(t, ctx, string(runtime.Kind()), network, files, oldMaterial, member)
 	}
-	if output, err := exec.CommandContext(ctx, string(runtime.Kind()), "exec", containerName, "rm", "-f", "/tmp/down").CombinedOutput(); err != nil {
+	if output, err := metricsFixtureCommand(ctx, runtime.Kind(), "exec", containerName, "rm", "-f", "/tmp/down").CombinedOutput(); err != nil {
 		t.Fatalf("restore test metrics target: %v\n%s", err, output)
 	}
 	for _, member := range members {
@@ -414,7 +420,7 @@ print(json.dumps(answer, separators=(",", ":")))
 	pkiDir := filepath.Join(files.Dir, "service-access", "pki")
 	args := []string{"run", "--rm", "--network", network, "-v", pkiDir + ":/pki:ro", "docker.io/library/python:3.13-alpine", "python", "-c", script,
 		member, mode, path, "/pki/" + filepath.Base(material.CA), "/pki/" + filepath.Base(material.ClientCertificate), "/pki/" + filepath.Base(material.ClientKey)}
-	output, err := exec.CommandContext(ctx, runtimeBinary, args...).CombinedOutput()
+	output, err := metricsFixtureCommand(ctx, runtimecontract.ProviderKind(runtimeBinary), args...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("query Prometheus member %s: %v\n%s", member, err, output)
 	}
