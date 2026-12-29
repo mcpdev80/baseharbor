@@ -129,16 +129,19 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 		marker := fmt.Sprintf("persist-test-%d", time.Now().Unix())
 
 		// Write a unique marker via authenticated verify-full SQL.
+		// psql -c executes the SQL text directly; $1/$2 placeholders are not
+		// supported, so embed the marker value using SQL string literals.
 		const insertSQL = `CREATE TABLE IF NOT EXISTS persistence_marker (
 			id TEXT PRIMARY KEY,
 			value TEXT NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		);
 		INSERT INTO persistence_marker (id, value)
-		VALUES ($1, $2)
+		VALUES ('MARKER', 'MARKER')
 		ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`
 
-		// Password goes via stdin; marker and SQL go via script arguments.
+		// Password goes via stdin; SQL (with marker embedded) goes via script arguments.
+		sqlWithMarker := strings.ReplaceAll(insertSQL, "MARKER", marker)
 		_, err := rt.ExecProjectInput(
 			context.Background(),
 			files.Project,
@@ -148,8 +151,8 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 			"postgres-admin",
 			"sh",
 			"-ec",
-			`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3" "$4" "$5"`,
-			"--", "postgres-member-1", credentials.PostgresUser, insertSQL, marker, marker,
+			`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3"`,
+			"--", "postgres-member-1", credentials.PostgresUser, sqlWithMarker,
 		)
 		if err != nil {
 			t.Fatalf("write persistence marker before stop: %v", err)
@@ -177,11 +180,12 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 		}
 
 		// Read back the marker and compare exactly.
+		// psql -c executes SQL text directly; embed the marker using a string literal.
+		selectSQL := fmt.Sprintf("SELECT value FROM persistence_marker WHERE id = '%s'", marker)
 		readbackDeadline := time.Now().Add(30 * time.Second)
 		var readbackSucceeded bool
 		var lastErr error
 		for time.Now().Before(readbackDeadline) {
-			const selectSQL = `SELECT value FROM persistence_marker WHERE id = $1`
 			output, err := rt.ExecProjectInput(
 				context.Background(),
 				restartedFiles.Project,
@@ -191,8 +195,8 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 				"postgres-admin",
 				"sh",
 				"-ec",
-				`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3" "$4"`,
-				"--", "postgres-member-1", credentials.PostgresUser, selectSQL, marker,
+				`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3"`,
+				"--", "postgres-member-1", credentials.PostgresUser, selectSQL,
 			)
 			if err != nil {
 				lastErr = err
