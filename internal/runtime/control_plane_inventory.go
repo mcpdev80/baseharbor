@@ -130,8 +130,8 @@ func ExistingControlPlaneRuntimeInventory(stateDir, project string) (ControlPlan
 // that assign arbitrary non-root UIDs. All other owner-shape drift fails closed.
 //
 // After a verified provider upgrade transaction, images legitimately carry
-// digest pins (tag@sha256:...). This function also accepts that exact
-// transaction output by stripping digest pins before comparison.
+// digest pins (tag@sha256:...). This function recognizes such transaction
+// artifacts by accepting digest-pinned variants of the exact expected images.
 func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 	if bytes.Equal(actual, []byte(canonical)) {
 		return true
@@ -157,8 +157,8 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 			continue
 		}
 		image, _ := service["image"].(string)
-		// Strip digest pin for legacy user check
-		baseImage := stripDigestPin(image)
+		// Check if this is a digest-pinned variant of an expected image
+		baseImage, _ := splitImageDigest(image)
 		want, supported := legacyControlPlaneUserForImage(baseImage)
 		if !supported || fmt.Sprint(user) != want {
 			return false
@@ -167,8 +167,9 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		delete(service, "user")
 	}
 
-	// Second pass: strip digest pins from all images and compare
-	// This accepts the legitimate output of RewriteOwnedComposeImages
+	// Second pass: verify all images are either exact matches or digest-pinned
+	// variants of expected images. This accepts legitimate transaction output
+	// while rejecting arbitrary modifications.
 	for _, rawService := range services {
 		service, ok := rawService.(map[string]any)
 		if !ok {
@@ -178,9 +179,15 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		if !exists {
 			continue
 		}
-		baseImage := stripDigestPin(image)
-		if baseImage != image {
-			// Image has a digest pin; replace with base for comparison
+		// Check if image is a digest-pinned variant of an expected image
+		baseImage, hasDigest := splitImageDigest(image)
+		if hasDigest {
+			// Must be a known expected image
+			_, supported := legacyControlPlaneUserForImage(baseImage)
+			if !supported {
+				return false
+			}
+			// Replace with base image for comparison
 			service["image"] = baseImage
 		}
 	}
@@ -192,14 +199,14 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 	return reflect.DeepEqual(observed, expected)
 }
 
-// stripDigestPin removes the @sha256:... suffix from an image reference.
-// This recognizes the legitimate output of a verified provider upgrade
-// transaction without accepting arbitrary content.
-func stripDigestPin(image string) string {
-	if idx := strings.Index(image, "@"); idx >= 0 {
-		return image[:idx]
+// splitImageDigest splits an image reference into base and digest components.
+// Returns the base image and true if a digest was present, or the original
+// image and false if no digest was present.
+func splitImageDigest(image string) (string, bool) {
+	if idx := strings.Index(image, "@sha256:"); idx >= 0 {
+		return image[:idx], true
 	}
-	return image
+	return image, false
 }
 
 func legacyControlPlaneUserForImage(image string) (string, bool) {
