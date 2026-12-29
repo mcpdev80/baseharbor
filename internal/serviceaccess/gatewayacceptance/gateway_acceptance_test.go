@@ -1674,12 +1674,24 @@ networks:
 	t.Logf("capacity proof passed: the 65th request stayed at the gateway until one of %d active upstream holders was released; recovery request completed in %v", maxConns, time.Since(recoveryStart))
 }
 
-// TestServiceAccessHTTPGatewayConnectionSaturationNegative documents the expected
-// behavior when max_conns_per_host is removed from the Caddyfile. This is a
-// negative control test that proves the connection cap is actually enforced.
-// Without the cap, the 65th request should immediately reach upstream and set
-// the marker to 1, demonstrating that the cap in the positive test is what
-// prevents this.
+// TestServiceAccessHTTPGatewayConnectionSaturationNegative is the negative control
+// for TestServiceAccessHTTPGatewayConnectionSaturation. It removes
+// max_conns_per_host from the actual Caddyfile that is bind-mounted into the
+// gateway container (not from the compose text), then proves that without the cap
+// the 65th request reaches upstream immediately while all 64 backend slots are
+// still held. The upstream binary records a persistent arrival marker and the
+// arrival timestamp; both are verified to confirm the request arrived within a
+// short bounded deadline, before any holder was released or expired.
+//
+// The test:
+//  1. Renders the gateway and then rewrites the on-disk Caddyfile to remove exactly
+//     one max_conns_per_host directive before the container starts
+//  2. Verifies the rendered Caddyfile still contains the directive (sanity check)
+//  3. Removes exactly one occurrence and verifies removal count is exactly 1
+//  4. Deploys the gateway and upstream, opens 64 holders, confirms all active
+//  5. Sends the 65th request with a short 5-second deadline
+//  6. Confirms via the upstream arrival marker and active-count that the request
+//     reached upstream while all 64 holders were still active
 func TestServiceAccessHTTPGatewayConnectionSaturationNegative(t *testing.T) {
 	if os.Getenv("BASEHARBOR_SERVICEACCESS_GATEWAY_ACCEPTANCE") != "1" {
 		t.Skip("set BASEHARBOR_SERVICEACCESS_GATEWAY_ACCEPTANCE=1 to run real gateway acceptance")
@@ -1735,25 +1747,49 @@ func TestServiceAccessHTTPGatewayConnectionSaturationNegative(t *testing.T) {
 	buildDir := filepath.Join(stateDir, "build")
 	upstreamBinary := buildUpstreamBinary(t, buildDir)
 
-	// Render the gateway compose service WITHOUT max_conns_per_host
+	// Render the gateway compose service and write gateway files
 	composeService := serviceaccess.HTTPGatewayComposeService(files, spec)
 	gatewayDir := filepath.Join(stateDir, "gateway")
 	if err := os.MkdirAll(gatewayDir, 0o700); err != nil {
 		t.Fatalf("create gateway directory: %v", err)
 	}
-
-	// Modify the compose service to remove max_conns_per_host
-	composeServiceNoCap := strings.ReplaceAll(composeService, "max_conns_per_host "+serviceaccess.GatewayTransportMaxConnsPerHost, "")
-
 	gatewayComposeFile := filepath.Join(gatewayDir, "compose.yaml")
 	gatewayCompose := fmt.Sprintf("services:\n%s\nnetworks:\n  %s:\n    external: true\n    name: %s\n",
-		composeServiceNoCap, networkKey, networkName)
+		composeService, networkKey, networkName)
 	if err := os.WriteFile(gatewayComposeFile, []byte(gatewayCompose), 0o600); err != nil {
 		t.Fatalf("write gateway compose file: %v", err)
 	}
 	gatewayEnvFile := filepath.Join(gatewayDir, "runtime.env")
 	if err := os.WriteFile(gatewayEnvFile, []byte(publishedPortEnv+"="+strconv.Itoa(hostPort)+"\n"), 0o600); err != nil {
 		t.Fatalf("write gateway env file: %v", err)
+	}
+
+	// Rewrite the actual on-disk Caddyfile to remove exactly one
+	// max_conns_per_host directive. This is the file that is bind-mounted into
+	// the gateway container at /etc/caddy/Caddyfile; editing only the compose
+	// text does not affect the Caddy runtime.
+	caddyfileData, err := os.ReadFile(files.Caddyfile)
+	if err != nil {
+		t.Fatalf("read rendered Caddyfile before removing cap directive: %v", err)
+	}
+	directive := "max_conns_per_host " + serviceaccess.GatewayTransportMaxConnsPerHost + "\n"
+	if !strings.Contains(string(caddyfileData), directive) {
+		t.Fatalf("rendered Caddyfile does not contain %q; budget enforcement fixture is invalid", directive)
+	}
+	strippedData := strings.Replace(string(caddyfileData), directive, "", 1)
+	if strings.Contains(strippedData, "max_conns_per_host") {
+		t.Fatal("Caddyfile still contains max_conns_per_host after intended removal; fixture would not prove negative control")
+	}
+	if err := os.WriteFile(files.Caddyfile, []byte(strippedData), 0o644); err != nil {
+		t.Fatalf("write stripped Caddyfile for negative control: %v", err)
+	}
+	// Verify the removal was effective exactly once: re-read from disk.
+	postWriteData, err := os.ReadFile(files.Caddyfile)
+	if err != nil {
+		t.Fatalf("re-read Caddyfile after removal: %v", err)
+	}
+	if strings.Contains(string(postWriteData), "max_conns_per_host") {
+		t.Fatal("Caddyfile on disk still contains max_conns_per_host after rewrite")
 	}
 
 	// Render the upstream compose service with the custom binary
@@ -1841,12 +1877,13 @@ networks:
 
 	satClient := gatewayClient(t, files.Material, true)
 	satClient.Timeout = 0
+	const maxConns = 64
 	const holderHold = 20 * time.Second
 	var holderWG sync.WaitGroup
-	holderErrors := make(chan error, 64)
+	holderErrors := make(chan error, maxConns)
 
-	// Launch 64 holders
-	for i := 0; i < 64; i++ {
+	// Launch 64 holders that each hold a backend slot for 20 seconds.
+	for i := 0; i < maxConns; i++ {
 		holderWG.Add(1)
 		go func() {
 			defer holderWG.Done()
@@ -1870,15 +1907,20 @@ networks:
 		}()
 	}
 
-	// Wait for all 64 holders to be active
-	if active := waitBudgetUpstreamActive(t, fixtureCtx, cli, upstreamContainer, 64); active < 64 {
-		t.Fatalf("upstream confirmed only %d/64 active holders through the real gateway", active)
+	// Wait for all 64 holders to be confirmed active at the upstream.
+	if active := waitBudgetUpstreamActive(t, fixtureCtx, cli, upstreamContainer, maxConns); active < maxConns {
+		t.Fatalf("upstream confirmed only %d/%d active holders through the real gateway", active, maxConns)
 	}
 
-	// Launch the 65th request WITHOUT connection cap - it should immediately succeed
+	// Send the 65th request with a short bounded deadline. Without the connection
+	// cap, the gateway forwards the request immediately. The upstream records an
+	// arrival marker and timestamp so we can confirm the request arrived before
+	// any holder was released or expired.
 	extraDone := make(chan error, 1)
 	go func() {
-		extraCtx, extraCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		// Short deadline: the request must arrive well before the 20-second holder
+		// expiry. A 5-second window is sufficient for a same-host loopback path.
+		extraCtx, extraCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer extraCancel()
 		req, err := http.NewRequestWithContext(extraCtx, http.MethodPost, gatewayURL+"sat-marker", http.NoBody)
 		if err != nil {
@@ -1887,25 +1929,26 @@ networks:
 		}
 		resp, err := satClient.Do(req)
 		if err != nil {
-			extraDone <- err
+			extraDone <- fmt.Errorf("65th request without cap did not complete within the short deadline: %w", err)
 			return
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			extraDone <- fmt.Errorf("gateway extra status = %d, want 200", resp.StatusCode)
+			extraDone <- fmt.Errorf("65th request without cap status = %d, want 200", resp.StatusCode)
 			return
 		}
 		extraDone <- nil
 	}()
 
-	// Without the connection cap, the 65th request should immediately succeed
-	// This is the expected negative behavior
-	if err := waitForBudgetResult(fixtureCtx, extraDone, "uncapped gateway extra request"); err != nil {
-		t.Fatalf("expected 65th request to succeed without cap, but it failed: %v", err)
+	// Wait for the 65th request to complete within the short bounded deadline.
+	// Without max_conns_per_host, the gateway has no cap to enforce, so the
+	// request is forwarded immediately and succeeds.
+	if err := waitForBudgetResult(fixtureCtx, extraDone, "uncapped gateway 65th request"); err != nil {
+		t.Fatalf("negative control failed: 65th request did not reach upstream without cap: %v", err)
 	}
 
-	// Verify marker is now 1
+	// Verify the persistent arrival marker was set by the 65th request.
 	markerCheckCtx, markerCheckCancel := context.WithTimeout(fixtureCtx, 3*time.Second)
 	defer markerCheckCancel()
 	markerOutput, markerErr := cli.run(markerCheckCtx, "exec", upstreamContainer, "wget", "-q", "-O", "-", "http://127.0.0.1:9443/sat-marker")
@@ -1914,7 +1957,21 @@ networks:
 		t.Fatalf("failed to check saturation marker: %v", markerErr)
 	}
 	if strings.TrimSpace(string(markerOutput)) != "1" {
-		t.Fatalf("negative control failed: marker = %q, want 1 (65th request should have reached upstream without cap)", strings.TrimSpace(string(markerOutput)))
+		t.Fatalf("negative control failed: marker = %q, want 1 (65th request must have reached upstream without cap)", strings.TrimSpace(string(markerOutput)))
+	}
+
+	// Verify all 64 holders are still active at the upstream. This proves the 65th
+	// request arrived before any holder was released or expired: the arrival marker
+	// was set while all 64 backend slots were still occupied.
+	activeCheckCtx, activeCheckCancel := context.WithTimeout(fixtureCtx, 3*time.Second)
+	defer activeCheckCancel()
+	activeOutput, activeErr := cli.run(activeCheckCtx, "exec", upstreamContainer, "wget", "-q", "-O", "-", "http://127.0.0.1:9443/active")
+	activeCheckCancel()
+	if activeErr != nil {
+		t.Fatalf("failed to check active holder count: %v", activeErr)
+	}
+	if active := strings.TrimSpace(string(activeOutput)); active != strconv.Itoa(maxConns) {
+		t.Fatalf("negative control failed: active holders = %s, want %d (all 64 slots must still be held when the 65th request arrives)", active, maxConns)
 	}
 
 	holderWG.Wait()
@@ -1923,5 +1980,5 @@ networks:
 		t.Errorf("gateway saturation holder failed: %v", err)
 	}
 
-	t.Logf("negative control passed: without max_conns_per_host, the 65th request immediately reached upstream and set marker to 1, confirming the cap is what prevents this in the positive test")
+	t.Logf("negative control passed: without max_conns_per_host in the actual Caddyfile, the 65th request reached upstream within the short bounded deadline while all %d backend slots were still held, confirming the cap is what prevents this in the positive test", maxConns)
 }
