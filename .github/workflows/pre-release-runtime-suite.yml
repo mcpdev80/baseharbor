@@ -647,6 +647,20 @@ jobs:
             [ "$diff_status" -eq 1 ] || exit "$diff_status"
             logs_changed=true
           fi
+          # The Prometheus TLS access boundary test and the Prometheus HA follow-up
+          # are part of the observability acceptance proof: a change to their source
+          # must re-run the follow-up. Same fail-closed diff contract as the renderer
+          # check above.
+          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- \
+            internal/metrics/topology_runtime_integration_test.go \
+            internal/metrics/prometheus_ha_runtime_integration_test.go \
+            scripts/ci-observability-prometheus-follow-up.sh; then
+            :
+          else
+            diff_status=$?
+            [ "$diff_status" -eq 1 ] || exit "$diff_status"
+            logs_changed=true
+          fi
           if [ "$logs_changed" = true ]; then
             bash scripts/ci-runtime-reset.sh "$RUNTIME"
             if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
@@ -673,6 +687,31 @@ jobs:
             grep -Eq '^=== RUN +TestObservabilityFullStackAcceptanceInCI$' "$RUNNER_TEMP/observability-fullstack.log"
             grep -Eq '^--- PASS: TestObservabilityFullStackAcceptanceInCI( |$)' "$RUNNER_TEMP/observability-fullstack.log"
             grep -Eq '\[VERIFIED\] logs +[0-9]+ workload stream\(s\), [1-9][0-9]* provider stream\(s\) ingested' "$RUNNER_TEMP/observability-fullstack.log"
+            # Run the Prometheus TLS access boundary test as part of observability gate
+            go test "${native_test_linker[@]}" -p 1 ./internal/metrics -run '^TestPrometheusTLSAccessBoundary$' -count=1 -v \
+                | tee "$RUNNER_TEMP/prometheus-tls-boundary.log"
+            grep -Fxq "=== RUN   TestPrometheusTLSAccessBoundary" "$RUNNER_TEMP/prometheus-tls-boundary.log"
+            grep -Eq "^--- PASS: TestPrometheusTLSAccessBoundary([[:space:]]|$)" "$RUNNER_TEMP/prometheus-tls-boundary.log"
+            # Run the missing-client-certificate boundary test as part of observability gate
+            go test "${native_test_linker[@]}" -p 1 ./internal/metrics -run '^TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate$' -count=1 -v \
+                | tee "$RUNNER_TEMP/prometheus-tls-no-client-cert.log"
+            grep -Fxq "=== RUN   TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate" "$RUNNER_TEMP/prometheus-tls-no-client-cert.log"
+            grep -Eq "^--- PASS: TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate([[:space:]]|$)" "$RUNNER_TEMP/prometheus-tls-no-client-cert.log"
+            # Run the admin-request boundary test as part of observability gate
+            go test "${native_test_linker[@]}" -p 1 ./internal/metrics -run '^TestPrometheusTLSAccessBoundaryAdminRequest$' -count=1 -v \
+                | tee "$RUNNER_TEMP/prometheus-tls-admin.log"
+            grep -Fxq "=== RUN   TestPrometheusTLSAccessBoundaryAdminRequest" "$RUNNER_TEMP/prometheus-tls-admin.log"
+            grep -Eq "^--- PASS: TestPrometheusTLSAccessBoundaryAdminRequest([[:space:]]|$)" "$RUNNER_TEMP/prometheus-tls-admin.log"
+            # Run the Prometheus default topology acceptance test with topology acceptance enabled
+            env BASEHARBOR_PROVIDER_TOPOLOGY_ACCEPTANCE=1 \
+                go test "${native_test_linker[@]}" -p 1 ./internal/metrics -run '^TestPrometheusDefaultTopologyRuntimeAcceptanceInCI$' -count=1 -v \
+                | tee "$RUNNER_TEMP/prometheus-default-topology.log"
+            grep -Fxq "=== RUN   TestPrometheusDefaultTopologyRuntimeAcceptanceInCI" "$RUNNER_TEMP/prometheus-default-topology.log"
+            grep -Eq "^--- PASS: TestPrometheusDefaultTopologyRuntimeAcceptanceInCI([[:space:]]|$)" "$RUNNER_TEMP/prometheus-default-topology.log"
+            # Keep the mandatory Prometheus follow-up below the 21 KB inline-run
+            # limit; the helper preserves the exact test, opt-in, linker, log,
+            # RUN, and PASS contracts for both Docker and rootless Podman.
+            bash scripts/ci-observability-prometheus-follow-up.sh "${native_test_linker[@]}"
           fi
         fi
     - name: Preserve demo runtime diagnostics
