@@ -25,47 +25,11 @@ BASEHARBOR_API_OIDC_AUDIENCES
 BASEHARBOR_API_TLS_CERT_FILE
 BASEHARBOR_API_TLS_KEY_FILE
 BASEHARBOR_API_LISTEN_ADDR
-BASEHARBOR_MAX_REQUEST_BODY_BYTES
-BASEHARBOR_MAX_CONCURRENT_REQUESTS
-BASEHARBOR_REQUEST_TIMEOUT
 ```
 
 `BASEHARBOR_API_OIDC_AUDIENCES ` ist eine Komma-getrennte Liste.`BASEHARBOR_API_LISTEN_ADDR ` Standardwerte für`127.0.0.1:8443` wenn sie weggelassen werden.
 
 Geheime Datenbank-URLs müssen durch die Laufzeitumgebung oder eine andere vertrauenswürdige Prozessgrenze injiziert werden und dürfen nicht zur Quellkontrolle verpflichtet werden.
-
-### Ressourcengrenzen
-
-Optionale Umgebungsvariablen schränken die Control-Plane-Anfragebehandlung ein, ohne Authentifizierung oder TLS zu schwächen:
-
-- `BASEHARBOR_MAX_REQUEST_BODY_BYTES` – maximale Anforderungs-Größe in Bytes (Ganzzahl). Wenn weggelassen oder null, gelten handler-spezifische Standardwerte. Negative Werte werden beim Start abgelehnt.
-- `BASEHARBOR_MAX_CONCURRENT_REQUESTS` – maximale Anzahl gleichzeitig laufender Anfragen (Ganzzahl). Wenn weggelassen oder null, gibt es keine explizite Grenze. Negative Werte werden beim Start abgelehnt.
-- `BASEHARBOR_REQUEST_TIMEOUT` – Zeitlimit pro Anfrage als Go-Dauer-String (z. B. `30s`, `2m`). Wenn weggelassen oder null, gelten server-interne Zeitlimits. Negative Werte werden beim Start abgelehnt.
-
-Ungültige Werte (Nicht-Ganzzahl, negativ) führen dazu, dass `baha platform local serve` vor dem Öffnen des Listeners fehlschlägt. Die obligatorische Sicherheitskette selbst bleibt unverändert: Authentifizierung, Autorisierung und Eigentumsrichtlinien werden durch Ressourcengrenzen niemals geschwächt oder umgangen.
-
-**Wichtiges Verhalten der Grenzen:**
-
-- Bei Nebenläufigkeitssättigung kann eine Anfrage `429 Too Many Requests` erhalten, **bevor** die Authentifizierung läuft. Die middleware für Ressourcengrenzen prüft das Nebenläufigkeitsbudget, bevor sie an die Sicherheitskette delegiert.
-- Die Größenbegrenzung des Anforderungstexts wird durchgesetzt, wenn der Handler den Anforderungstext über `http.MaxBytesReader` liest. Die Bounds-Middleware wickelt den Text ein, aber die tatsächliche Ablehnung erfolgt, wenn der geschützte Handler versucht, über das Limit hinauszulesen. Der `ReadTimeout` von 30 Sekunden gilt für die gesamte Body-Lese-Phase.
-- Das Zeitlimit pro Anfrage setzt ein Context-Deadline. Es erfordert kooperierende Verarbeitung: Ein Handler muss `r.Context().Done()` überprüfen oder blockierende Operationen ausführen, die Context-Stornierung respektieren. Ein Handler, der Context-Stornierung ignoriert, wird durch das Zeitlimit nicht unterbrochen.
-
-Die tatsächliche Reihenfolge folgt aus `newControlPlaneServer`, das TLS auf dem Listener terminiert, und `buildServerHandler`, das die Handler darunter zusammensetzt:
-
-```text
-TLS termination (server TLSConfig)
-  -> resource bounds (body size, concurrency, per-request timeout)
-  -> authentication, tenant resolution, RBAC, application ownership
-  -> protected application API
-```
-
-In Kurzform: TLS-Terminierung, dann Ressourcengrenzen (Anforderungsgröße, Nebenläufigkeit, Zeitlimit pro Anfrage), dann Authentifizierung, Mandantenauflösung, RBAC und Applikations-Eigentum, dann die geschützte Applikations-API.
-
-Die Grenzen werden somit **nach** abgeschlossener TLS-Terminierung und **vor** der Authentifizierungs-, Autorisierungs- und Eigentumsprüfung der geschützten Route erzwungen.
-
-**429 vor Authentifizierung:** Bei Nebenläufigkeitssättigung kann eine Anfrage `429 Too Many Requests` erhalten, **bevor** die Authentifizierung läuft. Die Bounds-Middleware prüft das Nebenläufigkeitsbudget, bevor sie an die Sicherheitskette delegiert.
-
-**401 auf der geschützten Route (freier Slot):** Wenn das Nebenläufigkeitsbudget frei ist und die Anfrage die Bounds-Middleware passiert, wird eine nicht authentifizierte Anfrage mit zu großem Anforderungstext auf eine geschützte Route weiterhin von der Sicherheitskette mit `401` abgelehnt; die Grenzen antworten nie in ihrem Namen und gewähren keinen Zugriff.
 
 ### Server-interne HTTP-Budgets
 
@@ -76,21 +40,28 @@ Der zugrunde liegende `http.Server` wendet diese festen Zeitlimits auf alle Verb
 - `WriteTimeout`: 30 Sekunden – Zeit zum Schreiben der antwort
 - `IdleTimeout`: 60 Sekunden – Zeit zum Warten auf die nächste anfrage auf einer keep-alive-verbindung
 
-Diese serverinternen Budgets wirken unabhängig von der optionalen Ressourcengrenzen-Konfiguration:
+Diese serverinternen Budgets gelten für alle Anfragen, bevor die Sicherheitskette läuft:
 
-- **Header-Lese-Phase:** `ReadHeaderTimeout: 5 seconds` gilt, bevor die Bounds-Middleware läuft. Eine Anfrage, die dieses Zeitlimit überschreitet, wird vom HTTP-Server selbst beendet.
-- **Body-Lese- und Antwort-Schreib-Phasen:** Die Bounds-Middleware gibt an den geschützten Handler weiter. Während des Body-Lesens (`http.MaxBytesReader`) und Antwort-Schreibens gelten die serverinternen `ReadTimeout` (30 Sekunden) und `WriteTimeout` (30 Sekunden) direkt für den Handler. Diese Server-Timeouts greifen während der Handler-Ausführung, **bevor** das Anfrage-Timeout der Bounds das Ablehnen veranlasst, weil der Handler aktiv liest oder schreibt.
+- **Header-Lese-Phase:** `ReadHeaderTimeout: 5 seconds` gilt für jede eingehende Anfrage. Eine Anfrage, die dieses Zeitlimit überschreitet, wird vom HTTP-Server selbst beendet, bevor die Authentifizierung startet.
+- **Body-Lese- und Antwort-Schreib-Phasen:** Während der Handler-Ausführung gelten die serverinternen `ReadTimeout` (30 Sekunden) und `WriteTimeout` (30 Sekunden) direkt für den geschützten Handler. Diese Server-Timeouts greifen während der Handler-Ausführung.
+- **Idle-Verbindungs-Timeout:** `IdleTimeout: 60 seconds` gilt für Keep-Alive-Verbindungen zwischen Anfragen.
 
-Das Anfrage-Timeout der Bounds (`BASEHARBOR_REQUEST_TIMEOUT`) setzt eine Context-Deadline, die der Handler kooperativ respektieren muss. Es unterbricht die Handler-Ausführung nicht; es kündigt nur den Context für Handler an, die `r.Context().Done()` überprüfen.
+MCP (model context protocol)-transport bleibt nur stdio; er unterliegt weder diesen HTTP-server-budgets.
 
-MCP (model context protocol)-transport bleibt nur stdio; er unterliegt weder diesen HTTP-server-budgets noch der middleware für ressourcengrenzen.
+### Endpunktspezifische Body-Limits
 
-Zwei ausdrückliche Ausnahmen und Grenzen:
+Einzelne API-Handler wendet `http.MaxBytesReader` an, um endpunktspezifische Anforderungs-Größenlimits durchzusetzen. Beispielsweise verwendet die Applikations-Secret-API `(1<<20)+(64<<10)` (1 MiB + 64 KiB) für dynamische Secret-Operationen und `64<<10` (64 KiB) für statische Secret-Operationen. Diese Limits werden durchgesetzt, wenn der Handler den Anforderungstext liest, nach Abschluss der Authentifizierung.
 
-- `GET /healthz` und `GET /readyz` umgehen die Bounds vollständig, sodass Orchestrator-Probes unter Last oder bei Ressourcenerschöpfung nicht mit `429` abgewiesen werden. `GET /healthz` gibt `{"status":"ok"}` zurück und legt keine Konfigurations- oder Abhängigkeitsdetails offen. `GET /readyz` prüft Abhängigkeiten (Datenbank, OpenBao, Runtime-Executor) und gibt bei Fehlschlag HTTP 503 mit dem Namen der betroffenen Abhängigkeit zurück (z. B. `"dependency": "database"`) und, wenn konfiguriert, optionale Build-Metadaten (`"version"` und `"commit"`). Beide Probes bleiben nicht authentifiziert und unterliegen weiterhin den serverinternen HTTP-Timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`).
-- Die Grenzen gelten für jeden Pfad, den der zusammengesetzte Handler ausliefert, außer diese zwei Probes: die geschützten `/api/`-Routen, der einmalige Connector-Bootstrap-Austausch, `/runtime/` und `GET /metrics` auf einem gebundenen Runtime-Broker. Der separate Runtime-Dokumentations-Listener (`BASEHARBOR_RUNTIME_DOCS_LISTEN_ADDR`) ist ein unabhängiger Server und unterliegt diesen Grenzen nicht. Keiner davon ist ein neuer öffentlicher Listener oder eine neue Offenlegung.
-- Das Header-Budget (`ReadHeaderTimeout: 5 Sekunden`) verwendet den Standard-`net/http`-Wert für `MaxHeaderBytes`; es ist nicht über Umgebungsvariablen separat konfigurierbar.
-- Das Anforderungsgrößenlimit pro Anfrage ist ein zusätzlicher `http.MaxBytesReader` und kein Ersatz. Handler-spezifische Limits (beispielsweise für die Applikations-Secret- und Runtime-APIs) bleiben für ihre eigenen Endpunkte maßgeblich; wirksam ist auf einem solchen Endpunkt das strengere der beiden Limits.
+Handler-spezifische Limits bleiben für ihre eigenen Endpunkte maßgeblich; sie werden durch server-interne Budgets niemals geschwächt. Das wirksame Limit auf einem Endpunkt ist das strengere aus dem serverinternen `ReadTimeout` (30 Sekunden) und dem endpunktspezifischen `http.MaxBytesReader`-Limit.
+
+### Probe-Endpunkte
+
+`GET /healthz` und `GET /readyz` sind nicht authentifizierte Prozesslebendigkeits- und Abhängigkeitsbereitschafts-Probes:
+
+- `GET /healthz` gibt `{"status":"ok"}` zurück und legt keine Konfigurations- oder Abhängigkeitsdetails offen.
+- `GET /readyz` prüft Abhängigkeiten (Datenbank, OpenBao, Runtime-Executor) und gibt bei Fehlschlag HTTP 503 mit dem Namen der betroffenen Abhängigkeit zurück (z. B. `"dependency": "database"`) und, wenn konfiguriert, optionale Build-Metadaten (`"version"` und `"commit"`).
+
+Beide Probes bleiben nicht authentifiziert und unterliegen weiterhin den serverinternen HTTP-Timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`).
 
 ## HTTP-Grenzen
 

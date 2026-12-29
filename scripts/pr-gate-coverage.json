@@ -4990,41 +4990,6 @@
       ]
     },
     {
-      "id": "source.internal_controlplaneruntime_resource_bounds_go",
-      "path": "internal/controlplaneruntime/resource_bounds.go",
-      "surfaces": [
-        "source.gate.integration.static.public.contracts"
-      ]
-    },
-    {
-      "id": "source.internal_controlplaneruntime_server_go",
-      "path": "internal/controlplaneruntime/server.go",
-      "surfaces": [
-        "source.gate.integration.static.public.contracts"
-      ]
-    },
-    {
-      "id": "source.internal_controlplaneruntime_server_run_go",
-      "path": "internal/controlplaneruntime/server_run.go",
-      "surfaces": [
-        "source.gate.integration.static.public.contracts"
-      ]
-    },
-    {
-      "id": "source.internal_controlplaneruntime_resource_bounds_test_go",
-      "path": "internal/controlplaneruntime/resource_bounds_test.go",
-      "surfaces": [
-        "source.gate.integration.static.public.contracts"
-      ]
-    },
-    {
-      "id": "source.internal_controlplaneruntime_resource_bounds_extended_test_go",
-      "path": "internal/controlplaneruntime/resource_bounds_extended_test.go",
-      "surfaces": [
-        "source.gate.integration.static.public.contracts"
-      ]
-    },
-    {
       "id": "source.internal_serviceaccess_gatewayacceptance_gateway_acceptance_test_go",
       "path": "internal/serviceaccess/gatewayacceptance/gateway_acceptance_test.go",
       "surfaces": [

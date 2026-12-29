@@ -2,12 +2,9 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
@@ -161,44 +158,6 @@ func runtimeExecutorConfigFromEnv() runtimeexecutor.Config {
 func controlPlaneConfigFromEnv() (controlplaneruntime.Config, error) {
 	audiences := splitNonEmpty(os.Getenv("BASEHARBOR_API_OIDC_AUDIENCES"))
 
-	// Parse resource bounds from environment with explicit error handling.
-	// Zero values are valid (no explicit limit); invalid values fail closed.
-	var maxBody int64
-	if v := strings.TrimSpace(os.Getenv("BASEHARBOR_MAX_REQUEST_BODY_BYTES")); v != "" {
-		parsed, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			return controlplaneruntime.Config{}, fmt.Errorf("invalid BASEHARBOR_MAX_REQUEST_BODY_BYTES: %w", err)
-		}
-		if parsed < 0 {
-			return controlplaneruntime.Config{}, fmt.Errorf("BASEHARBOR_MAX_REQUEST_BODY_BYTES must be non-negative, got %d", parsed)
-		}
-		maxBody = parsed
-	}
-
-	var maxConcurrent int
-	if v := strings.TrimSpace(os.Getenv("BASEHARBOR_MAX_CONCURRENT_REQUESTS")); v != "" {
-		parsed, err := strconv.Atoi(v)
-		if err != nil {
-			return controlplaneruntime.Config{}, fmt.Errorf("invalid BASEHARBOR_MAX_CONCURRENT_REQUESTS: %w", err)
-		}
-		if parsed < 0 {
-			return controlplaneruntime.Config{}, fmt.Errorf("BASEHARBOR_MAX_CONCURRENT_REQUESTS must be non-negative, got %d", parsed)
-		}
-		maxConcurrent = parsed
-	}
-
-	var timeout time.Duration
-	if v := strings.TrimSpace(os.Getenv("BASEHARBOR_REQUEST_TIMEOUT")); v != "" {
-		parsed, err := time.ParseDuration(v)
-		if err != nil {
-			return controlplaneruntime.Config{}, fmt.Errorf("invalid BASEHARBOR_REQUEST_TIMEOUT: %w", err)
-		}
-		if parsed < 0 {
-			return controlplaneruntime.Config{}, fmt.Errorf("BASEHARBOR_REQUEST_TIMEOUT must be non-negative, got %v", parsed)
-		}
-		timeout = parsed
-	}
-
 	return controlplaneruntime.Config{
 		ListenAddr:                   os.Getenv("BASEHARBOR_API_LISTEN_ADDR"),
 		DatabaseURL:                  os.Getenv("BASEHARBOR_API_DATABASE_URL"),
@@ -232,9 +191,6 @@ func controlPlaneConfigFromEnv() (controlplaneruntime.Config, error) {
 		RuntimeDocsListenAddr:        os.Getenv("BASEHARBOR_RUNTIME_DOCS_LISTEN_ADDR"),
 		RuntimeBuildVersion:          version,
 		RuntimeBuildCommit:           commit,
-		MaxRequestBodyBytes:          maxBody,
-		MaxConcurrentReqs:            maxConcurrent,
-		RequestTimeout:               timeout,
 	}, nil
 }
 

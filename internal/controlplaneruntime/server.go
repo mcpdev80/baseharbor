@@ -64,12 +64,6 @@ type Config struct {
 	RuntimeBuildVersion      string
 	RuntimeBuildCommit       string
 	ShutdownTimeout          time.Duration
-
-	// Resource bounds for control-plane request handling.
-	// Zero values mean no explicit limit (use defaults or existing behavior).
-	MaxRequestBodyBytes int64         // Maximum request body size (0 = use per-handler defaults)
-	MaxConcurrentReqs   int           // Maximum concurrent in-flight requests (0 = unlimited)
-	RequestTimeout      time.Duration // Per-request timeout (0 = no per-request timeout, use server timeouts)
 }
 
 func (c Config) operatorAPIEnabled() bool {
@@ -81,17 +75,6 @@ func (c Config) boundRuntimeEnabled() bool {
 }
 
 func (c Config) Validate() error {
-	// Validate resource bounds configuration: negative values are invalid.
-	if c.MaxRequestBodyBytes < 0 {
-		return errors.New("MaxRequestBodyBytes must be non-negative (0 = no limit)")
-	}
-	if c.MaxConcurrentReqs < 0 {
-		return errors.New("MaxConcurrentReqs must be non-negative (0 = no limit)")
-	}
-	if c.RequestTimeout < 0 {
-		return errors.New("RequestTimeout must be non-negative (0 = no per-request timeout)")
-	}
-
 	if err := validateConnectorTransport(c); err != nil {
 		return err
 	}

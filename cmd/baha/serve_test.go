@@ -12,7 +12,6 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -253,106 +252,5 @@ func TestControlPlaneConfigFromEnvWorkstationEnrollment(t *testing.T) {
 	}
 	if cfg.WorkstationEnrollmentEnabled {
 		t.Fatal("disabled workstation enrollment must remain disabled")
-	}
-}
-
-func TestControlPlaneConfigFromEnvResourceBounds(t *testing.T) {
-	t.Setenv("BASEHARBOR_MAX_REQUEST_BODY_BYTES", "1048576") // 1MB
-	t.Setenv("BASEHARBOR_MAX_CONCURRENT_REQUESTS", "100")
-	t.Setenv("BASEHARBOR_REQUEST_TIMEOUT", "30s")
-
-	cfg, err := controlPlaneConfigFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.MaxRequestBodyBytes != 1048576 {
-		t.Fatalf("MaxRequestBodyBytes = %d, want 1048576", cfg.MaxRequestBodyBytes)
-	}
-	if cfg.MaxConcurrentReqs != 100 {
-		t.Fatalf("MaxConcurrentReqs = %d, want 100", cfg.MaxConcurrentReqs)
-	}
-	if cfg.RequestTimeout != 30*time.Second {
-		t.Fatalf("RequestTimeout = %v, want 30s", cfg.RequestTimeout)
-	}
-}
-
-func TestControlPlaneConfigFromEnvResourceBoundsDefaults(t *testing.T) {
-	// No resource bound env vars set: all fields should be zero (no explicit limit).
-	cfg, err := controlPlaneConfigFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.MaxRequestBodyBytes != 0 {
-		t.Fatalf("MaxRequestBodyBytes = %d, want 0 when unset", cfg.MaxRequestBodyBytes)
-	}
-	if cfg.MaxConcurrentReqs != 0 {
-		t.Fatalf("MaxConcurrentReqs = %d, want 0 when unset", cfg.MaxConcurrentReqs)
-	}
-	if cfg.RequestTimeout != 0 {
-		t.Fatalf("RequestTimeout = %v, want 0 when unset", cfg.RequestTimeout)
-	}
-}
-
-func TestControlPlaneConfigFromEnvInvalidResourceBounds(t *testing.T) {
-	tests := []struct {
-		name    string
-		setup   func(t *testing.T)
-		errSubs string
-	}{
-		{
-			name: "invalid max request body bytes",
-			setup: func(t *testing.T) {
-				t.Setenv("BASEHARBOR_MAX_REQUEST_BODY_BYTES", "not-a-number")
-			},
-			errSubs: "invalid BASEHARBOR_MAX_REQUEST_BODY_BYTES",
-		},
-		{
-			name: "negative max request body bytes",
-			setup: func(t *testing.T) {
-				t.Setenv("BASEHARBOR_MAX_REQUEST_BODY_BYTES", "-1")
-			},
-			errSubs: "must be non-negative",
-		},
-		{
-			name: "invalid max concurrent requests",
-			setup: func(t *testing.T) {
-				t.Setenv("BASEHARBOR_MAX_CONCURRENT_REQUESTS", "not-a-number")
-			},
-			errSubs: "invalid BASEHARBOR_MAX_CONCURRENT_REQUESTS",
-		},
-		{
-			name: "negative max concurrent requests",
-			setup: func(t *testing.T) {
-				t.Setenv("BASEHARBOR_MAX_CONCURRENT_REQUESTS", "-5")
-			},
-			errSubs: "must be non-negative",
-		},
-		{
-			name: "invalid request timeout",
-			setup: func(t *testing.T) {
-				t.Setenv("BASEHARBOR_REQUEST_TIMEOUT", "not-a-duration")
-			},
-			errSubs: "invalid BASEHARBOR_REQUEST_TIMEOUT",
-		},
-		{
-			name: "negative request timeout",
-			setup: func(t *testing.T) {
-				t.Setenv("BASEHARBOR_REQUEST_TIMEOUT", "-10s")
-			},
-			errSubs: "must be non-negative",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.setup(t)
-			_, err := controlPlaneConfigFromEnv()
-			if err == nil {
-				t.Fatal("expected error for invalid resource bounds, got nil")
-			}
-			if !strings.Contains(err.Error(), tt.errSubs) {
-				t.Fatalf("error %q does not contain %q", err.Error(), tt.errSubs)
-			}
-		})
 	}
 }

@@ -123,12 +123,6 @@ func buildServerHandler(ctx context.Context, cfg Config, deps serverDependencies
 		return nil, err
 	}
 
-	// Resource bounds middleware is applied only to API and runtime routes,
-	// NOT to health/readiness probes. This prevents 429 rejections on
-	// /healthz and /readyz that could cause orchestrator readiness flapping.
-	boundsMiddleware := newResourceBoundsMiddleware(cfg)
-
-	// Main mux with all routes
 	mux := http.NewServeMux()
 	registerHealthHandlers(mux, cfg, deps)
 	mux.Handle("/runtime/", runtimeHandler)
@@ -150,10 +144,7 @@ func buildServerHandler(ctx context.Context, cfg Config, deps serverDependencies
 	if err := registerOperatorAPI(ctx, mux, cfg, deps, machineExecutor); err != nil {
 		return nil, err
 	}
-
-	// Wrap the entire handler with bounds middleware, EXCEPT health/readiness.
-	// The middleware itself will skip /healthz and /readyz.
-	return boundsMiddleware.Wrap(serverHandler), nil
+	return serverHandler, nil
 }
 
 func buildRuntimeHandler(ctx context.Context, cfg Config, deps serverDependencies) (http.Handler, error) {

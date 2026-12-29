@@ -25,45 +25,11 @@ BASEHARBOR_API_OIDC_AUDIENCES
 BASEHARBOR_API_TLS_CERT_FILE
 BASEHARBOR_API_TLS_KEY_FILE
 BASEHARBOR_API_LISTEN_ADDR
-BASEHARBOR_MAX_REQUEST_BODY_BYTES
-BASEHARBOR_MAX_CONCURRENT_REQUESTS
-BASEHARBOR_REQUEST_TIMEOUT
 ```
 
 `BASEHARBOR_API_OIDC_AUDIENCES` is a comma-separated list. `BASEHARBOR_API_LISTEN_ADDR` defaults to `127.0.0.1:8443` when omitted.
 
 Secret-bearing database URLs must be injected through the runtime environment or another trusted process boundary and must not be committed to source control.
-
-### Resource bounds
-
-Optional environment variables constrain the control-plane request handling without weakening authentication or TLS:
-
-- `BASEHARBOR_MAX_REQUEST_BODY_BYTES` – maximum request body size in bytes (integer). When omitted or zero, per-handler defaults apply. Negative values are rejected at startup.
-- `BASEHARBOR_MAX_CONCURRENT_REQUESTS` – maximum number of concurrent in-flight requests (integer). When omitted or zero, there is no explicit limit. Negative values are rejected at startup.
-- `BASEHARBOR_REQUEST_TIMEOUT` – per-request timeout as a Go duration string (e.g. `30s`, `2m`). When omitted or zero, server-level timeouts apply. Negative values are rejected at startup.
-
-Invalid values (non-integer, negative) cause `baha platform local serve` to fail closed before opening the listener. The mandatory security chain itself remains unchanged: authentication, authorization and ownership policies are never weakened or bypassed by resource bounds.
-
-**Important bounds behavior:**
-
-- Under concurrency saturation, a request may receive `429 Too Many Requests` **before** authentication runs. The bounds middleware checks the concurrency budget before delegating to the security chain.
-- The body-size limit is enforced when the handler reads the request body via `http.MaxBytesReader`. The bounds middleware wraps the body, but the actual rejection occurs when the protected handler attempts to read beyond the limit. The `ReadTimeout` of 30 seconds applies to the entire body read phase.
-- The per-request timeout sets a context deadline. It requires cooperative processing: a handler must check `r.Context().Done()` or perform blocking operations that respect context cancellation. A handler that ignores context cancellation will not be interrupted by the timeout.
-
-The effective request order follows from `newControlPlaneServer`, which terminates TLS on the listener, and `buildServerHandler`, which composes the handlers below it:
-
-```text
-TLS termination (server TLSConfig)
-  -> resource bounds (body size, concurrency, per-request timeout)
-  -> authentication, tenant resolution, RBAC, application ownership
-  -> protected application API
-```
-
-Bounds are therefore enforced **after** TLS termination has completed and **before** the protected route's authentication, authorization and ownership checks.
-
-**429 before authentication:** Under concurrency saturation, a request may receive `429 Too Many Requests` before authentication runs. The bounds middleware checks the concurrency budget before delegating to the security chain.
-
-**401 on the protected route (free slot):** When the concurrency budget is free and the request passes the bounds middleware, an unauthenticated oversized request to a protected route is still refused by the security chain with `401`; bounds never answer on its behalf and never grant access.
 
 ### Server-level HTTP budgets
 
@@ -74,21 +40,28 @@ The underlying `http.Server` applies these fixed timeouts to all connections (bo
 - `WriteTimeout`: 30 seconds – time to write the response
 - `IdleTimeout`: 60 seconds – time to wait for the next request on a keep-alive connection
 
-These server-level budgets operate independently from the optional resource-bounds configuration:
+These server-level budgets apply to all requests before the security chain runs:
 
-- **Header read phase:** `ReadHeaderTimeout: 5 seconds` applies before the bounds middleware runs. A request that exceeds this timeout is terminated by the HTTP server itself.
-- **Body read and response write phases:** The bounds middleware passes through to the protected handler. During body reads (`http.MaxBytesReader`) and response writes, the server-level `ReadTimeout` (30 seconds) and `WriteTimeout` (30 seconds) apply directly to the handler. These server timeouts fire during handler execution, **before** the per-request bounds timeout would reject the request, because the handler is actively reading or writing.
+- **Header read phase:** `ReadHeaderTimeout: 5 seconds` applies to every incoming request. A request that exceeds this timeout is terminated by the HTTP server itself before authentication.
+- **Body read and response write phases:** During handler execution, the server-level `ReadTimeout` (30 seconds) and `WriteTimeout` (30 seconds) apply directly to the protected handler. These server timeouts fire during handler execution.
+- **Idle connection timeout:** `IdleTimeout: 60 seconds` applies to keep-alive connections between requests.
 
-The per-request bounds timeout (`BASEHARBOR_REQUEST_TIMEOUT`) sets a context deadline that the handler must respect cooperatively. It does not interrupt handler execution; it only cancels the context for handlers that check `r.Context().Done()`.
+MCP (Model Context Protocol) transport remains stdio-only; it is not subject to these HTTP server budgets.
 
-MCP (Model Context Protocol) transport remains stdio-only; it is not subject to these HTTP server budgets or the resource-bounds middleware.
+### Endpoint-level body limits
 
-Two explicit exceptions and limits:
+Individual API handlers apply `http.MaxBytesReader` to enforce per-endpoint request body size limits. For example, the application-secret API uses `(1<<20)+(64<<10)` (1 MiB + 64 KiB) for dynamic secret operations and `64<<10` (64 KiB) for static secret operations. These limits are enforced when the handler reads the request body, after authentication has completed.
 
-- `GET /healthz` and `GET /readyz` bypass bounds entirely, so orchestrator probes cannot be rejected with `429` during load or resource exhaustion. `GET /healthz` returns `{"status":"ok"}` and does not expose configuration or dependency details. `GET /readyz` checks dependencies (database, OpenBao, runtime executor) and on failure returns HTTP 503 with the name of the affected dependency (e.g., `"dependency": "database"`) and, when configured, optional build metadata (`"version"` and `"commit"`). Both probes remain unauthenticated and are still subject to the server-level HTTP timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`).
-- Bounds apply to every path the composed handler serves except those two probes: the protected `/api/` routes, the one-use Connector bootstrap enrollment exchange, `/runtime/` and `GET /metrics` on a bound runtime broker. The separate runtime documentation listener (`BASEHARBOR_RUNTIME_DOCS_LISTEN_ADDR`) is an independent server and is not subject to these bounds. None of these is a new public listener or a new exposure.
-- The header budget (`ReadHeaderTimeout: 5 seconds`) uses the standard `net/http` default for `MaxHeaderBytes`; it is not separately configurable through environment variables.
-- The per-request body limit is an additional `http.MaxBytesReader`, not a replacement. Handler-specific limits (for example the application-secret and runtime APIs) remain authoritative for their own endpoints; the effective bound on such an endpoint is the stricter of the two.
+Handler-specific limits remain authoritative for their own endpoints; they are never weakened by server-level budgets. The effective bound on an endpoint is the stricter of the server-level `ReadTimeout` (30 seconds) and the endpoint's own `http.MaxBytesReader` limit.
+
+### Probe endpoints
+
+`GET /healthz` and `GET /readyz` are unauthenticated process-liveness and dependency-readiness probes:
+
+- `GET /healthz` returns `{"status":"ok"}` and does not expose configuration or dependency details.
+- `GET /readyz` checks dependencies (database, OpenBao, runtime executor) and on failure returns HTTP 503 with the name of the affected dependency (e.g., `"dependency": "database"`) and, when configured, optional build metadata (`"version"` and `"commit"`).
+
+Both probes remain unauthenticated and are still subject to the server-level HTTP timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`).
 
 ## HTTP boundaries
 
