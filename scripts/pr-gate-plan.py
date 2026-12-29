@@ -155,11 +155,6 @@ IDENTITY_PROVIDER_CHECKS = [
      'command': 'python3 scripts/pr-check-runner.py execute --check identity-provider-package-tests --repository .'},
 ]
 
-COREUPDATE_PACKAGE_CHECKS = [
-    {'id': 'coreupdate-package-tests', 'owner': 'Core update PostgreSQL archive/restore unit contract',
-     'command': 'python3 scripts/pr-check-runner.py execute --check coreupdate-package-tests --repository .'},
-]
-
 RUNTIME_PROVIDER_CHECKS = [
     {'id': 'runtime-provider-package-tests', 'owner': 'runtime and provider packages',
      'command': 'go test ./internal/runtime/... ./internal/health ./internal/providers/runtime/podman -count=1'},
@@ -2004,19 +1999,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             if not path.endswith('_test.go'):
                 require(CODE_CHECKS + CLI_CHECKS)
                 selected.update(('atomic/docker/lifecycle', 'atomic/podman/lifecycle'))
-        elif path.startswith('internal/coreupdate/') and path.endswith('.go'):
-            # Card 0430-011: the Core update PostgreSQL archive/restore unit
-            # contract (basebackup marker verification and the physical restore
-            # safety paths) is ordinary package code. Run the whole package so a
-            # change here can never pass PR Selected Checks without executing
-            # those tests. Test-only changes stay package-only; a real source
-            # mutation also keeps the CLI consumers and both lifecycle runtimes
-            # that realize the backup/restore primitives.
-            area = 'coreupdate-package'
-            require(COREUPDATE_PACKAGE_CHECKS)
-            if not path.endswith('_test.go'):
-                require(CODE_CHECKS + CLI_CHECKS)
-                selected.update(('atomic/docker/lifecycle', 'atomic/podman/lifecycle'))
         elif path in ('internal/runtime/service_stop.go',
                       'internal/runtime/service_stop_test.go'):
             # Podman selected-stop name planning is runtime-specific: its native
@@ -3517,27 +3499,12 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # only to otherwise-unowned product sources that reached one of
             # the planner's generic catch-alls; it never overrides a catalog
             # row or a path-specific impact rule.
-            initially_covered, initially_unowned = _coverage_module().resolve_covered_gates(
+            _, initially_unowned = _coverage_module().resolve_covered_gates(
                 paths, coverage, statuses)
             initial_source_unowned = _coverage_module().runtime_unowned(initially_unowned)
-            # Card 0430-011: the Core update package now owns an explicit
-            # package-test route (coreupdate-package-tests) for every ordinary
-            # internal/coreupdate/**.go source that has no other trusted owner,
-            # so those sources are no longer "otherwise unowned". Keep them out
-            # of the generic package fallback exactly like the reviewed
-            # version-plan pair above: the explicit route, not the catch-all, is
-            # their owner. A source that already has a catalog owner or a
-            # candidate additive route (for example the reviewed
-            # ha_spilo_compose.go data-capabilities route) keeps that route and
-            # is never re-routed here.
-            coreupdate_routed = {
-                path for path in initial_source_unowned
-                if path.startswith('internal/coreupdate/') and path.endswith('.go')
-                and path not in set(initially_covered)
-            }
             auto_sources = {
                 path for path in initial_source_unowned
-                if path not in coreupdate_routed and auto_package_source(
+                if auto_package_source(
                     path, status=changed_statuses.get(path),
                     target_base_sha=diff.get('target_base_sha'),
                     candidate_sha=diff.get('head_sha'),
@@ -3697,11 +3664,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                              and p.endswith('_test.go') and p not in source_unowned}
             # The verified catalog owns runtime routing. The workflow discovers
             # ordinary Go tests by package. Preserve unrelated diff/catalog errors.
-            # Card 0430-011: the explicit coreupdate-package route owns ordinary
-            # internal/coreupdate/**.go sources, so they count as resolved for
-            # package-validation purposes even though the catalog does not list
-            # them.
-            resolved_paths = mapped | package_tests | auto_sources | coreupdate_routed
+            resolved_paths = mapped | package_tests | auto_sources
             legacy_path_reasons = {'unknown impact for ' + path for path in resolved_paths}
             # Candidate-added CLI sources are not cleared by the legacy generic
             # mapped-path rule. They require the exact reason-scoped approval
@@ -3859,15 +3822,10 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             unowned = [p for p in unowned
                        if p not in package_tests and p not in auto_sources
                        and p not in admitted_sources]
-            # Card 0430-011: the explicit coreupdate-package route owns ordinary
-            # internal/coreupdate/**.go sources that have no other trusted owner,
-            # so they are not "uncataloged" for this fail-loud guard. Sources
-            # with a catalog owner or an additive candidate route are unaffected.
-            guard_unowned = [p for p in source_unowned if p not in coreupdate_routed]
-            if guard_unowned:
+            if source_unowned:
                 raise ValueError(
                     'invalid trusted PR gate coverage catalog: '
-                    + _coverage_module().unresolved_source_error(guard_unowned))
+                    + _coverage_module().unresolved_source_error(source_unowned))
             # Fail-loud for a declared source row that still selects a gate by
             # longest-prefix absorption while its declared file is absent from
             # the candidate tree: the row maps a missing/typo'd path into a
@@ -4028,8 +3986,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     runtime_unowned = [path for path in unowned
                                        if path not in ci_routed
                                        and path not in docs_with_existing_checks
-                                       and path not in dependencies_with_existing_checks
-                                       and path not in coreupdate_routed]
+                                       and path not in dependencies_with_existing_checks]
                     if legacy_selected and runtime_unowned:
                         result['coverage_status'] = 'unresolved'
                         result['broad_required'] = True
