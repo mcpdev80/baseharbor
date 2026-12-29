@@ -7054,22 +7054,6 @@
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
       ]
-    },
-    {
-      "id": "source.internal_targetsession_stream_wire_go",
-      "path": "internal/targetsession/stream_wire.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_targetsession_wire_go",
-      "path": "internal/targetsession/wire.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
     }
   ]
 }

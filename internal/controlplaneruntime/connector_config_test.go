@@ -1060,11 +1060,3 @@ func boundaryTestReadRecord(r net.Conn, record string, destination any) error {
 	}
 	return json.Unmarshal(data, destination)
 }
-
-// TestConnectorTransportActiveStreamPreservationDuringPeerCancellation proves
-// that a session with an already active, running stream (dispatch) is preserved
-// when another peer on the same listener is cancelled. Two sessions A and B are
-// admitted. B starts a long-running dispatch. A starts a dispatch that will be
-// cancelled. Before A's cancellation completes, B's dispatch is still active.
-// The test proves that B's running stream completes successfully despite A's
-// concurrent cancellation.
