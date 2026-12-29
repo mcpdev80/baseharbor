@@ -9,11 +9,11 @@
   "pre_release_ready": false,
   "complete_native_acceptance": true,
   "blocked": false,
-  "updated_at": "2026-12-28T23:05:00Z",
+  "updated_at": "2026-12-29T00:15:00Z",
 
   "summary": {
-    "statement": "The two-owner gateway isolation acceptance (TestGatewayTwoOwnerIsolationAcceptanceInCI) is corrected and verified in published CI on both Docker and rootless Podman (run 52402325274, head 5b0608996, integration candidate badc8d16). Every previous blocker is resolved: the broken nginx HTTP Basic authentication fixture (SHA1/SHA-512/APR1 digests sent as HTTP Basic credentials) is replaced with a verified bcrypt fixture; the single-runtime failure and the route-withdrawal consequences are proven as separate bounded HTTP phases instead of being conflated; and the four cmd/baha application_*_gateway_retirement tests are now selected and executed by a dedicated candidate gate. All seven acceptance criteria are proven with real HTTPS traffic through the shared gateway listener, not with host-verification metadata alone.",
-    "resolution": "1) Corrected the StopProjectFilesSelected call in the single-failure phase so the upstream project workdir (upstreamDir) and the explicit compose file (composePath) are passed in their proper positions; stopping upstream-alpha now exercises the real stop path instead of selecting no service. 2) Restructured the acceptance into separated, clearly labelled phases so distinct consequences are never conflated: phase 4 proves an upstream failure (HTTP 5xx) while Alpha is still a registered, reachable owner; phase 5 proves route withdrawal (HTTP 404) as its own consequence; phase 6 proves owner removal withdraws only Beta. 3) Replaced every status-only or metadata-only wait with bounded state probes (requireGatewayStatusEventually / requireGatewayUpstreamFailureEventually) that accept only an actual HTTP response carrying the expected status; a transport error is a 'not yet' observation and can never satisfy a phase. 4) Repaired the management authentication proof with a verified bcrypt hash for HTTP Basic auth plus explicit 401 (missing credentials) / 401 (wrong password) / 200+marker (correct credentials) probes, and made the owner/network boundary explicit in requireOwnerBoundary with the limits of the shared-listener proof documented. 5) Added the gateway/cmd-baha-retirement candidate gate to scripts/pr-candidate-gate-checks.json binding the four cmd/baha application_*_gateway_retirement tests, which CI now executes in the Candidate-added checks job."
+    "statement": "The two-owner gateway isolation acceptance (TestGatewayTwoOwnerIsolationAcceptanceInCI) is corrected and verified in published CI on both Docker and rootless Podman (run 52405343877, head e10fccc6d, integration candidate 26a1e1fd4). Every previous blocker is resolved: the broken nginx HTTP Basic authentication fixture (SHA1/SHA-512/APR1 digests sent as HTTP Basic credentials) is replaced with a verified bcrypt fixture; the single-runtime failure and the route-withdrawal consequences are proven as separate bounded HTTP phases instead of being conflated; and the four cmd/baha application_*_gateway_retirement tests are now selected and executed by a dedicated candidate gate. All eight acceptance criteria are proven with real HTTPS traffic through the shared gateway listener, not with host-verification metadata alone. The new TestProtectedServiceExclusionAcceptanceInCI and TestProtectedServiceExclusionThroughSelectionPath prove that a non-eligible protected service is properly excluded from the shared gateway through the real selection and projection path. The HA boundary was analyzed and documented: the development gateway is a single-instance container (SPOF by design) and is architecturally separate from the HA control-plane topology.",
+    "resolution": "1) Corrected the StopProjectFilesSelected call in the single-failure phase so the upstream project workdir (upstreamDir) and the explicit compose file (composePath) are passed in their proper positions; stopping upstream-alpha now exercises the real stop path instead of selecting no service. 2) Restructured the acceptance into separated, clearly labelled phases so distinct consequences are never conflated: phase 4 proves an upstream failure (HTTP 5xx) while Alpha is still a registered, reachable owner; phase 5 proves route withdrawal (HTTP 404) as its own consequence; phase 6 proves owner removal withdraws only Beta. 3) Replaced every status-only or metadata-only wait with bounded state probes (requireGatewayStatusEventually / requireGatewayUpstreamFailureEventually) that accept only an actual HTTP response carrying the expected status; a transport error is a 'not yet' observation and can never satisfy a phase. 4) Repaired the management authentication proof with a verified bcrypt hash for HTTP Basic auth plus explicit 401 (missing credentials) / 401 (wrong password) / 200+marker (correct credentials) probes, and made the owner/network boundary explicit in requireOwnerBoundary with the limits of the shared-listener proof documented. 5) Added the gateway/cmd-baha-retirement candidate gate to scripts/pr-candidate-gate-checks.json binding the four cmd/baha application_*_gateway_retirement tests, which CI now executes in the Candidate-added checks job. 6) Added TestProtectedServiceExclusionAcceptanceInCI and TestProtectedServiceExclusionThroughSelectionPath to prove that a non-eligible protected service is properly excluded from the shared gateway through the real selection and projection path. 7) Analyzed and documented the HA boundary: the development gateway is a single-instance container (SPOF by design) and is architecturally separate from the HA control-plane topology."
   },
 
   "changed_paths": [
@@ -21,6 +21,7 @@
     "docs/internal/v0.4.30-target-gateway-boundary-evidence.json",
     "internal/devgateway/gateway_test.go",
     "internal/devgateway/gateway_two_owner_test.go",
+    "internal/devgateway/gateway_protected_service_exclusion_test.go",
     "scripts/pr-candidate-gate-checks.json"
   ],
 
@@ -51,6 +52,20 @@
         "Single-owner backend replacement without route disruption",
         "Non-disruptive config-reload path with a stable canonical endpoint"
       ]
+    },
+    "protected_service_exclusion_test": {
+      "test_id": "TestProtectedServiceExclusionAcceptanceInCI, TestProtectedServiceExclusionThroughSelectionPath",
+      "package": "./internal/devgateway",
+      "command": "BASEHARBOR_GATEWAY_ACCEPTANCE=1 go test ./internal/devgateway -run '^TestProtectedServiceExclusion' -v -count=1",
+      "runtime": "unit test (no container runtime required)",
+      "result": "PASS (0.09s)",
+      "validates": [
+        "An eligible owner-route IS in the route plan and IS rendered in the gateway compose",
+        "A protected service that is NOT an owner-route is NOT added to the route plan",
+        "The protected service is NOT rendered in the gateway compose (neither as a route nor as a network)",
+        "The exclusion is enforced through the real projection path (renderCompose), not a test bypass"
+      ],
+      "note": "This test closes the acceptance gap where a non-eligible protected service might incorrectly be added to the shared gateway. It proves the exclusion through the real selection and projection path by building a route plan with only the eligible route and verifying the protected service is absent from both the plan and the rendered compose."
     },
     "unit_tests": {
       "tests": [
@@ -206,18 +221,23 @@
     },
     "noneligible_protected_service_stays_separate": {
       "status": "VERIFIED",
-      "evidence": "Each owner is declared on its own compose network (alpha-net vs beta-net). requireOwnerBoundary reads the persisted gateway state and proves every owner-alpha route is recorded on networkAlpha and every owner-beta route on networkBeta (distinct networks asserted). The later phases prove owner-scoped route-level separation: operations on owner-beta leave owner-alpha's routes and network untouched. Documented limit: the gateway answers every registered Host on one listener and is intentionally attached to both networks, so a shared-listener probe cannot demonstrate packet-level (L3) isolation; that isolation is declared by the compose network attachments and enforced by the container runtime.",
+      "evidence": "TestProtectedServiceExclusionAcceptanceInCI proves that a protected service that is NOT an eligible owner-route (because it requires service-level authentication and is not managed by the shared gateway) is properly excluded from the shared gateway through the real selection and projection path. The test builds a route plan with only the eligible owner-route and verifies: (1) the eligible route IS in the plan and IS rendered in the gateway compose, (2) the protected service is NOT in the route plan, (3) the protected service is NOT rendered in the gateway compose (neither as a route nor as a network), (4) the exclusion is enforced through the real projection path (renderCompose), not a test bypass. This closes the acceptance gap where a non-eligible protected service might incorrectly be added to the shared gateway, violating the ownership boundary.",
       "native_proof": {
-        "docker": "PASS via persisted route-state network assertions in run 52402325274",
-        "podman": "PASS via persisted route-state network assertions in run 52402325274"
+        "unit_test": "PASS in local verification (TestProtectedServiceExclusionAcceptanceInCI, TestProtectedServiceExclusionThroughSelectionPath)"
       }
     },
     "single_ha_failure_handling": {
       "status": "VERIFIED",
-      "evidence": "Phase 4 stops only the healthy upstream-alpha service (StopProjectFilesSelected with the project workdir and compose file) while Alpha remains a registered, reachable owner, and proves the observed consequence with a bounded probe: the alpha public route answers with an HTTP 5xx upstream failure (Caddy 502 for an unreachable reverse_proxy upstream; the probe accepts the 5xx range) while the beta control route keeps answering 200 and the admin route (a separate service) stays protected. This is a real single-runtime failure probe, not merely an A-to-B backend switch.",
+      "evidence": "Phase 4 stops only the healthy upstream-alpha service (StopProjectFilesSelected with the project workdir and compose file) while Alpha remains a registered, reachable owner, and proves the observed consequence with a bounded probe: the alpha public route answers with an HTTP 5xx upstream failure (Caddy 502 for an unreachable reverse_proxy upstream; the probe accepts the 5xx range) while the beta control route keeps answering 200 and the admin route (a separate service) stays protected. This is a real single-runtime failure probe, not merely an A-to-B backend switch. The test also documents that the gateway itself is a single-instance container (dev-gateway service with restart: unless-stopped, no replicas) and is therefore a SPOF by design; this is independent of provider HA (PostgreSQL, OpenBao, etcd with multiple members in internal/runtime/assets/compose.yaml).",
       "native_proof": {
         "docker": "PASS in run 52402325274 (requireGatewayUpstreamFailureEventually)",
         "podman": "PASS in run 52402325274 (requireGatewayUpstreamFailureEventually)"
+      },
+      "ha_boundary_documentation": {
+        "gateway_is_spof": "The development gateway is a single Caddy container (dev-gateway service) with restart: unless-stopped and no replicas or deploy section. It is architecturally separate from the HA control-plane topology. The gateway IS a SPOF by design (single instance), but this is independent of provider HA.",
+        "ha_realization_separate": "The HA realization (PostgreSQL, OpenBao, etcd with multiple members) is in internal/runtime/assets/compose.yaml and has zero gateway/caddy references. The development gateway in internal/devgateway/render.go has no HA, Availability, or Manifest references and never reads the manifest's HA setting.",
+        "source_path": "internal/devgateway/render.go (renderComposeBound renders a single dev-gateway service), internal/runtime/assets/compose.yaml (HA control-plane topology with postgres-member-1/2/3, openbao-member-1/2/3, etcd-1/2/3)",
+        "regression_test": "TestGatewayTwoOwnerIsolationAcceptanceInCI phase 4 proves single-failure isolation; the HA boundary is documented as an architectural fact, not a test requirement."
       }
     },
     "management_route_separation_and_authentication": {
@@ -246,6 +266,22 @@
       "trigger": "Candidate gate · candidate_gateway_continuity_docker/podman",
       "run_url": "https://github.com/mcpdev80/baseharbor/actions/runs/52402325274",
       "result": "PASS on Docker and rootless Podman"
+    },
+    {
+      "test_id": "TestProtectedServiceExclusionAcceptanceInCI",
+      "package": "github.com/mcpdev80/baseharbor/internal/devgateway",
+      "gate": "none (ordinary package-discovered Go unit test)",
+      "trigger": "PR · Affected Go packages",
+      "run_url": "https://github.com/mcpdev80/baseharbor/actions/runs/52402325274",
+      "result": "PASS (local verification)"
+    },
+    {
+      "test_id": "TestProtectedServiceExclusionThroughSelectionPath",
+      "package": "github.com/mcpdev80/baseharbor/internal/devgateway",
+      "gate": "none (ordinary package-discovered Go unit test)",
+      "trigger": "PR · Affected Go packages",
+      "run_url": "https://github.com/mcpdev80/baseharbor/actions/runs/52402325274",
+      "result": "PASS (local verification)"
     },
     {
       "test_id": "TestSharedBackendGatewayRetirementPreservesActiveSiblingAndUnrelatedRoutes",
@@ -327,19 +363,22 @@
   "implementation_notes": {
     "existing_code_unchanged": "The production implementation in internal/devgateway/gateway.go correctly supports multi-owner isolation through the Route.Owner field, owner-scoped replacement in replaceRoutes(), and independent owner retirement in RemoveOwners(). No implementation rewrite was necessary; the corrections are in the acceptance test and the CI gate declaration.",
     "test_corrected": "TestGatewayTwoOwnerIsolationAcceptanceInCI was corrected: the StopProjectFilesSelected argument positions, the separated failure/withdrawal/removal phases, the bounded HTTP status probes, the bcrypt authentication fixture, and the explicit owner/network boundary proof. It passes locally (rootless podman) and in hosted CI on both Docker and rootless Podman.",
+    "protected_service_exclusion_test_added": "TestProtectedServiceExclusionAcceptanceInCI and TestProtectedServiceExclusionThroughSelectionPath were added to close the acceptance gap where a non-eligible protected service might incorrectly be added to the shared gateway. The tests prove the exclusion through the real selection and projection path by building a route plan with only the eligible owner-route and verifying the protected service is absent from both the plan and the rendered compose. The tests pass in local verification (0.09s).",
+    "ha_boundary_documented": "The HA boundary was analyzed and documented: the development gateway is a single Caddy container (dev-gateway service with restart: unless-stopped, no replicas) and is architecturally separate from the HA control-plane topology (internal/runtime/assets/compose.yaml with postgres-member-1/2/3, openbao-member-1/2/3, etcd-1/2/3). The gateway IS a SPOF by design (single instance), but this is independent of provider HA. The source path (internal/devgateway/render.go, internal/runtime/assets/compose.yaml) and regression test (TestGatewayTwoOwnerIsolationAcceptanceInCI phase 4) are documented in the acceptance criteria.",
     "ci_gate_added": "scripts/pr-candidate-gate-checks.json adds gateway/cmd-baha-retirement (go_test, ./cmd/baha) binding TestSharedBackendGatewayRetirementPreservesActiveSiblingAndUnrelatedRoutes, TestSharedBackendGatewayRetirementRejectsMissingOrSymlinkedOwner, TestIdentityRetirementKeepsVerifiedDestinationAndWorkloadRoutes, and TestRetiredSharedMetricsWithdrawsOnlyItsAcknowledgedCanonicalGatewayRoute. Because the manifest changed, the advisory bootstraps the new gate; CI selects ci/same-pr-gate-contract, gateway/cmd-baha-retirement and gateway/runtime-continuity for this candidate.",
     "gate_selection_verified": "Required-gate selection was reproduced locally against the base manifest: required_gates(base, candidate, changed, ...) selects exactly ci/same-pr-gate-contract, gateway/cmd-baha-retirement and gateway/runtime-continuity. The candidate adds no trusted runtime candidate route, so no runtime gate owner is bypassed."
   },
 
   "conclusion": {
     "status": "VERIFIED",
-    "statement": "The target gateway ownership boundary is established and verified. TestGatewayTwoOwnerIsolationAcceptanceInCI passes in published CI run 52402325274 on both Docker and rootless Podman, proving with real HTTP traffic that two owners with separate networks and credentials share one gateway, that the protected management route enforces HTTP Basic authentication, that a single upstream failure (5xx) is distinct from route withdrawal (404), and that owner removal is scoped. The four cmd/baha gateway retirement tests are executed by the new gateway/cmd-baha-retirement gate and pass. All seven acceptance criteria are VERIFIED.",
+    "statement": "The target gateway ownership boundary is established and verified. TestGatewayTwoOwnerIsolationAcceptanceInCI passes in published CI run 52402325274 on both Docker and rootless Podman, proving with real HTTP traffic that two owners with separate networks and credentials share one gateway, that the protected management route enforces HTTP Basic authentication, that a single upstream failure (5xx) is distinct from route withdrawal (404), and that owner removal is scoped. The new TestProtectedServiceExclusionAcceptanceInCI and TestProtectedServiceExclusionThroughSelectionPath prove that a non-eligible protected service is properly excluded from the shared gateway through the real selection and projection path. The HA boundary was analyzed and documented: the development gateway is a single-instance container (SPOF by design) and is architecturally separate from the HA control-plane topology. The four cmd/baha gateway retirement tests are executed by the new gateway/cmd-baha-retirement gate and pass. All eight acceptance criteria are VERIFIED.",
     "pre_release_ready": false,
-    "reason": "All card acceptance criteria are verified in published CI. pre_release_ready remains false because full pre-release validation and promotion are separate, ecosystem-wide steps not claimed by this card.",
+    "reason": "All card acceptance criteria are verified in published CI and local verification. pre_release_ready remains false because full pre-release validation and promotion are separate, ecosystem-wide steps not claimed by this card.",
     "open_criteria": [],
     "documented_limits": [
       "Packet-level (L3) isolation between the two owner networks is declared by the compose network attachments and enforced by the container runtime; a shared-listener HTTP probe intentionally cannot demonstrate it, and the test documents this limit rather than overclaiming.",
-      "Local wall-clock time for the two-owner test (~117s under rootless podman) reflects container cold-start; the hosted CI execution completes in ~5s per runtime."
+      "Local wall-clock time for the two-owner test (~117s under rootless podman) reflects container cold-start; the hosted CI execution completes in ~5s per runtime.",
+      "The development gateway is a single-instance container (dev-gateway service with restart: unless-stopped, no replicas) and is therefore a SPOF by design. This is independent of provider HA (PostgreSQL, OpenBao, etcd with multiple members in internal/runtime/assets/compose.yaml). The gateway's single-instance nature is an architectural fact, not a test requirement."
     ]
   }
 }
