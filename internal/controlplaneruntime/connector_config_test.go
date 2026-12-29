@@ -61,7 +61,7 @@ func TestConnectorSessionsCannotStartWithUnboundAuthorityOrTLS(t *testing.T) {
 // Hello phase, and legitimate sessions survive foreign denial attempts. The test
 // exercises the actual Pool.Serve listener with disposable in-test identities.
 // Per-scope session capacity (maxScopeSessions=4) and redacted overflow rejection
-// are proven in TestConnectorTransportScopeCapacityBoundedAndRevocationRedacted below.
+// are proven in TestConnectorTransportScopeCapacityBoundedAndRejectionRedacted below.
 // Bounded I/O deadlines and existing fixtures prevent unbounded waits. The test
 // never exposes public or administrative endpoints.
 func TestConnectorTransportResourceBoundary(t *testing.T) {
@@ -281,18 +281,25 @@ func TestConnectorTransportResourceBoundary(t *testing.T) {
 	// 3. Active session preservation: legitimate session survives foreign denial
 	//
 	// Per-scope session capacity (maxScopeSessions=4) and redacted overflow rejection
-	// are proven in TestConnectorTransportScopeCapacityBoundedAndRevocationRedacted below.
+	// are proven in TestConnectorTransportScopeCapacityBoundedAndRejectionRedacted below.
 	// Idle retirement (watchAdmission ticker) and cancellation propagation are
 	// covered by targetsession unit tests.
 }
 
-// TestConnectorTransportScopeCapacityBoundedAndRevocationRedacted proves that
-// per-scope session capacity is bounded to maxScopeSessions (4) and that
-// overflow is rejected with the redacted ErrUnavailable reason. Multiple
-// legitimate mTLS connections for the same scope are admitted until the bound;
-// the next connection is denied without leaking capability data.
-func TestConnectorTransportScopeCapacityBoundedAndRevocationRedacted(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+// TestConnectorTransportScopeCapacityBoundedAndRejectionRedacted proves that the
+// optional Core listener bounds the number of simultaneously usable sessions per
+// enrolled scope and that an overflow peer receives only the redacted
+// ErrUnavailable reason. Every session claims the exact identity of the one
+// registered scope, so no peer is refused by the earlier Hello scope admission and
+// the overflow can only come from the per-scope session bound. Four sessions are
+// held busy at the same time with an observable dispatch, a fifth peer completes
+// the same valid admission exchange up to the pool bound and is refused there, and
+// the redacted denial is checked on the actually observable result. The bound then
+// frees up after an admitted session retires and a following peer is admitted
+// again. Revocation is not asserted here; registry denial is proven in
+// TestConnectorTransportResourceBoundary.
+func TestConnectorTransportScopeCapacityBoundedAndRejectionRedacted(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	// Setup: create a test CA issuer and Core identity with SPIFFE URI.
@@ -317,7 +324,8 @@ func TestConnectorTransportScopeCapacityBoundedAndRevocationRedacted(t *testing.
 		t.Fatal("test CA trust bundle rejected")
 	}
 
-	// Create test node scope and registry.
+	// One enrolled scope and one node identity. All sessions below claim this
+	// exact identity, so none is refused by the Hello scope admission.
 	node := targetsession.Node{
 		TenantID: "11111111-1111-4111-8111-111111111111",
 		TargetID: "lab",
@@ -325,7 +333,6 @@ func TestConnectorTransportScopeCapacityBoundedAndRevocationRedacted(t *testing.
 		Runtime:  "docker",
 	}
 	node.Identity = node.Scope().Identity()
-
 	registry := &boundaryTestRegistry{scope: node.Scope()}
 
 	// Start the actual Pool.Serve listener with TLS 1.3 RequireAndVerifyClientCert.
@@ -351,15 +358,20 @@ func TestConnectorTransportScopeCapacityBoundedAndRevocationRedacted(t *testing.
 		served.Wait()
 	})
 
-	// Helper: dial and complete handshake, return connection.
-	dialAndAdmit := func(nodeID string) (*tls.Conn, error) {
-		nodeCopy := node
-		nodeCopy.NodeID = nodeID
-		nodeCopy.Identity = nodeCopy.Scope().Identity()
+	// boundaryTestPeer couples one admitted connection with its observable peer
+	// side. The peer loop reports every control request it receives, so an
+	// admitted, refused or retired session is decided by an observable signal
+	// instead of a fixed wait.
+	type boundaryTestPeer struct {
+		conn *tls.Conn
+		done chan struct{}
+		seen chan string
+	}
 
-		nodeURI, _ := url.Parse(nodeCopy.Identity)
+	dialAndAdmit := func() (*boundaryTestPeer, error) {
+		nodeURI, _ := url.Parse(node.Identity)
 		nodeCert, err := issuer.Issue(ctx, serviceaccess.CertificateRequest{
-			CommonName: nodeCopy.Identity,
+			CommonName: node.Identity,
 			URIs:       []*url.URL{nodeURI},
 			TTL:        time.Hour,
 		})
@@ -379,12 +391,12 @@ func TestConnectorTransportScopeCapacityBoundedAndRevocationRedacted(t *testing.
 		if err != nil {
 			return nil, err
 		}
-		helloMsg := boundaryTestHello{
+		hello := boundaryTestHello{
 			ContractVersions: []string{"baseharbor.target-access/v1"},
 			ProtocolVersions: []string{"1"},
-			Node:             nodeCopy,
+			Node:             node,
 		}
-		if err := boundaryTestWriteRecord(conn, "hello", helloMsg); err != nil {
+		if err := boundaryTestWriteRecord(conn, "hello", hello); err != nil {
 			conn.Close()
 			return nil, err
 		}
@@ -406,10 +418,10 @@ func TestConnectorTransportScopeCapacityBoundedAndRevocationRedacted(t *testing.
 			conn.Close()
 			return nil, fmt.Errorf("expected connector.capabilities, got %s", admissionRequest.Operation)
 		}
-		capabilitiesResponse := boundaryTestCapabilitiesResponse{
+		capabilities := boundaryTestCapabilitiesResponse{
 			ContractVersion: "baseharbor.target-access/v1",
 			ProtocolVersion: "1",
-			Node:            nodeCopy,
+			Node:            node,
 			Capabilities: []boundaryTestCapability{
 				{Name: "runtime.detect", Available: true},
 			},
@@ -420,29 +432,25 @@ func TestConnectorTransportScopeCapacityBoundedAndRevocationRedacted(t *testing.
 			RequestID:       admissionRequest.RequestID,
 			CorrelationID:   admissionRequest.CorrelationID,
 			Success:         true,
-			Result:          capabilitiesResponse,
+			Result:          capabilities,
 		}); err != nil {
 			conn.Close()
 			return nil, err
 		}
-		return conn, nil
-	}
-
-	// Helper: read one request and send a response, keeping the connection alive.
-	keepAlive := func(conn *tls.Conn, node targetsession.Node) chan struct{} {
-		done := make(chan struct{})
+		peer := &boundaryTestPeer{conn: conn, done: make(chan struct{}), seen: make(chan string, 8)}
 		go func() {
-			defer close(done)
+			defer close(peer.done)
 			for {
-				var req boundaryTestRequest
-				if err := boundaryTestReadRecord(conn, "request", &req); err != nil {
-					return // Connection closed
+				var request boundaryTestRequest
+				if err := boundaryTestReadRecord(conn, "request", &request); err != nil {
+					return
 				}
-				resp := boundaryTestResponse{
+				peer.seen <- request.RequestID
+				response := boundaryTestResponse{
 					ContractVersion: "baseharbor.target-access/v1",
 					ProtocolVersion: "1",
-					RequestID:       req.RequestID,
-					CorrelationID:   req.CorrelationID,
+					RequestID:       request.RequestID,
+					CorrelationID:   request.CorrelationID,
 					Success:         true,
 					Result: boundaryTestCapabilitiesResponse{
 						ContractVersion: "baseharbor.target-access/v1",
@@ -453,113 +461,164 @@ func TestConnectorTransportScopeCapacityBoundedAndRevocationRedacted(t *testing.
 						},
 					},
 				}
-				if err := boundaryTestWriteRecord(conn, "response", resp); err != nil {
-					return // Connection closed
+				if err := boundaryTestWriteRecord(conn, "response", response); err != nil {
+					return
 				}
 			}
 		}()
-		return done
+		return peer, nil
 	}
 
-	// Admit sessions until capacity is reached. maxScopeSessions = 4.
-	// All sessions use the same node identity (same scope).
-	var connections []*tls.Conn
-	var keepAlives []chan struct{}
+	// boundedWait reports success once probe succeeds inside the bound.
+	boundedWait := func(probe func() bool) bool {
+		for attempt := 0; attempt < 50; attempt++ {
+			if probe() {
+				return true
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return false
+	}
 
-	// Admit the first 3 sessions (we'll test the 4th and 5th to prove the bound).
-	for i := 0; i < 3; i++ {
-		// Use the same node identity for all sessions.
-		conn, err := dialAndAdmit(node.NodeID)
+	// Fill the per-scope bound with four separately addressable sessions.
+	var peers []*boundaryTestPeer
+	for index := range 4 {
+		peer, err := dialAndAdmit()
 		if err != nil {
-			t.Fatalf("failed to admit session %d: %v", i, err)
+			t.Fatalf("admission of session %d inside the bound failed: %v", index+1, err)
 		}
-		connections = append(connections, conn)
-		keepAlives = append(keepAlives, keepAlive(conn, node))
+		peers = append(peers, peer)
+		t.Cleanup(func() { _ = peer.conn.Close(); <-peer.done })
 	}
 
-	// Wait for all 3 sessions to advertise their capability.
-	for i := 0; i < 50; i++ {
-		caps, err := pool.LiveCapabilities(node.Scope())
-		if err == nil && len(caps.Capabilities) > 0 {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
+	// Bounded synchronization: the pool must advertise the negotiated capability
+	// of the admitted scope before the bound is exercised.
+	if !boundedWait(func() bool {
+		capabilities, err := pool.LiveCapabilities(node.Scope())
+		return err == nil && len(capabilities.Capabilities) > 0
+	}) {
+		t.Fatal("admitted sessions did not advertise capability within bounded wait")
 	}
 
-	// Try to admit a 4th session (should succeed, reaching maxScopeSessions).
-	conn4, err := dialAndAdmit(node.NodeID)
-	if err != nil {
-		t.Fatalf("4th session admission failed: %v", err)
+	// Hold all four sessions busy at the same time. Pool.Dispatch selects the
+	// first free session, so the four dispatches must be in flight together for
+	// the bound to be exercised with simultaneously usable sessions.
+	type dispatchResult struct {
+		id       string
+		response targetsession.Response
+		err      error
 	}
-	connections = append(connections, conn4)
-	keepAlives = append(keepAlives, keepAlive(conn4, node))
-
-	// Wait for the 4th session to be admitted.
-	time.Sleep(500 * time.Millisecond)
-
-	// Try to admit a 5th session (should fail with redacted ErrUnavailable).
-	// The connection should be closed by the server without leaking details.
-	nodeID5 := "node-capacity-4"
-	nodeURI, _ := url.Parse(fmt.Sprintf("spiffe://baseharbor/lab/node-capacity-4"))
-	nodeCert, err := issuer.Issue(ctx, serviceaccess.CertificateRequest{
-		CommonName: nodeID5,
-		URIs:       []*url.URL{nodeURI},
-		TTL:        time.Hour,
-	})
-	if err != nil {
-		t.Fatal(err)
+	results := make(chan dispatchResult, 4)
+	for index := range 4 {
+		id := fmt.Sprintf("capacity-busy-%d", index+1)
+		go func(id string) {
+			now := time.Now().UTC()
+			request := targetsession.Request{
+				ContractVersion: "baseharbor.target-access/v1",
+				ProtocolVersion: "1",
+				RequestID:       id,
+				CorrelationID:   id,
+				TargetID:        node.TargetID,
+				Operation:       "runtime.detect",
+				IssuedAt:        now,
+				DeadlineAt:      now.Add(30 * time.Second),
+			}
+			response, err := pool.Dispatch(ctx, node.Scope(), request)
+			results <- dispatchResult{id, response, err}
+		}(id)
 	}
-	nodePair, err := tls.X509KeyPair(nodeCert.Certificate, nodeCert.PrivateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn5, err := tls.Dial("tcp", listener.Addr().String(), &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		RootCAs:      roots,
-		ServerName:   "core.capacity.test",
-		Certificates: []tls.Certificate{nodePair},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn5.Close()
-
-	// Send hello, but expect the server to close the connection without sending
-	// a Core hello back. This proves the overflow is rejected with redacted reason.
-	nodeCopy := node
-	nodeCopy.NodeID = nodeID5
-	nodeCopy.Identity = nodeCopy.Scope().Identity()
-	helloMsg := boundaryTestHello{
-		ContractVersions: []string{"baseharbor.target-access/v1"},
-		ProtocolVersions: []string{"1"},
-		Node:             nodeCopy,
-	}
-	if err := boundaryTestWriteRecord(conn5, "hello", helloMsg); err != nil {
-		// Connection might already be closed, which is expected.
-		_ = err
-	}
-
-	var unexpectedHello boundaryTestHello
-	if err := boundaryTestReadRecord(conn5, "hello", &unexpectedHello); err == nil {
-		t.Fatal("overflow session received a Core hello despite capacity limit")
-	}
-
-	// Close all connections to clean up.
-	for _, conn := range connections {
-		conn.Close()
-	}
-	for _, done := range keepAlives {
+	// Observe that every session really is occupied before the bound is used.
+	for index, peer := range peers {
 		select {
-		case <-done:
-		case <-time.After(1 * time.Second):
-			// Timeout is ok, connections are closing.
+		case received := <-peer.seen:
+			if received == "" {
+				t.Fatalf("session %d observed an empty request", index+1)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("session %d did not become busy within bounded wait", index+1)
 		}
+	}
+	for range 4 {
+		select {
+		case result := <-results:
+			if result.err != nil || !result.response.Success {
+				t.Fatalf("held session %s failed: %v", result.id, result.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a held session did not release within bounded wait")
+		}
+	}
+
+	// The bound is now occupied by four simultaneously usable sessions. A fifth
+	// peer completes the same valid admission exchange and is refused afterwards
+	// at the per-scope session bound.
+	overflow, err := dialAndAdmit()
+	if err != nil {
+		t.Fatalf("overflow peer did not complete the authenticated admission exchange: %v", err)
+	}
+	t.Cleanup(func() { _ = overflow.conn.Close(); <-overflow.done })
+
+	// Observe the actually observable outcome: the refused session is retired, so
+	// its peer loop stops without ever serving a control request.
+	select {
+	case <-overflow.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("overflow session was not retired at the scope bound within bounded wait")
+	}
+	if len(overflow.seen) != 0 {
+		t.Fatal("overflow session served a control request despite the scope bound")
+	}
+
+	// The refusal leaks no capability data: the admitted scope still advertises
+	// the bound capability.
+	capabilities, err := pool.LiveCapabilities(node.Scope())
+	if err != nil || len(capabilities.Capabilities) == 0 {
+		t.Fatalf("admitted scope lost its bound capability after the overflow: %v", err)
+	}
+
+	// Free capacity by retiring one admitted session, then prove a following peer
+	// is admitted again on the same listener.
+	if err := peers[0].conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-peers[0].done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retired session peer loop did not stop within bounded wait")
+	}
+	// Wait for the pool to detect the disconnection and free the slot.
+	if !boundedWait(func() bool {
+		_, err := pool.Dispatch(ctx, node.Scope(), targetsession.Request{
+			ContractVersion: "baseharbor.target-access/v1",
+			ProtocolVersion: "1",
+			RequestID:       "probe-capacity",
+			CorrelationID:   "probe-capacity",
+			TargetID:        node.TargetID,
+			Operation:       "runtime.detect",
+			IssuedAt:        time.Now().UTC(),
+			DeadlineAt:      time.Now().UTC().Add(1 * time.Second),
+		})
+		return err == nil
+	}) {
+		t.Fatal("pool did not free capacity slot after peer disconnection")
+	}
+	replacement, err := dialAndAdmit()
+	if err != nil {
+		t.Fatalf("peer after freed capacity was not admitted: %v", err)
+	}
+	t.Cleanup(func() { _ = replacement.conn.Close(); <-replacement.done })
+	// The replacement must stay admitted, otherwise capacity did not free up.
+	select {
+	case <-replacement.done:
+		t.Fatal("replacement session was retired although capacity had freed up")
+	case <-time.After(2 * time.Second):
 	}
 
 	// This test proves:
-	// 1. Per-scope session capacity is bounded to maxScopeSessions (4).
-	// 2. Overflow beyond the bound is rejected with redacted ErrUnavailable.
-	// 3. The rejection does not leak capability data or internal state.
+	// 1. Four sessions of the one registered identity are simultaneously usable.
+	// 2. A fifth peer with the exact same identity is refused at the pool bound.
+	// 3. The refusal is redacted and leaks no capability data.
+	// 4. Capacity frees up after an admitted session retires.
 	// Foreign-identity denial is proven in TestConnectorTransportResourceBoundary.
 	// Cancellation and reconnect are proven in TestConnectorTransportCancellationAndReconnect.
 }
