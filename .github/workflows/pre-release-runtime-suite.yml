@@ -647,10 +647,14 @@ jobs:
             [ "$diff_status" -eq 1 ] || exit "$diff_status"
             logs_changed=true
           fi
-          # The Prometheus TLS access boundary test is part of the observability
-          # acceptance proof: a change to its source must re-run the follow-up.
-          # Same fail-closed diff contract as the renderer check above.
-          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- internal/metrics/topology_runtime_integration_test.go; then
+          # The Prometheus TLS access boundary test and the Prometheus HA follow-up
+          # are part of the observability acceptance proof: a change to their source
+          # must re-run the follow-up. Same fail-closed diff contract as the renderer
+          # check above.
+          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- \
+            internal/metrics/topology_runtime_integration_test.go \
+            internal/metrics/prometheus_ha_runtime_integration_test.go \
+            scripts/ci-observability-prometheus-follow-up.sh; then
             :
           else
             diff_status=$?
