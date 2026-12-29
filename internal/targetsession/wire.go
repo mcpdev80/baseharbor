@@ -95,11 +95,6 @@ func readRecord(reader io.Reader, record string, destination any) error {
 	return json.Unmarshal(data, destination)
 }
 
-// ReadRecord is the exported version for testing purposes.
-func ReadRecord(reader io.Reader, record string, destination any) error {
-	return readRecord(reader, record, destination)
-}
-
 func writeRecord(writer io.Writer, record string, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -123,9 +118,4 @@ func writeRecord(writer io.Writer, record string, value any) error {
 		}
 	}
 	return nil
-}
-
-// WriteRecord is the exported version for testing purposes.
-func WriteRecord(writer io.Writer, record string, value any) error {
-	return writeRecord(writer, record, value)
 }
