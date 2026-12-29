@@ -2,7 +2,9 @@ package logs
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
@@ -165,7 +168,10 @@ func UnregisterApplicationAt(ctx context.Context, runtime Runtime, issuer servic
 	if err := runtime.ConfigProject(ctx, p.Project, files.Compose, files.Env); err != nil {
 		return err
 	}
-	return runtime.UpProject(ctx, p.Project, files.Compose, files.Env)
+	if err := runtime.UpProject(ctx, p.Project, files.Compose, files.Env); err != nil {
+		return err
+	}
+	return reconcileLokiCollector(ctx, runtime, p, files)
 }
 
 func StopProvider(ctx context.Context, runtime Runtime, m application.Manifest) error {
@@ -472,4 +478,160 @@ func retainedLokiHA(files ProviderFiles, placement Placement) (bool, error) {
 		return true, nil
 	}
 	return false, errors.New("retained Loki topology has incomplete or ambiguous member inventory")
+}
+
+// Podman journald has no per-application published syslog port. A changed
+// collection graph can retain an identical container definition; starting the
+// project does not reload a live Alloy process. Reconcile only the actual
+// managed collector's loopback reload endpoint and record verified applied
+// config identity, never a project/member restart or a published control API.
+type lokiCollectorRuntime interface {
+	ListRuntimeContainers(context.Context) ([]bhruntime.RuntimeContainer, error)
+	ExecProject(context.Context, string, string, string, string, ...string) (string, error)
+}
+
+type lokiCollectorReceipt struct {
+	Version     int    `json:"version"`
+	Digest      string `json:"config_sha256"`
+	ContainerID string `json:"container_id"`
+}
+
+func reconcileLokiCollector(ctx context.Context, runtime Runtime, placement Placement, files ProviderFiles) error {
+	native, ok := runtime.(lokiCollectorRuntime)
+	if !ok {
+		return errors.New("managed Loki collector reload requires exact runtime inventory and service execution")
+	}
+	service := "alloy"
+	if placement.Scope == capability.ScopeApplication {
+		service = "baseharbor-internal-alloy"
+	}
+	containerID := func() (string, error) {
+		rows, err := native.ListRuntimeContainers(ctx)
+		if err != nil {
+			return "", err
+		}
+		id := ""
+		for _, row := range rows {
+			if row.Project != placement.Project || row.Service != service || !row.Running {
+				continue
+			}
+			if id != "" || row.ID == "" {
+				return "", errors.New("Loki collector running identity is ambiguous")
+			}
+			id = row.ID
+		}
+		if id == "" {
+			return "", errors.New("exact managed Loki collector is not running")
+		}
+		return id, nil
+	}
+	config, err := os.ReadFile(files.AlloyConfig)
+	if err != nil {
+		return err
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(config))
+	id, err := containerID()
+	if err != nil {
+		return err
+	}
+	verifyMounted := func() error {
+		out, err := native.ExecProject(ctx, placement.Project, files.Compose, files.Env, service, "sha256sum", "/etc/alloy/config.alloy")
+		if err != nil {
+			return fmt.Errorf("verify mounted Loki collector config: %w", err)
+		}
+		fields := strings.Fields(out)
+		if len(fields) != 2 || fields[0] != digest || fields[1] != "/etc/alloy/config.alloy" {
+			return errors.New("mounted Loki collector config does not match rendered digest")
+		}
+		return nil
+	}
+	if err := verifyMounted(); err != nil {
+		return err
+	}
+	path := filepath.Join(files.Dir, "collector-config-applied.json")
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+			return errors.New("Loki collector applied receipt requires protected regular state")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		var receipt lokiCollectorReceipt
+		if err := json.Unmarshal(data, &receipt); err != nil || receipt.Version != 1 || len(receipt.Digest) != 64 || receipt.ContainerID == "" {
+			return errors.New("invalid retained Loki collector applied receipt")
+		}
+		if receipt.Digest == digest && receipt.ContainerID == id {
+			return nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// The exact pinned Alloy image provides bash but not curl/wget. Send the
+	// documented POST through its own loopback listener. Only a failed TCP
+	// connect (no request delivered) may be retried while startup finishes.
+	const reload = `set -eu
+read -r mounted _ < <(sha256sum /etc/alloy/config.alloy)
+if [ "$mounted" != "$1" ]; then echo CONFIG_MISMATCH; exit 0; fi
+if ! { exec 3<>/dev/tcp/127.0.0.1/12345; } 2>/dev/null; then echo NOT_READY; exit 0; fi
+printf 'POST /-/reload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' >&3
+if ! IFS= read -r -t 5 status <&3; then echo UNKNOWN_RELOAD_RESPONSE; exit 0; fi
+printf '%s\n' "$status"`
+	reloadCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	for {
+		out, err := native.ExecProject(reloadCtx, placement.Project, files.Compose, files.Env, service, "/bin/bash", "-c", reload, "reload", digest)
+		if err != nil {
+			return fmt.Errorf("reload exact Loki collector: %w", err)
+		}
+		status := strings.TrimSpace(out)
+		if status == "NOT_READY" {
+			select {
+			case <-reloadCtx.Done():
+				return fmt.Errorf("Loki collector reload listener unavailable: %w", reloadCtx.Err())
+			case <-time.After(time.Second):
+				continue
+			}
+		}
+		parts := strings.Fields(status)
+		if len(parts) < 2 || (parts[0] != "HTTP/1.1" && parts[0] != "HTTP/1.0") || parts[1] != "200" {
+			return fmt.Errorf("Loki collector config reload not verified: %s", status)
+		}
+		break
+	}
+	if err := verifyMounted(); err != nil {
+		return err
+	}
+	current, err := os.ReadFile(files.AlloyConfig)
+	if err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(current)) != digest {
+		return errors.New("Loki collector rendered config changed during reload")
+	}
+	currentID, err := containerID()
+	if err != nil {
+		return err
+	}
+	if currentID != id {
+		return errors.New("Loki collector identity changed during reload")
+	}
+	data, err := json.Marshal(lokiCollectorReceipt{Version: 1, Digest: digest, ContainerID: id})
+	if err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(files.Dir, ".collector-applied-")
+	if err != nil {
+		return err
+	}
+	name := temp.Name()
+	defer os.Remove(name)
+	if _, err := temp.Write(append(data, '\n')); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }

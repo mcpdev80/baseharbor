@@ -235,6 +235,9 @@ func (r *runtimeLokiRealization) Apply(ctx context.Context) (LokiInstance, error
 	if err := r.startProvider(ctx, placement, files); err != nil {
 		return LokiInstance{}, err
 	}
+	if err := reconcileLokiCollector(ctx, r.runtime, placement, files); err != nil {
+		return LokiInstance{}, err
+	}
 	instance, err := r.instance(files)
 	if err != nil {
 		return LokiInstance{}, err

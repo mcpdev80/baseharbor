@@ -3,6 +3,7 @@ package logs
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -123,11 +124,46 @@ func TestApplicationRegistrationTeardownReadOnly(t *testing.T) {
 
 // Retained sibling unregister must validate complete real topology and external
 // storage before any registration or provider files can be changed.
-type retainedUnregisterRuntime struct{ config, up int }
+type retainedUnregisterRuntime struct {
+	config, up, reloads                                        int
+	project, compose, collectorID, reloadStatus, mountedDigest string
+}
 
-func (r *retainedUnregisterRuntime) ConfigProject(context.Context, string, string, string) error {
+func (r *retainedUnregisterRuntime) ConfigProject(_ context.Context, project, compose, _ string) error {
 	r.config++
+	r.project, r.compose = project, compose
 	return nil
+}
+func (r *retainedUnregisterRuntime) ListRuntimeContainers(context.Context) ([]bhruntime.RuntimeContainer, error) {
+	id := r.collectorID
+	if id == "" {
+		id = "native-collector-id"
+	}
+	return []bhruntime.RuntimeContainer{{Project: r.project, Service: "alloy", ID: id, Running: true}}, nil
+}
+func (r *retainedUnregisterRuntime) ExecProject(_ context.Context, project, compose, _, service string, args ...string) (string, error) {
+	if project != r.project || compose != r.compose || service != "alloy" {
+		return "", errors.New("unexpected collector identity")
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(compose), "config.alloy"))
+	if err != nil {
+		return "", err
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	if r.mountedDigest != "" {
+		digest = r.mountedDigest
+	}
+	if len(args) == 2 && args[0] == "sha256sum" && args[1] == "/etc/alloy/config.alloy" {
+		return digest + "  /etc/alloy/config.alloy\n", nil
+	}
+	if len(args) != 5 || args[0] != "/bin/bash" || args[1] != "-c" || !strings.Contains(args[2], "POST /-/reload") || args[3] != "reload" || args[4] != digest {
+		return "", errors.New("unexpected reload command")
+	}
+	r.reloads++
+	if r.reloadStatus != "" {
+		return r.reloadStatus, nil
+	}
+	return "HTTP/1.1 200 OK\r\n", nil
 }
 func (r *retainedUnregisterRuntime) UpProject(context.Context, string, string, string) error {
 	r.up++
@@ -208,7 +244,7 @@ func TestUnregisterSharedLokiValidatesRetainedTopologyBeforeMutation(t *testing.
 			a = application.WithAvailabilityOverride(a, "logs", &no, 0)
 			err = UnregisterApplicationAt(ctx, runtime, issuer, root, "retained-unregister", a)
 			if tc.corrupt != "" || tc.missingStorage {
-				if err == nil || runtime.config != 0 || runtime.up != 0 {
+				if err == nil || runtime.config != 0 || runtime.up != 0 || runtime.reloads != 0 {
 					t.Fatalf("invalid retained state was mutated: %v", err)
 				}
 				for path, original := range before {
@@ -219,7 +255,7 @@ func TestUnregisterSharedLokiValidatesRetainedTopologyBeforeMutation(t *testing.
 				}
 				return
 			}
-			if err != nil || runtime.config != 1 || runtime.up != 1 {
+			if err != nil || runtime.config != 1 || runtime.up != 1 || runtime.reloads != 1 {
 				t.Fatalf("valid sibling unregister: %v", err)
 			}
 			rows, err := readRegistrations(files.Registrations)
@@ -246,5 +282,76 @@ func TestUnregisterSharedLokiValidatesRetainedTopologyBeforeMutation(t *testing.
 				t.Fatal("retained provider environment changed")
 			}
 		})
+	}
+}
+
+func TestLokiCollectorReloadTracksExactMountedDigestAndIdentity(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	files := ProviderFiles{Dir: root, Compose: filepath.Join(root, "compose.yaml"), AlloyConfig: filepath.Join(root, "config.alloy")}
+	placement := Placement{Project: "owned", Scope: capability.ScopeShared}
+	runtime := &retainedUnregisterRuntime{project: placement.Project, compose: files.Compose, collectorID: "one"}
+	write := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(files.AlloyConfig, []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply := func() {
+		t.Helper()
+		if err := reconcileLokiCollector(ctx, runtime, placement, files); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(root, "collector-config-applied.json")
+	readReceipt := func() []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	write("first graph")
+	apply()
+	apply()
+	if runtime.reloads != 1 {
+		t.Fatalf("identical verified collector digest reloaded %d times", runtime.reloads)
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatal("collector receipt not owner protected")
+	}
+	write("changed graph")
+	apply()
+	apply()
+	if runtime.reloads != 2 {
+		t.Fatalf("changed graph was not applied exactly once: %d", runtime.reloads)
+	}
+	runtime.collectorID = "two"
+	apply()
+	apply()
+	if runtime.reloads != 3 {
+		t.Fatalf("new collector identity did not verify config exactly once: %d", runtime.reloads)
+	}
+	previous := readReceipt()
+	write("rejected graph")
+	runtime.reloadStatus = "HTTP/1.1 400 Bad Request"
+	if err := reconcileLokiCollector(ctx, runtime, placement, files); err == nil || runtime.reloads != 4 || !bytes.Equal(previous, readReceipt()) {
+		t.Fatal("failed reload was repeated or recorded as applied")
+	}
+	runtime.reloadStatus = "UNKNOWN_RELOAD_RESPONSE"
+	if err := reconcileLokiCollector(ctx, runtime, placement, files); err == nil || runtime.reloads != 5 || !bytes.Equal(previous, readReceipt()) {
+		t.Fatal("uncertain reload incorrectly repeated or recorded")
+	}
+	runtime.reloadStatus = ""
+	runtime.mountedDigest = strings.Repeat("0", 64)
+	if err := reconcileLokiCollector(ctx, runtime, placement, files); err == nil || runtime.reloads != 5 || !bytes.Equal(previous, readReceipt()) {
+		t.Fatal("mismatched mounted config triggered reload or falsely recorded success")
+	}
+	runtime.mountedDigest = ""
+	apply()
+	apply()
+	if runtime.reloads != 6 || bytes.Equal(previous, readReceipt()) {
+		t.Fatal("fresh verified reload not reconciled")
 	}
 }
