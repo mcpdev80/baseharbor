@@ -291,7 +291,7 @@ class NativeMCPWorkflowRoute(TestCase):
         def selected(job, event, ref, required, identity_required):
             expression = jobs[job]["if"].removeprefix("${{").removesuffix("}}").strip()
             expression = expression.replace("github.event_name", "event_name").replace("github.ref_name", "ref_name")
-            expression = expression.replace("needs.select_develop.outputs.", "")
+            expression = expression.replace("needs.select_impact.outputs.", "")
             expression = expression.replace("&&", " and ").replace("||", " or ").replace("!startsWith", "not startsWith")
             return eval(expression, {"__builtins__": {}}, {
                 "event_name": event, "ref_name": ref,
@@ -305,10 +305,10 @@ class NativeMCPWorkflowRoute(TestCase):
             ("push", "runtime-validation/docker/provider-ha/valkey/exact", "", "", {"provider-ha"}),
             ("workflow_dispatch", "runtime-validation/docker/mcp-edit-native/exact", "", "", {"docker-runtime"}),
             ("workflow_call", "develop", "", "", {"docker-runtime"}),
-            ("push", "develop", "false", "false", {"select_develop"}),
-            ("push", "develop", "true", "false", {"select_develop", "single_default_native"}),
-            ("push", "develop", "false", "true", {"select_develop", "keycloak_single_native"}),
-            ("push", "develop", "true", "true", {"select_develop", "keycloak_single_native", "single_default_native"}),
+            ("push", "develop", "false", "false", {"select_impact"}),
+            ("push", "develop", "true", "false", {"select_impact", "single_default_native"}),
+            ("push", "develop", "false", "true", {"select_impact", "keycloak_single_native"}),
+            ("push", "develop", "true", "true", {"select_impact", "keycloak_single_native", "single_default_native"}),
         )
         for event, ref, required, identity_required, expected in routes:
             with self.subTest(event=event, ref=ref, required=required, identity_required=identity_required):

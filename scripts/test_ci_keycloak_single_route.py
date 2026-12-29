@@ -75,7 +75,7 @@ class KeycloakSingleNativeRouteTests(unittest.TestCase):
                 text = (ROOT / workflow).read_text()
                 self.assertIn("      - develop", text)
                 self.assertIn("ci-keycloak-single-impact.sh", text)
-                self.assertIn("needs.select_develop.outputs.identity_required == 'true'", text)
+                self.assertIn("needs.select_impact.outputs.identity_required == 'true'", text)
                 self.assertIn("  keycloak_single_native:", text)
                 self.assertIn("TestKeycloakSingleNativeSQLInCI", text)
                 self.assertIn("Required native Keycloak SQL acceptance skipped or failed", text)
