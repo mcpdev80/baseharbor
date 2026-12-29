@@ -351,6 +351,24 @@ class WorkflowWiring(unittest.TestCase):
             (root / 'scripts/ci-local-oci-registry.sh').write_text(
                 'if [ "$#" -ne 3 ] || [ "$1" != publish ] || [ "$2" != localhost/baseharbor-runtime:pre-release ] || [ "$3" != localhost:5000/baseharbor-runtime:pre-release ]; then exit 9; fi\n'
                 'printf "%s\\n" "$*" >> "$RUNNER_TEMP/registry-publish"\n')
+            (root / 'scripts/ci-observability-prometheus-follow-up.sh').write_text(
+                '#!/usr/bin/env bash\n'
+                'set -euo pipefail\n'
+                'run_test() {\n'
+                '  local test_name="$1" timeout="$2" log_name="$3" opt_in_env="${4:-}"\n'
+                '  local log="$RUNNER_TEMP/$log_name"\n'
+                '  if [ -n "$opt_in_env" ]; then\n'
+                '    env "$opt_in_env" go test "${LINKER_ARGS[@]}" -p 1 ./internal/metrics -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log"\n'
+                '  else\n'
+                '    go test "${LINKER_ARGS[@]}" -p 1 ./internal/metrics -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log"\n'
+                '  fi\n'
+                '  grep -Fxq "=== RUN   ${test_name}" "$log"\n'
+                '  grep -Eq "^--- PASS: ${test_name}([[:space:]]|$)" "$log"\n'
+                '}\n'
+                'LINKER_ARGS=("$@")\n'
+                'run_test TestPrometheusHARuntimeFailoverAcceptanceInCI 12m prometheus-ha-failover.log BASEHARBOR_PROMETHEUS_HA_ACCEPTANCE=1\n'
+                'run_test TestManagedPrometheusScrapesTwoIsolatedApplications 10m prometheus-two-apps.log BASEHARBOR_METRICS_INTEGRATION=1\n'
+                'run_test TestPersesPrometheusDatasourceRuntimeProxyQueryTLS 5m perses-prometheus-query-tls.log\n')
             bindir = root / 'bin'
             bindir.mkdir()
             git = bindir / 'git'
