@@ -29,7 +29,7 @@ class PRUnitDatabaseRouteTests(unittest.TestCase):
             "POSTGRES_DB=baseharbor_test", "POSTGRES_PASSWORD=postgres",
             'trap cleanup EXIT', 'docker rm -f "$name"',
             'docker exec "$name" pg_isready',
-            "BASEHARBOR_TEST_DATABASE_URL=", "go test ./... -count=1",
+            "BASEHARBOR_TEST_DATABASE_URL=", "python3 scripts/pr-go-unit-shard.py --mode package-evidence -- ./... -count=1",
             'python3 scripts/pr-go-unit-shard.py --mode "$mode"',
             "cli-0|cli-1|cli-2|cli-3|packages"
         ):
@@ -86,6 +86,14 @@ class ShardCommandRecorder:
                 # The program name is logged so callers can tell the go
                 # lines apart from the shard-stub lines.
                 handle.write(f'echo "go $@" >> "{self.events_file}"\n')
+                # The existing all/owner route performs one exact mandatory
+                # owner JSON check after the full Go command. Stub only that
+                # existing output so route tests can verify both invocations.
+                handle.write('if [[ " $* " == *" -run "* ]]; then\n')
+                for required in ("TestFirstOwnerWizardDefaultCustomAndCancel", "TestOwnerContextRequiresVerifiedAuthorizedScope",
+                                 "TestBootstrapInitialOperatorTenantIntegration", "TestManagedOperatorCanonicalBaseURL"):
+                    handle.write("printf '%s\\n' '" + '{"Action":"pass","Test":"' + required + '"}' + "'\n")
+                handle.write("fi\n")
                 handle.write("exit 0\n")
             elif name == "docker":
                 # Docker is stubbed to skip the ephemeral Postgres fixture;
@@ -110,6 +118,9 @@ class ShardCommandRecorder:
             handle.write("import sys\n")
             handle.write('args = sys.argv[1:]\n')
             handle.write('mode = args[args.index("--mode") + 1] if "--mode" in args else ""\n')
+            handle.write('import subprocess\n')
+            handle.write('if mode == "package-evidence":\n')
+            handle.write('    sys.exit(subprocess.call(["go", "test", "-json", *args[args.index("--")+1:]]))\n')
             handle.write(f'open("{self.events_file}", "a").write(mode + "\\n")\n')
             handle.write("import sys; sys.exit(0)\n")
         with open(os.path.join(scripts_dir, "pr-draft-go-packages.py"), "w") as handle:
@@ -204,9 +215,25 @@ class PRUnitDatabaseShardCoverageTests(unittest.TestCase):
             any("./internal/exposure" in cmd for cmd in self.go_commands()),
         )
         # The non-CLI affected package is tested directly, not unsharded.
-        self.assertTrue(
-            any("-count=1" in cmd for cmd in self.pkgtests()),
-        )
+        self.assertEqual([["-json", "-p", "1", "./internal/exposure", "-count=1"]], self.pkgtests())
+
+    def test_all_keeps_existing_full_and_mandatory_owner_invocations(self):
+        rc = self.recorder.run("none", [], mode="all")
+        self.assertEqual(0, rc)
+        self.assertEqual([], self.shard_names())
+        tests = self.pkgtests()
+        self.assertEqual(2, len(tests))
+        self.assertEqual(["-json", "./...", "-count=1"], tests[0])
+        self.assertEqual(["-p", "1", "./cmd/baha", "./internal/onboardingwizard", "./internal/targetenrollment",
+                          "./internal/database", "./internal/identityprovider"], tests[1][:7])
+        self.assertIn("-run", tests[1])
+        self.assertEqual(["-count=1", "-json"], tests[1][-2:])
+
+    def test_changed_paths_keeps_package_parallelism_and_vet(self):
+        rc = self.recorder.run("none", ["./internal/exposure", "./internal/logs"], mode="changed-paths")
+        self.assertEqual(0, rc)
+        self.assertEqual([["-json", "-p", "1", "./internal/exposure", "./internal/logs", "-count=1"]], self.pkgtests())
+        self.assertEqual([["./internal/exposure", "./internal/logs"]], self.vetted())
 
     def test_affected_cli_only_scope_cli_skips_extra_shards(self):
         rc = self.recorder.run("cli", ["./cmd/baha"])
