@@ -487,6 +487,11 @@ func EnsureProviderFilesWithRuntimeCAAt(ctx context.Context, issuer serviceacces
 		values["BASEHARBOR_PROMETHEUS_UI_USER"] = credentials.Username
 		values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"] = credentials.Password
 	}
+	if accessEnvironment != "dev" {
+		delete(values, "BASEHARBOR_PROMETHEUS_UI_USER")
+		delete(values, "BASEHARBOR_PROMETHEUS_UI_PASSWORD")
+		delete(values, "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION")
+	}
 	var envBuilder strings.Builder
 	if username, password := strings.TrimSpace(values["BASEHARBOR_PROMETHEUS_UI_USER"]), values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"]; username != "" && password != "" {
 		values["BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"] = "Basic " + base64.StdEncoding.EncodeToString([]byte(username+":"+password))
@@ -525,10 +530,7 @@ func EnsureProviderFilesWithRuntimeCAAt(ctx context.Context, issuer serviceacces
 	if err := writePrometheusWebConfig(files.WebConfig, memberPolicy, values); err != nil {
 		return ProviderFiles{}, err
 	}
-	accessSpec := prometheusHAAccessSpec(memberTLS.Material.CA, placement.Members)
-	if values["BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"] != "" {
-		accessSpec.HealthAuthorizationEnv = "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"
-	}
+	accessSpec := buildPrometheusAccessSpec(accessEnvironment, memberTLS.Material.CA, placement.Members, values)
 	accessFiles, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, accessPolicy, files.Dir, accessSpec)
 	if err != nil {
 		return ProviderFiles{}, err
@@ -688,13 +690,15 @@ func UnregisterSharedApplicationAt(ctx context.Context, runtime Runtime, issuer 
 	if err != nil {
 		return err
 	}
+	if accessEnvironment != "dev" {
+		if err := clearManagedPrometheusCredentials(files.Env, values); err != nil {
+			return err
+		}
+	}
 	if err := writePrometheusWebConfig(files.WebConfig, memberPolicy, values); err != nil {
 		return err
 	}
-	accessSpec := prometheusHAAccessSpec(memberTLS.Material.CA, placement.Members)
-	if values["BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"] != "" {
-		accessSpec.HealthAuthorizationEnv = "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"
-	}
+	accessSpec := buildPrometheusAccessSpec(accessEnvironment, memberTLS.Material.CA, placement.Members, values)
 	accessFiles, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, accessPolicy, files.Dir, accessSpec)
 	if err != nil {
 		return err
@@ -710,6 +714,9 @@ func UnregisterSharedApplicationAt(ctx context.Context, runtime Runtime, issuer 
 	}
 	if err := runtime.UpProject(ctx, placement.Project, files.Compose, files.Env); err != nil {
 		return fmt.Errorf("reconcile shared Prometheus after application unregister: %w", err)
+	}
+	if err := reloadPrometheusMembers(ctx, runtime, placement.Project, files); err != nil {
+		return fmt.Errorf("reload retained Prometheus configuration: %w", err)
 	}
 	return nil
 }
@@ -739,7 +746,6 @@ func prometheusHAAccessSpec(memberCA string, requested ...int) serviceaccess.HTT
 		HealthURI:          "/-/ready",
 	}
 }
-
 func readPrometheusEnvironment(path string) (map[string]string, error) {
 	values := map[string]string{}
 	data, err := os.ReadFile(path)
@@ -753,7 +759,6 @@ func readPrometheusEnvironment(path string) (map[string]string, error) {
 	}
 	return values, nil
 }
-
 func writePrometheusWebConfig(path string, policy serviceaccess.Policy, values map[string]string) error {
 	var b strings.Builder
 	b.WriteString("tls_server_config:\n")
