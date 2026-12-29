@@ -126,7 +126,7 @@ func TestManagedRegisteredOTLPNativeConsumerHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	managedMaterial := nativeOTLPMaterialSnapshot(t, filepath.Join(provider.Dir, "service-access", "pki"))
+	managedMaterial := nativeOTLPMaterialSnapshot(t, filepath.Join(provider.Dir, "members", "service-access", "pki"))
 	if err := application.RegisterExternalProviderAt(managed.TargetStateRoot, receiver.registration); err != nil {
 		t.Fatal(err)
 	}
