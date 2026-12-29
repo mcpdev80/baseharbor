@@ -73,6 +73,23 @@ func runLokiHARuntimeAcceptance(t *testing.T, componentOverride bool) {
 	if err := driver.Preflight(ctx, resource, binding); err != nil {
 		t.Fatal(err)
 	}
+	// Register only this isolated fixture's cleanup before provision: even a
+	// partially provisioned HA provider can leave owned storage/member state.
+	// The LIFO order retains S3 until Loki has stopped, on both HA routes.
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if err := objectstorage.DestroySharedProviderAt(cleanup, runtime, dataDir, namespace); err != nil {
+			t.Errorf("owned object-storage destroy: %v", err)
+		}
+	}()
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if err := logs.DestroyProviderAt(cleanup, runtime, dataDir, namespace, m); err != nil {
+			t.Errorf("owned Loki HA destroy: %v", err)
+		}
+	}()
 	if err := driver.Provision(ctx, resource, binding); err != nil {
 		t.Fatalf("provision Loki HA: %v", err)
 	}
@@ -90,17 +107,7 @@ func runLokiHARuntimeAcceptance(t *testing.T, componentOverride bool) {
 		if nodes != 1 {
 			t.Fatalf("Loki component HA implicitly enabled object-storage HA: native data members=%d, want 1", nodes)
 		}
-		defer func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-			defer cancel()
-			if err := objectstorage.DestroySharedProviderAt(cleanup, runtime, dataDir, namespace); err != nil {
-				t.Errorf("owned object-storage destroy: %v", err)
-			}
-		}()
 	}
-	defer func() {
-		_ = logs.DestroyProviderAt(context.Background(), runtime, dataDir, namespace, m)
-	}()
 	if err := driver.Bind(ctx, resource, binding); err != nil {
 		t.Fatal(err)
 	}
