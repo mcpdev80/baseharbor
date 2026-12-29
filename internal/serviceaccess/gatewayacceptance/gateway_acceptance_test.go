@@ -1673,3 +1673,255 @@ networks:
 	}
 	t.Logf("capacity proof passed: the 65th request stayed at the gateway until one of %d active upstream holders was released; recovery request completed in %v", maxConns, time.Since(recoveryStart))
 }
+
+// TestServiceAccessHTTPGatewayConnectionSaturationNegative documents the expected
+// behavior when max_conns_per_host is removed from the Caddyfile. This is a
+// negative control test that proves the connection cap is actually enforced.
+// Without the cap, the 65th request should immediately reach upstream and set
+// the marker to 1, demonstrating that the cap in the positive test is what
+// prevents this.
+func TestServiceAccessHTTPGatewayConnectionSaturationNegative(t *testing.T) {
+	if os.Getenv("BASEHARBOR_SERVICEACCESS_GATEWAY_ACCEPTANCE") != "1" {
+		t.Skip("set BASEHARBOR_SERVICEACCESS_GATEWAY_ACCEPTANCE=1 to run real gateway acceptance")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	defer cancel()
+
+	compose, err := testruntime.Resolve(ctx)
+	if err != nil {
+		t.Fatalf("detect Compose runtime: %v", err)
+	}
+
+	suffix := randomToken(t)
+	gatewayProject := "gateway-sat-neg-gw-" + suffix
+	upstreamProject := "gateway-sat-neg-up-" + suffix
+	networkName := "gateway-sat-neg-net-" + suffix
+	networkKey := "gateway-sat-neg-net"
+	const publishedPortEnv = "GATEWAY_SAT_NEG_HOST_PORT"
+
+	stateDir := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatalf("create state directory: %v", err)
+	}
+
+	issuer := serviceissuer.New(t)
+
+	policy := serviceaccess.Policy{
+		AuthenticationRequired: true,
+		Authentication:         serviceaccess.AuthenticationMTLS,
+		TLSRequired:            true,
+		PKISource:              serviceaccess.PKIManagedLocal,
+		ServerName:             "gateway-sat-neg.test",
+		Environment:            "test",
+		Provider:               "gateway-sat-neg",
+	}
+	hostPort := freeLoopbackPort(t)
+	spec := serviceaccess.HTTPGatewaySpec{
+		ServiceName:      "gateway-sat-neg",
+		Upstream:         "http://upstream-sat-neg.test:9443",
+		ContainerPort:    8443,
+		RequireClient:    true,
+		PublishedPortEnv: publishedPortEnv,
+		Networks:         []string{networkKey},
+		CertificateNames: []string{"upstream-sat-neg.test"},
+	}
+	files, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, policy, stateDir, spec)
+	if err != nil {
+		t.Fatalf("ensure HTTP gateway: %v", err)
+	}
+
+	// Build the custom upstream binary
+	buildDir := filepath.Join(stateDir, "build")
+	upstreamBinary := buildUpstreamBinary(t, buildDir)
+
+	// Render the gateway compose service WITHOUT max_conns_per_host
+	composeService := serviceaccess.HTTPGatewayComposeService(files, spec)
+	gatewayDir := filepath.Join(stateDir, "gateway")
+	if err := os.MkdirAll(gatewayDir, 0o700); err != nil {
+		t.Fatalf("create gateway directory: %v", err)
+	}
+
+	// Modify the compose service to remove max_conns_per_host
+	composeServiceNoCap := strings.ReplaceAll(composeService, "max_conns_per_host "+serviceaccess.GatewayTransportMaxConnsPerHost, "")
+
+	gatewayComposeFile := filepath.Join(gatewayDir, "compose.yaml")
+	gatewayCompose := fmt.Sprintf("services:\n%s\nnetworks:\n  %s:\n    external: true\n    name: %s\n",
+		composeServiceNoCap, networkKey, networkName)
+	if err := os.WriteFile(gatewayComposeFile, []byte(gatewayCompose), 0o600); err != nil {
+		t.Fatalf("write gateway compose file: %v", err)
+	}
+	gatewayEnvFile := filepath.Join(gatewayDir, "runtime.env")
+	if err := os.WriteFile(gatewayEnvFile, []byte(publishedPortEnv+"="+strconv.Itoa(hostPort)+"\n"), 0o600); err != nil {
+		t.Fatalf("write gateway env file: %v", err)
+	}
+
+	// Render the upstream compose service with the custom binary
+	upstreamDir := filepath.Join(stateDir, "upstream")
+	if err := os.MkdirAll(upstreamDir, 0o700); err != nil {
+		t.Fatalf("create upstream directory: %v", err)
+	}
+	upstreamComposeFile := filepath.Join(upstreamDir, "compose.yaml")
+	upstreamCompose := fmt.Sprintf(`services:
+  upstream:
+    image: %s
+    user: "65534:65534"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev
+      - /data:rw,noexec,nosuid,nodev,mode=1777
+      - /run/baseharbor:rw,exec,nosuid,nodev,mode=1777
+    volumes:
+      - %s:/run/baseharbor/upstream:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cp /run/baseharbor/upstream /run/baseharbor/upstream-bin
+        chmod 0755 /run/baseharbor/upstream-bin
+        exec /run/baseharbor/upstream-bin
+    networks:
+      default:
+        aliases:
+          - upstream-sat-neg.test
+networks:
+  default:
+    name: %s
+`, serviceaccess.GatewayImage, upstreamBinary, networkName)
+	if err := os.WriteFile(upstreamComposeFile, []byte(upstreamCompose), 0o600); err != nil {
+		t.Fatalf("write upstream compose file: %v", err)
+	}
+	upstreamEnvFile := filepath.Join(upstreamDir, "runtime.env")
+	if err := os.WriteFile(upstreamEnvFile, nil, 0o600); err != nil {
+		t.Fatalf("write upstream env file: %v", err)
+	}
+
+	// Deploy upstream
+	upstreamCtx, upstreamCancel := context.WithTimeout(ctx, 2*time.Minute)
+	if err := compose.UpProject(upstreamCtx, upstreamProject, upstreamComposeFile, upstreamEnvFile); err != nil {
+		upstreamCancel()
+		t.Fatalf("deploy upstream: %v", err)
+	}
+	upstreamCancel()
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cleanupCancel()
+		_ = compose.DestroyProject(cleanupCtx, upstreamProject, upstreamComposeFile, upstreamEnvFile)
+	})
+
+	// Deploy gateway
+	gatewayCtx, gatewayCancel := context.WithTimeout(ctx, 2*time.Minute)
+	if err := compose.UpProject(gatewayCtx, gatewayProject, gatewayComposeFile, gatewayEnvFile); err != nil {
+		gatewayCancel()
+		t.Fatalf("deploy gateway: %v", err)
+	}
+	gatewayCancel()
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cleanupCancel()
+		_ = compose.DestroyProject(cleanupCtx, gatewayProject, gatewayComposeFile, gatewayEnvFile)
+	})
+
+	gatewayURL := fmt.Sprintf("https://%s:%d/", files.Material.ServerName, hostPort)
+	validClient := gatewayClient(t, files.Material, true)
+
+	// Wait for gateway to be ready
+	if err := waitForGateway(ctx, validClient, gatewayURL+"ok", "upstream-ok", 2*time.Minute); err != nil {
+		dumpStackLogs(t, ctx, compose, gatewayProject, gatewayComposeFile, gatewayEnvFile)
+		dumpStackLogs(t, ctx, compose, upstreamProject, upstreamComposeFile, upstreamEnvFile)
+		t.Fatalf("gateway did not serve %q: %v", "upstream-ok", err)
+	}
+
+	fixtureCtx, fixtureCancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer fixtureCancel()
+	runtimeName := string(compose.Kind())
+	cli := newRuntimeCLI(t, runtimeName, compose)
+	upstreamContainer := containerFor(t, fixtureCtx, cli, upstreamProject, "upstream")
+
+	satClient := gatewayClient(t, files.Material, true)
+	satClient.Timeout = 0
+	const holderHold = 20 * time.Second
+	var holderWG sync.WaitGroup
+	holderErrors := make(chan error, 64)
+
+	// Launch 64 holders
+	for i := 0; i < 64; i++ {
+		holderWG.Add(1)
+		go func() {
+			defer holderWG.Done()
+			holderCtx, holderCancel := context.WithTimeout(fixtureCtx, 25*time.Second)
+			defer holderCancel()
+			req, err := http.NewRequestWithContext(holderCtx, http.MethodGet, gatewayURL+"slow?d="+holderHold.String(), nil)
+			if err != nil {
+				holderErrors <- fmt.Errorf("gateway saturation holder request: %w", err)
+				return
+			}
+			resp, err := satClient.Do(req)
+			if err != nil {
+				holderErrors <- fmt.Errorf("gateway saturation holder: %w", err)
+				return
+			}
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				holderErrors <- fmt.Errorf("gateway saturation holder status = %d, want 200", resp.StatusCode)
+			}
+		}()
+	}
+
+	// Wait for all 64 holders to be active
+	if active := waitBudgetUpstreamActive(t, fixtureCtx, cli, upstreamContainer, 64); active < 64 {
+		t.Fatalf("upstream confirmed only %d/64 active holders through the real gateway", active)
+	}
+
+	// Launch the 65th request WITHOUT connection cap - it should immediately succeed
+	extraDone := make(chan error, 1)
+	go func() {
+		extraCtx, extraCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer extraCancel()
+		req, err := http.NewRequestWithContext(extraCtx, http.MethodPost, gatewayURL+"sat-marker", http.NoBody)
+		if err != nil {
+			extraDone <- fmt.Errorf("build 65th request: %w", err)
+			return
+		}
+		resp, err := satClient.Do(req)
+		if err != nil {
+			extraDone <- err
+			return
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			extraDone <- fmt.Errorf("gateway extra status = %d, want 200", resp.StatusCode)
+			return
+		}
+		extraDone <- nil
+	}()
+
+	// Without the connection cap, the 65th request should immediately succeed
+	// This is the expected negative behavior
+	if err := waitForBudgetResult(fixtureCtx, extraDone, "uncapped gateway extra request"); err != nil {
+		t.Fatalf("expected 65th request to succeed without cap, but it failed: %v", err)
+	}
+
+	// Verify marker is now 1
+	markerCheckCtx, markerCheckCancel := context.WithTimeout(fixtureCtx, 3*time.Second)
+	defer markerCheckCancel()
+	markerOutput, markerErr := cli.run(markerCheckCtx, "exec", upstreamContainer, "wget", "-q", "-O", "-", "http://127.0.0.1:9443/sat-marker")
+	markerCheckCancel()
+	if markerErr != nil {
+		t.Fatalf("failed to check saturation marker: %v", markerErr)
+	}
+	if strings.TrimSpace(string(markerOutput)) != "1" {
+		t.Fatalf("negative control failed: marker = %q, want 1 (65th request should have reached upstream without cap)", strings.TrimSpace(string(markerOutput)))
+	}
+
+	holderWG.Wait()
+	close(holderErrors)
+	for err := range holderErrors {
+		t.Errorf("gateway saturation holder failed: %v", err)
+	}
+
+	t.Logf("negative control passed: without max_conns_per_host, the 65th request immediately reached upstream and set marker to 1, confirming the cap is what prevents this in the positive test")
+}
