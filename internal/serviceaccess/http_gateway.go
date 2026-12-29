@@ -21,6 +21,26 @@ import (
 
 const GatewayImage = "docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
 
+// Finite request/connection budgets for the shared protected service HTTP gateway (card 0430-019),
+// verified against pinned Caddy 2.11.9. Bounds request body, header size, backend exchange duration,
+// and connection caps. NOT claimed: per-client rate limits, HTTP/2 stream caps, WAF rules.
+const (
+	// Enforced block form; inline form adapts but enforces nothing.
+	GatewayRequestBodyLimit                   = "64MiB"
+	GatewayMaxHeaderSize                      = "1MiB"
+	GatewayReadHeaderTimeout                  = "5s"
+	GatewayReadBodyTimeout                    = "30s"
+	GatewayIdleTimeout                        = "30s"
+	GatewayTransportDialTimeout               = "5s"
+	GatewayResponseHeaderTimeout              = "30s"
+	GatewayTransportExpectContinueTimeout     = "5s"
+	GatewayTransportReadTimeout               = "10m"
+	GatewayTransportWriteTimeout              = "30s"
+	GatewayTransportTLSHandshakeTimeout       = "5s"
+	GatewayTransportMaxConnsPerHost           = "64"
+	GatewayTransportKeepaliveIdleConnsPerHost = "16"
+)
+
 type HTTPGatewayFiles struct {
 	Dir                    string
 	Caddyfile              string
@@ -122,14 +142,9 @@ func EnsureHTTPGateway(ctx context.Context, issuer Issuer, policy Policy, provid
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return HTTPGatewayFiles{}, fmt.Errorf("create service access state: %w", err)
 	}
-	// A gateway that VERIFIES client certificates at runtime enforces exactly
-	// that posture at provisioning time: the reconciled PKI must carry an
-	// enrolled client identity, so the managed-local path mints one under the
-	// strict policy. Without this, a RequireClient gateway in an environment
-	// whose default marks authentication optional (dev) would come up
-	// demanding an identity its own reconciliation never enrolled — every
-	// TLS-verifying consumer path dead on arrival, and readers tempted to
-	// downgrade the requirement to make the stack "work".
+	// A gateway that VERIFIES client certificates must carry an enrolled client identity
+	// at provisioning time. Without this, a RequireClient gateway would demand an
+	// identity its own reconciliation never enrolled.
 	if spec.RequireClient && !policy.AuthenticationRequired && policy.Authentication == AuthenticationMTLS {
 		policy.AuthenticationRequired = true
 	}
@@ -724,7 +739,7 @@ func caddyfileWithUpstreamsTLSHealthClientAuthorization(upstreams []string, upst
 		}
 		activeHealth += "    health_interval 5s\n    health_timeout 2s\n"
 	}
-	proxy := "  reverse_proxy " + proxyTargets + " {\n    lb_policy round_robin\n    lb_try_duration 5s\n    lb_try_interval 250ms\n" + activeHealth + "    fail_duration 30s\n    max_fails 2\n  }\n"
+	// One transport block carries the backend budgets; Caddy keeps the first and discards repeats.
 	allHTTPS := true
 	for _, upstream := range normalized {
 		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(upstream)), "https://") {
@@ -732,25 +747,54 @@ func caddyfileWithUpstreamsTLSHealthClientAuthorization(upstreams []string, upst
 			break
 		}
 	}
-	if allHTTPS && strings.TrimSpace(upstreamTrustFile) != "" {
-		serverName := strings.TrimSpace(upstreamServerName)
-		proxy = "  reverse_proxy " + proxyTargets + " {\n    lb_policy round_robin\n    lb_try_duration 5s\n    lb_try_interval 250ms\n" + activeHealth + "    fail_duration 30s\n    max_fails 2\n    transport http {\n      tls\n      tls_trust_pool file /upstream/" + filepath.Base(upstreamTrustFile) + "\n"
-		if serverName != "" {
-			proxy += "      tls_server_name " + serverName + "\n"
-		}
-		if strings.TrimSpace(upstreamClientCertificate) != "" || strings.TrimSpace(upstreamClientKey) != "" {
-			if strings.TrimSpace(upstreamClientCertificate) != "" && strings.TrimSpace(upstreamClientKey) != "" {
-				proxy += "      tls_client_auth /upstream/" + filepath.Base(upstreamClientCertificate) + " /upstream/" + filepath.Base(upstreamClientKey) + "\n"
-			}
-		}
-		proxy += "    }\n  }\n"
+	upstreamTLS := allHTTPS && strings.TrimSpace(upstreamTrustFile) != ""
+	clientMaterial := ""
+	if upstreamTLS && strings.TrimSpace(upstreamClientCertificate) != "" && strings.TrimSpace(upstreamClientKey) != "" {
+		clientMaterial = "      tls_client_auth /upstream/" + filepath.Base(upstreamClientCertificate) +
+			" /upstream/" + filepath.Base(upstreamClientKey) + "\n"
 	}
+	serverName := ""
+	if upstreamTLS {
+		serverName = strings.TrimSpace(upstreamServerName)
+	}
+	trust := ""
+	if upstreamTLS {
+		trust = "      tls\n      tls_trust_pool file /upstream/" + filepath.Base(strings.TrimSpace(upstreamTrustFile)) + "\n"
+		if serverName != "" {
+			trust += "      tls_server_name " + serverName + "\n"
+		}
+	}
+	proxy := "  reverse_proxy " + proxyTargets + " {\n    lb_policy round_robin\n    lb_try_duration 5s\n    lb_try_interval 250ms\n" +
+		activeHealth + "    fail_duration 30s\n    max_fails 2\n    flush_interval -1\n" +
+		"    transport http {\n" + trust + clientMaterial +
+		"      dial_timeout " + GatewayTransportDialTimeout + "\n" +
+		"      response_header_timeout " + GatewayResponseHeaderTimeout + "\n" +
+		"      expect_continue_timeout " + GatewayTransportExpectContinueTimeout + "\n" +
+		"      read_timeout " + GatewayTransportReadTimeout + "\n" +
+		"      write_timeout " + GatewayTransportWriteTimeout + "\n" +
+		"      max_conns_per_host " + GatewayTransportMaxConnsPerHost + "\n" +
+		"      keepalive_idle_conns_per_host " + GatewayTransportKeepaliveIdleConnsPerHost + "\n"
+	if upstreamTLS {
+		proxy += "      tls_timeout " + GatewayTransportTLSHandshakeTimeout + "\n"
+	}
+	proxy += "    }\n  }\n"
 	return fmt.Sprintf(`{
   auto_https disable_redirects
+  servers {
+    timeouts {
+      read_header %s
+      read_body %s
+      idle %s
+    }
+    max_header_size %s
+  }
 }
 
 :%d {
   tls /certs/server.pem /certs/server-key.pem%s
+  request_body {
+    max_size %s
+  }
 %s%s%s}
-`, port, tlsBlock, denyBlock.String(), authBlock, proxy)
+`, GatewayReadHeaderTimeout, GatewayReadBodyTimeout, GatewayIdleTimeout, GatewayMaxHeaderSize, port, tlsBlock, GatewayRequestBodyLimit, denyBlock.String(), authBlock, proxy)
 }

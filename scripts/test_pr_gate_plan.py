@@ -4505,8 +4505,7 @@ class SamePrPackageOwnershipTests(unittest.TestCase):
             self.assertFalse(eligible(sensitive, candidate))
 
 
-if __name__ == '__main__':
-    unittest.main()
+
 
 
 class DeploymentPackageRoutingTests(unittest.TestCase):
@@ -6023,6 +6022,8 @@ class TrustedFamilyReplayTests(unittest.TestCase):
             'scripts/pr-gate-coverage.json': '{}\n',
             'scripts/pr-native-source-minima.json': '{}\n',
         }
+        base_files.update({"internal/application/"+x+".go": "package application\n" for x in ("backend_tls","runtime_backend_probe","provider_pki_rotation_runtime","runtime_lifecycle","valkey_ha","valkey_credential_rotation","valkey_credential_rotation_helpers","valkey_credential_rotation_runtime","runtime_postgres")})
+        base_files.update({"internal/telemetry/"+x+".go": "package telemetry\n" for x in ("otlp","realization","runtime_retirement")})
         for path, content in base_files.items():
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -6108,6 +6109,21 @@ class TrustedFamilyReplayTests(unittest.TestCase):
         ]}, native)
 
 
+    def test_native_backend_and_otlp_production_projection(self):
+        sources=["internal/application/"+x+".go" for x in ("backend_tls","runtime_backend_probe","provider_pki_rotation_runtime","runtime_lifecycle","valkey_ha","valkey_credential_rotation","valkey_credential_rotation_helpers","valkey_credential_rotation_runtime","runtime_postgres")]
+        otlp=["internal/telemetry/"+x+".go" for x in ("otlp","otlp_identity","realization","runtime_retirement")]
+        with tempfile.TemporaryDirectory() as tmp:
+            plan,native=self._replay(Path(tmp),sources)
+        self.assertEqual("resolved",plan["coverage_status"])
+        self.assertEqual(sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("data-capabilities","lifecycle","connectivity","observability","policy","control-plane-recovery","durable-key-value","rabbitmq-runtime","mongodb-runtime")) + [f"integration/{e}/coreless-lifecycle" for e in ("docker","podman")],plan["selected_gates"])
+        self.assertEqual({"include":[{"id":"native/docker/coreless-lifecycle","runtime":"docker"},{"id":"native/docker/data-capabilities","runtime":"docker","core_capability_tests_also_selected":True},{"id":"native/docker/perses-runtime-smoke","runtime":"docker"},{"id":"native/podman/coreless-lifecycle","runtime":"podman"},{"id":"native/podman/data-capabilities","runtime":"podman","core_capability_tests_also_selected":True}]},native)
+        with tempfile.TemporaryDirectory() as tmp:
+            plan,native=self._replay(Path(tmp),otlp,added_paths={otlp[1]})
+        self.assertEqual("resolved",plan["coverage_status"])
+        self.assertEqual(sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("observability","tempo-runtime")) + [f"integration/{e}/coreless-lifecycle" for e in ("docker","podman")],plan["selected_gates"])
+        self.assertEqual({"include":[{"id":f"native/{e}/coreless-lifecycle","runtime":e} for e in ("docker","podman")]},native)
+
+
     def test_compose_resource_inventory_modified_and_added_plan_replay(self):
         paths = ["internal/runtime/compose_resources.go", "internal/runtime/compose_resources_inventory.go",
                  "internal/runtime/compose_resources_test.go", "internal/runtime/compose_test.go"]
@@ -6120,6 +6136,246 @@ class TrustedFamilyReplayTests(unittest.TestCase):
         self.assertEqual({"include": [{"id": f"native/{engine}/data-capabilities", "runtime": engine}
                                       for engine in ("docker", "podman")]}, native)
 
+
+class CandidateCoverageCannotOverrideTrustedBaseTests(unittest.TestCase):
+    """Card 0430-019: candidate coverage may only add explicitly bounded checks.
+
+    It can never resolve unresolved trusted coverage, replace a missing base
+    classification, permit an unknown path, or manufacture green base evidence.
+    The trusted base SHA selects the planner, validator and base minima; the PR
+    head script must never override these authoritative inputs.
+    """
+
+    def setUp(self):
+        self.validator = planner._coverage_module()
+        self.coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+
+    def test_trusted_base_sha_selects_planner_and_validator(self):
+        """The native gate planner job loads from trusted_base_sha, not PR head.
+
+        Even if the PR head contains a different version of the planner or
+        validator, the CI must execute the exact version from the trusted base.
+        """
+        workflow = (ROOT.parent / '.github/workflows/ci.yml').read_text()
+        native_job = workflow.split('  pr_native_impact:', 1)[1].split(
+            '\n  pr_native_selected:', 1)[0]
+        selector = workflow.split('      - name: Select exact PR native impact', 1)[1].split(
+            '\n  pr_native_selected:', 1)[0]
+        # The planner and validator must load from BASE_SHA (trusted base).
+        self.assertIn('git show "$BASE_SHA:scripts/pr-native-gate-plan.py"', selector)
+        self.assertIn('git show "$BASE_SHA:scripts/validate-pr-gate-coverage.py"', selector)
+        # The coverage catalog and requirements must load from BASE_SHA.
+        self.assertIn('git show "$BASE_SHA:scripts/pr-gate-coverage.json"', selector)
+        self.assertIn('git show "$BASE_SHA:scripts/release-requirements.json"', selector)
+        # No HEAD_SHA fallback for the planner or validator.
+        self.assertNotIn('git show "$HEAD_SHA:scripts/pr-native-gate-plan.py"', selector)
+        self.assertNotIn('git show "$HEAD_SHA:scripts/validate-pr-gate-coverage.py"', selector)
+
+    def test_unresolved_trusted_coverage_remains_fail_closed_with_candidate(self):
+        """Untrusted coverage stays fail-closed even when candidate declares the path.
+
+        When the trusted planner leaves a path unresolved (coverage_status !=
+        'resolved' or unresolved_coverage != []), the native planner must fail
+        closed regardless of whether the candidate coverage declares that path.
+        Candidate coverage can only add checks; it cannot resolve trusted
+        coverage or manufacture green evidence.
+        """
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        path = 'internal/unresolved/test_source.go'
+        trusted = {
+            'target_base_sha': 'a' * 40,
+            'head_sha': 'b' * 40,
+            'integration_sha': 'c' * 40,
+            'coverage_status': 'unresolved',
+            'broad_required': True,
+            'unresolved_coverage': ['unknown impact for ' + path],
+            'trusted_package_fallback_sources': [],
+        }
+        # Candidate coverage that declares the unresolved path.
+        candidate = {
+            'schema': self.coverage['schema'],
+            'release': self.coverage['release'],
+            'components': [{
+                'id': 'candidate.unresolved.path',
+                'path': path,
+                'surfaces': [
+                    'source.gate.atomic.docker.data.capabilities',
+                    'source.gate.atomic.podman.data.capabilities',
+                ],
+            }],
+            'native_checks': [],
+        }
+        # The native planner must fail closed, not accept the candidate.
+        with self.assertRaisesRegex(ValueError, 'stale or unresolved'):
+            native_planner.trusted_package_fallback_paths(
+                [path], trusted, target_base_sha='a' * 40,
+                head_sha='b' * 40, integration_sha='c' * 40)
+
+    def test_candidate_coverage_can_only_add_checks_and_cannot_override_minima(self):
+        """Candidate coverage can only add bounded checks.
+
+        It cannot replace or shrink the trusted per-source native minima, nor
+        re-classify a known base source. The additive merge preserves all
+        trusted policy and only appends explicitly candidate-marked additions.
+        """
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        # Use a known cataloged source.
+        path = 'internal/identityprovider/keycloak_files.go'
+        # Resolve the trusted gates for this known source.
+        trusted_gates, unowned = self.validator.resolve_covered_gates([path], self.coverage)
+        self.assertEqual([], unowned, 'trusted catalog must own this source')
+        self.assertTrue(trusted_gates)
+        # Build a candidate that attempts to override the trusted surfaces.
+        candidate = {
+            'schema': self.coverage['schema'],
+            'release': self.coverage['release'],
+            'components': [{
+                'id': 'candidate.override.attempt',
+                'path': path,
+                'surfaces': [],  # Empty surfaces: cannot shrink or replace.
+            }],
+            'native_checks': [],
+        }
+        # The additive merge must preserve the trusted policy.
+        merged = self.validator.additive_candidate_coverage(
+            self.coverage, candidate, [], requirements, [path])
+        # Find the trusted row and the candidate row in the merged catalog.
+        trusted_row = next((row for row in merged['components']
+                           if row.get('path') == path and row.get('id') != 'candidate.override.attempt'),
+                          None)
+        base_row = next((row for row in self.coverage['components']
+                        if row.get('path') == path), None)
+        self.assertIsNotNone(trusted_row)
+        self.assertIsNotNone(base_row)
+        # The trusted row must retain its original surfaces.
+        self.assertEqual(base_row['surfaces'], trusted_row['surfaces'])
+        # All trusted native check IDs must remain in the merged catalog.
+        trusted_native_ids = {row['id'] for row in self.coverage['native_checks']}
+        merged_native_ids = {row['id'] for row in merged['native_checks']}
+        self.assertTrue(trusted_native_ids <= merged_native_ids)
+
+
+
+class TrustedValkeyTLSAcceptanceTestFamilyTests(unittest.TestCase):
+    def fixture(self):
+        v = planner._coverage_module()
+        companion = set(planner.VALKEY_TLS_TEST_COMPANIONS.values())
+        tests = set(planner.VALKEY_TLS_TEST_COMPANIONS)
+        present = companion | tests
+        statuses = dict.fromkeys(present, 'modified')
+        coverage, inherited = v.inherit_native_source_families(
+            sorted(companion), json.loads((ROOT / 'pr-gate-coverage.json').read_text()))
+        row = {'id': 'test.fixture.valkey.tls.e2e',
+               'path': planner.VALKEY_TLS_E2E_TEST,
+               'surfaces': ['source.gate.atomic.docker.data.capabilities',
+                            'source.gate.atomic.podman.data.capabilities'],
+               'runtime_specific': True,
+               'required_test_names': ['TestAppLocalValkeyNativeTLSEndToEnd']}
+        coverage['components'].append(row)
+        for native in coverage['native_checks']:
+            if native['id'] in planner.ADMITTED_NATIVE_DATA_CAPABILITY_GATES:
+                native.setdefault('source_components', []).append(row['id'])
+        gates, _ = v.resolve_covered_gates(sorted(companion), coverage)
+        return coverage, statuses, present, inherited, set(gates)
+
+    def test_exact_native_valkey_test_family_and_fail_closed(self):
+        coverage, statuses, present, inherited, gates = self.fixture()
+        resolve = planner.trusted_valkey_tls_test_reasons
+        expected = {planner.APPLICATION_LIFECYCLE_UNRESOLVED + path
+                    for path in planner.VALKEY_TLS_TEST_COMPANIONS}
+        self.assertEqual(expected, resolve(coverage, statuses, present, inherited, gates))
+        path = 'internal/application/valkey_other_test.go'
+        self.assertEqual(expected, resolve(coverage, dict(statuses, **{path: 'added'}),
+                                          present | {path}, inherited, gates))
+        for missing in ('internal/application/backend_tls.go',
+                        'internal/application/runtime_postgres.go',
+                        planner.VALKEY_TLS_E2E_TEST):
+            self.assertEqual(set(), resolve(coverage, statuses, present - {missing}, inherited, gates))
+        for missing in inherited:
+            self.assertEqual(set(), resolve(coverage, statuses, present, inherited - {missing}, gates))
+        for missing in ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+                        'atomic/docker/durable-key-value', 'atomic/podman/durable-key-value'):
+            self.assertEqual(set(), resolve(coverage, statuses, present, inherited, gates - {missing}))
+        for label in ('deleted', 'renamed', 'unknown'):
+            self.assertEqual(set(), resolve(coverage, dict(statuses, **{planner.VALKEY_TLS_E2E_TEST: label}),
+                                             present, inherited, gates))
+        for change in ('missing', 'duplicate', 'test-name', 'one-engine', 'native-missing'):
+            bad = copy.deepcopy(coverage)
+            row = bad['components'][-1]
+            if change == 'missing':
+                bad['components'].pop()
+            elif change == 'duplicate':
+                bad['components'].append(copy.deepcopy(row))
+            elif change == 'test-name':
+                row['required_test_names'] = ['TestUnrelated']
+            elif change == 'one-engine':
+                row['surfaces'].pop()
+            else:
+                bad['native_checks'] = [r for r in bad['native_checks']
+                                        if r['id'] != 'native/podman/data-capabilities']
+            self.assertEqual(set(), resolve(bad, statuses, present, inherited, gates), change)
+
+    def test_regular_candidate_blob_excludes_symlink_and_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init', '-q', tmp], check=True)
+            regular = root / 'regular.go'
+            regular.write_text('package application\n')
+            (root / 'symlink.go').symlink_to('regular.go')
+            subprocess.run(['git', '-C', tmp, 'add', '-A'], check=True)
+            subprocess.run(['git', '-C', tmp, '-c', 'user.name=fixture',
+                            '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'], check=True)
+            head = subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'], text=True).strip()
+            self.assertEqual({'regular.go'}, planner._regular_candidate_paths(
+                tmp, head, {'regular.go', 'symlink.go', 'missing.go'}))
+
+    def test_exact_native_executor_delta_preserves_entire_base(self):
+        anchor = planner.VALKEY_NATIVE_ANCHOR
+        addition = planner.VALKEY_NATIVE_INVOCATION
+        before = b'case native\n' + anchor + b'  next test\n'
+        after = before.replace(anchor, addition + anchor)
+        self.assertTrue(planner.exact_valkey_native_executor_delta(before, after))
+        self.assertTrue(planner.exact_valkey_native_executor_delta(after, after))
+        for bad in (before, after.replace(b'next test', b'exit 0'),
+                    after.replace(anchor, b'# removed original test\n'),
+                    after + addition, addition + before):
+            self.assertFalse(planner.exact_valkey_native_executor_delta(before, bad))
+        self.assertFalse(planner.exact_valkey_native_executor_delta(before + anchor, after))
+
+    def test_exact_execution_proof_rejects_workflow_change_and_missing_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init', '-q', tmp], check=True)
+            executor = root / planner.VALKEY_NATIVE_EXECUTOR
+            workflow = root / planner.VALKEY_NATIVE_WORKFLOW
+            e2e = root / planner.VALKEY_TLS_E2E_TEST
+            for path in (executor, workflow, e2e):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            def commit():
+                subprocess.run(['git', '-C', tmp, 'add', '-A'], check=True)
+                subprocess.run(['git', '-C', tmp, '-c', 'user.name=fixture',
+                                '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'], check=True)
+                return subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'], text=True).strip()
+            before = b'case native\n' + planner.VALKEY_NATIVE_ANCHOR
+            executor.write_bytes(before)
+            workflow.write_text('existing runner\n')
+            base = commit()
+            executor.write_bytes(before.replace(planner.VALKEY_NATIVE_ANCHOR,
+                                 planner.VALKEY_NATIVE_INVOCATION + planner.VALKEY_NATIVE_ANCHOR))
+            e2e.write_text('package application\nfunc TestAppLocalValkeyNativeTLSEndToEnd(t *testing.T) {}\n')
+            head = commit()
+            def verify(h):
+                return planner.verified_valkey_native_execution(
+                    {'target_base_sha': base, 'integration_sha': h}, tmp)
+            self.assertTrue(verify(head))
+            workflow.write_text('changed runner\n')
+            self.assertFalse(verify(commit()))
+            workflow.write_text('existing runner\n')
+            e2e.write_text('package application\nfunc TestOther(t *testing.T) {}\n')
+            self.assertFalse(verify(commit()))
+            e2e.write_text('package application\nfunc TestAppLocalValkeyNativeTLSEndToEnd(t *testing.T) {}\n')
+            executor.write_bytes(before)
+            self.assertFalse(verify(commit()))
 
 if __name__ == '__main__':
     unittest.main()

@@ -1145,24 +1145,6 @@
       ]
     },
     {
-      "id": "source.internal_application_backend_tls_go",
-      "path": "internal/application/backend_tls.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_application_valkey_ha_go",
-      "path": "internal/application/valkey_ha.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
       "id": "source.internal.application.shared.backends.go",
       "path": "internal/application/shared_backends.go",
       "surfaces": [
@@ -5219,85 +5201,6 @@
       ]
     },
     {
-      "id": "source.internal_application_provider_pki_rotation_runtime_go",
-      "path": "internal/application/provider_pki_rotation_runtime.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_application_runtime_backend_probe_go",
-      "path": "internal/application/runtime_backend_probe.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_application_runtime_lifecycle_go",
-      "path": "internal/application/runtime_lifecycle.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_application_valkey_credential_rotation_go",
-      "path": "internal/application/valkey_credential_rotation.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_application_valkey_credential_rotation_helpers_go",
-      "path": "internal/application/valkey_credential_rotation_helpers.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_application_valkey_credential_rotation_runtime_go",
-      "path": "internal/application/valkey_credential_rotation_runtime.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal_application_valkey_native_tls_boundary_test_go",
-      "path": "internal/application/valkey_native_tls_boundary_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true,
-      "required_test_names": [
-        "TestAppLocalValkeyNativeTLSBoundarySingle",
-        "TestAppLocalValkeyNativeTLSBoundaryHA"
-      ]
-    },
-    {
-      "id": "source.internal_application_valkey_native_tls_test_go",
-      "path": "internal/application/valkey_native_tls_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true,
-      "required_test_names": [
-        "TestAppLocalValkeyNativeTLSBoundary"
-      ]
-    },
-    {
       "id": "source.internal_application_valkey_native_tls_runtime_test_go",
       "path": "internal/application/valkey_native_tls_runtime_test.go",
       "surfaces": [
@@ -5605,12 +5508,8 @@
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
         "source.internal_serviceaccess_perses_config_render_go",
-        "source.internal_application_provider_pki_rotation_runtime_go",
-        "source.internal_application_runtime_backend_probe_go",
-        "source.internal_application_runtime_lifecycle_go",
-        "source.internal_application_valkey_credential_rotation_go",
-        "source.internal_application_valkey_credential_rotation_helpers_go",
-        "source.internal_application_valkey_credential_rotation_runtime_go"
+        "source.internal_serviceaccess_http_gateway_go",
+        "source.internal_serviceaccess_http_gateway_test_go"
       ]
     },
     {
@@ -6064,12 +5963,8 @@
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
         "source.internal_serviceaccess_perses_config_render_go",
-        "source.internal_application_provider_pki_rotation_runtime_go",
-        "source.internal_application_runtime_backend_probe_go",
-        "source.internal_application_runtime_lifecycle_go",
-        "source.internal_application_valkey_credential_rotation_go",
-        "source.internal_application_valkey_credential_rotation_helpers_go",
-        "source.internal_application_valkey_credential_rotation_runtime_go"
+        "source.internal_serviceaccess_http_gateway_go",
+        "source.internal_serviceaccess_http_gateway_test_go"
       ]
     },
     {
@@ -6863,18 +6758,8 @@
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
         "source.canonical-cli.cmd.baha.target.definition.native.test",
         "source.internal_application_assets_valkey-image_dockerfile",
-        "source.internal_application_backend_tls_go",
-        "source.internal_application_valkey_ha_go",
         "source.internal_application_management_ui_go",
         "source.internal_providerui_application_go",
-        "source.internal_application_provider_pki_rotation_runtime_go",
-        "source.internal_application_runtime_backend_probe_go",
-        "source.internal_application_runtime_lifecycle_go",
-        "source.internal_application_valkey_credential_rotation_go",
-        "source.internal_application_valkey_credential_rotation_helpers_go",
-        "source.internal_application_valkey_credential_rotation_runtime_go",
-        "source.internal_application_valkey_native_tls_boundary_test_go",
-        "source.internal_application_valkey_native_tls_test_go",
         "source.internal_application_valkey_native_tls_runtime_test_go"
       ],
       "selection_scope": "focused"
@@ -6963,18 +6848,8 @@
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
         "source.canonical-cli.cmd.baha.target.definition.native.test",
         "source.internal_application_assets_valkey-image_dockerfile",
-        "source.internal_application_backend_tls_go",
-        "source.internal_application_valkey_ha_go",
         "source.internal_application_management_ui_go",
         "source.internal_providerui_application_go",
-        "source.internal_application_provider_pki_rotation_runtime_go",
-        "source.internal_application_runtime_backend_probe_go",
-        "source.internal_application_runtime_lifecycle_go",
-        "source.internal_application_valkey_credential_rotation_go",
-        "source.internal_application_valkey_credential_rotation_helpers_go",
-        "source.internal_application_valkey_credential_rotation_runtime_go",
-        "source.internal_application_valkey_native_tls_boundary_test_go",
-        "source.internal_application_valkey_native_tls_test_go",
         "source.internal_application_valkey_native_tls_runtime_test_go"
       ],
       "selection_scope": "focused"
@@ -7175,6 +7050,24 @@
         "source.canonical-cli.cmd.baha.control.plane.stop.native.test"
       ],
       "selection_scope": "focused"
+    }
+  ],
+  "source_components": [
+    {
+      "id": "source.internal_serviceaccess_http_gateway_go",
+      "path": "internal/serviceaccess/http_gateway.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_serviceaccess_http_gateway_test_go",
+      "path": "internal/serviceaccess/http_gateway_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ]
 }
