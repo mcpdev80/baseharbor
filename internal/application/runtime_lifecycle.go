@@ -52,8 +52,8 @@ func ExpectedRuntimeResourcesForIdentity(m Manifest, composeProject, resourcePro
 					service := valkeySentinelServiceName(instance, ordinal)
 					resources = append(resources, bhruntime.ProjectResource{Kind: "container", Name: composeProject + "-" + service + "-1"})
 				}
-				resources = append(resources, bhruntime.ProjectResource{Kind: "container", Name: composeProject + "-" + valkeyAccessService(instance) + "-1"})
 			}
+			resources = append(resources, bhruntime.ProjectResource{Kind: "container", Name: composeProject + "-" + valkeyAccessService(instance) + "-1"})
 		}
 	}
 	for _, instance := range RabbitMQInstanceNames(m) {

@@ -19,8 +19,7 @@ func TestExpectedRuntimeResourcesAreProjectScoped(t *testing.T) {
 		"baseharbor-mailflow-prod_postgres-data",
 		"baseharbor-mailflow-prod-valkey-1",
 		"baseharbor-mailflow-prod_valkey-data",
-		// Single-instance Valkey (count == 1) uses native TLS and has no
-		// HAProxy gateway container; only HA (count > 1) retains valkey-access.
+		"baseharbor-mailflow-prod-valkey-access-1",
 	}
 	if len(resources) != len(wantNames) {
 		t.Fatalf("expected %d resources, got %d", len(wantNames), len(resources))
