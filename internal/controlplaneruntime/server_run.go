@@ -439,6 +439,18 @@ func registerOperatorAPI(ctx context.Context, mux *http.ServeMux, cfg Config, de
 	return nil
 }
 
+// Server-level HTTP budgets. They are fixed, not configurable, so no
+// environment variable or listener can change them: the values are named here
+// once and asserted by the regression test that reads them back from the
+// production server constructor. The budgets and the endpoint-level
+// http.MaxBytesReader limits act independently of each other.
+const (
+	controlPlaneReadHeaderTimeout = 5 * time.Second
+	controlPlaneReadTimeout       = 30 * time.Second
+	controlPlaneWriteTimeout      = 30 * time.Second
+	controlPlaneIdleTimeout       = 60 * time.Second
+)
+
 func newControlPlaneServer(cfg Config, handler http.Handler) (*http.Server, error) {
 	tlsConfig, err := runtimeTLSConfig(cfg)
 	if err != nil {
@@ -447,10 +459,10 @@ func newControlPlaneServer(cfg Config, handler http.Handler) (*http.Server, erro
 	return &http.Server{
 		Addr:              cfg.listenAddr(),
 		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		ReadHeaderTimeout: controlPlaneReadHeaderTimeout,
+		ReadTimeout:       controlPlaneReadTimeout,
+		WriteTimeout:      controlPlaneWriteTimeout,
+		IdleTimeout:       controlPlaneIdleTimeout,
 		TLSConfig:         tlsConfig,
 	}, nil
 }
