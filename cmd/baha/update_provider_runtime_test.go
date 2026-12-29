@@ -569,6 +569,23 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 	if err := os.Chmod(retryJournalDir, 0700); err != nil {
 		t.Fatalf("Single provider retry journal permissions: %v", err)
 	}
+	// Mark the OpenBao Secrets step as recovered in the journal before retrying.
+	// The initial reconcile completed successfully and marked it "verified", but the
+	// subsequent recovery reverted OpenBao to 2.7.1. Without this transition,
+	// ExecuteJournaled would see "verified" and re-verify against 2.7.1, causing
+	// "previously verified Core provider ... is no longer ready: VERIFY_FAILED".
+	retryJournalPath := filepath.Join(retryJournalDir, "journal.json")
+	journal, err := coreupdate.LoadJournal(retryJournalPath, "v0.4.24")
+	if err != nil {
+		t.Fatalf("Single provider retry journal load: %v", err)
+	}
+	secretsDelta, err := providerDelta(plan, coreupdate.Secrets)
+	if err != nil {
+		t.Fatalf("Single provider retry secrets delta: %v", err)
+	}
+	if err := journal.Record(retryJournalPath, secretsDelta, "recovered"); err != nil {
+		t.Fatalf("Single provider retry mark secrets recovered: %v", err)
+	}
 	ops.receiptPath = filepath.Join(retryJournalDir, "receipts.json")
 	retryBound, err := ops.buildBoundProviderTransaction(ctx, plan, retryJournalDir, engine)
 	if err != nil {
@@ -591,7 +608,7 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 			Compose:  coreupdate.ComposeCheckpoint{Path: compose, Directory: filepath.Join(retryJournalDir, "compose-backups")},
 		}
 	}
-	if err := coreupdate.RunMixedProviderUpdates(ctx, plan, filepath.Join(retryJournalDir, "journal.json"), ops, retryAssets, retryHooks, func(d coreupdate.Delta) bool {
+	if err := coreupdate.RunMixedProviderUpdates(ctx, plan, retryJournalPath, ops, retryAssets, retryHooks, func(d coreupdate.Delta) bool {
 		return d.Installed.Kind == coreupdate.Secrets || d.Installed.Kind == coreupdate.Identity
 	}); err != nil {
 		t.Fatalf("Single provider productive retry after recovery: %v", err)
