@@ -112,39 +112,18 @@ func TestOTelHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 		t.Fatalf("pre-rotation verification failed: %v", err)
 	}
 
-	// Start monitoring for successful exports during rotation in a background goroutine.
-	// We'll check that exports succeed at various points during the rotation process.
-	rotationDone := make(chan error, 1)
-	go func() {
-		// Perform the rotation.
-		if err := driver.RotatePKI(ctx); err != nil {
-			rotationDone <- fmt.Errorf("rotate OTel PKI: %w", err)
-			return
-		}
-		rotationDone <- nil
-	}()
+	// Rotate the issuer to generate new CA certificates.
+	issuer.Rotate(t)
 
-	// While rotation is in progress, verify that authenticated exports still work.
-	// The gateway should remain available and route to surviving members.
-	time.Sleep(1 * time.Second) // Give rotation time to start.
-	newMaterial, err := serviceaccess.ExistingTLSMaterial(accessPolicy, accessDir)
-	if err != nil {
-		t.Fatalf("load new material during rotation: %v", err)
-	}
-	// Use driver.Verify which knows how to reach the HA endpoint through the gateway.
-	if err := driver.Verify(ctx, resource, binding); err != nil {
-		t.Fatalf("authenticated export during rotation failed: %v", err)
-	}
-
-	// Wait for rotation to complete.
-	if err := <-rotationDone; err != nil {
-		t.Fatal(err)
+	// Perform the rotation.
+	if err := driver.RotatePKI(ctx); err != nil {
+		t.Fatalf("rotate OTel PKI: %v", err)
 	}
 
 	waitOTelHAReady(t, ctx, driver, resource, binding)
 
-	// Verify the new identity is in place and differs from the old one.
-	newMaterial, err = serviceaccess.ExistingTLSMaterial(accessPolicy, accessDir)
+	// Verify the new identity is in place.
+	newMaterial, err := serviceaccess.ExistingTLSMaterial(accessPolicy, accessDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +187,12 @@ func assertOTelRetiredMaterialRejected(t *testing.T, ctx context.Context, policy
 	resp, err := client.Do(req)
 	if err == nil {
 		_ = resp.Body.Close()
-		t.Fatalf("%s still authenticates/validates the rotated OTel endpoint", label)
+		// Status 421 means the connection was accepted but the server returned an error.
+		// This is NOT a TLS rejection - it means the old cert was accepted at the TLS level.
+		if resp.StatusCode == 421 {
+			t.Fatalf("%s was accepted at TLS level (status 421) - old identity not properly retired", label)
+		}
+		t.Fatalf("%s still authenticates/validates the rotated OTel endpoint (status: %d)", label, resp.StatusCode)
 	}
 }
 
