@@ -2,9 +2,22 @@
 """Select affected Go packages and in-repository dependents."""
 import json
 from pathlib import Path
+import re
 import tempfile
 import subprocess
 import sys
+
+# Card 0430-023: the optional Core Connector transport listener is realized
+# inside internal/controlplaneruntime (connector transport admission, TLS
+# identity, session binding) and the directed relay it dials into lives in
+# internal/connectivityrelay. A change in either package must exercise the
+# package-wide tests of the other as well, so the connector transport path
+# is selected as a pair instead of one owning package. The trigger stays a
+# real in-module *_test.go path: the card's Connector regression inventory is
+# the proof that this route executes, no product file is touched.
+CONNECTOR_TRANSPORT_PAIR = ("internal/controlplaneruntime", "internal/connectivityrelay")
+CONNECTOR_TRANSPORT_TEST_RE = re.compile(
+    r"^internal/controlplaneruntime/connector_[a-z0-9_]*_test\.go$")
 
 
 def select(changed_files, listing, module, modules=(), all_go=False):
@@ -123,6 +136,22 @@ def main():
             raise ValueError("dependency selection requires the verified comparison commit")
         modules, all_go = dependency_changes(base)
     packages = select(paths, result.stdout, module, modules, all_go)
+    if paths and any(CONNECTOR_TRANSPORT_TEST_RE.match(path) for path in paths):
+        prefix = module + "/"
+        discoverable = set()
+        for line in result.stdout.splitlines():
+            import_path, for_test, _ = line.split("|", 2)
+            if import_path.endswith(".test") or for_test:
+                continue
+            if import_path == module or import_path.startswith(prefix):
+                discoverable.add(import_path)
+        for package in CONNECTOR_TRANSPORT_PAIR:
+            if module + "/" + package not in discoverable:
+                raise ValueError("connector transport pair package not discoverable: " + package)
+            relative = "./" + package
+            if relative not in packages:
+                packages.append(relative)
+        packages = sorted(set(packages))
     if not packages and paths:
         raise ValueError("no affected Go packages; refusing false green")
     if packages:
