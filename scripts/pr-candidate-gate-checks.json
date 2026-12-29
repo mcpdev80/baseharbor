@@ -144,6 +144,10 @@
         {
           "kind": "workflow_job",
           "target": "candidate_connector_transport_test"
+        },
+        {
+          "kind": "workflow_job",
+          "target": "candidate_connector_transport_podman"
         }
       ]
     },
