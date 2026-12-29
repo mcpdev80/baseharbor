@@ -18,6 +18,11 @@ func lokiConfig() string {
 server:
   http_listen_address: 0.0.0.0
   http_listen_port: 3100
+  http_tls_config:
+    cert_file: /run/baseharbor/loki-member/server.pem
+    key_file: /run/baseharbor/loki-member/server-key.pem
+    client_ca_file: /run/baseharbor/loki-member/ca.pem
+    client_auth_type: RequireAndVerifyClientCert
 common:
   path_prefix: /loki
   replication_factor: 1
@@ -49,6 +54,11 @@ func lokiHAConfig() string {
 server:
   http_listen_address: 0.0.0.0
   http_listen_port: 3100
+  http_tls_config:
+    cert_file: /run/baseharbor/loki-member/server.pem
+    key_file: /run/baseharbor/loki-member/server-key.pem
+    client_ca_file: /run/baseharbor/loki-member/ca.pem
+    client_auth_type: RequireAndVerifyClientCert
 common:
   path_prefix: /loki
   replication_factor: 2
@@ -94,18 +104,15 @@ compactor:
 `
 }
 
-func lokiHAAlloyConfig(config string, requireClient bool) string {
-	const old = `    url = "http://loki:3100/loki/api/v1/push"
-`
+func lokiAlloyConfigWithAccess(config string) string {
+	const old = `    url = "http://loki:3100/loki/api/v1/push"`
 	var replacement strings.Builder
-	replacement.WriteString("    url = \"https://loki:8443/loki/api/v1/push\"\n")
+	replacement.WriteString("    url = \"https://" + lokiGatewayHost + ":8443/loki/api/v1/push\"\n")
 	replacement.WriteString("    tls_config {\n")
 	replacement.WriteString("      ca_file     = \"/run/baseharbor/loki-access/ca.pem\"\n")
-	if requireClient {
-		replacement.WriteString("      cert_file   = \"/run/baseharbor/loki-access/client-cert.pem\"\n")
-		replacement.WriteString("      key_file    = \"/run/baseharbor/loki-access/client-key.pem\"\n")
-	}
-	replacement.WriteString("      server_name = \"loki\"\n")
+	replacement.WriteString("      cert_file   = \"/run/baseharbor/loki-access/client-cert.pem\"\n")
+	replacement.WriteString("      key_file    = \"/run/baseharbor/loki-access/client-key.pem\"\n")
+	fmt.Fprintf(&replacement, "      server_name = %s\n", strconv.Quote(lokiGatewayHost))
 	replacement.WriteString("    }\n")
 	return strings.Replace(config, old, replacement.String(), 1)
 }
@@ -348,18 +355,10 @@ func providerComposeYAMLForModeAndAccess(placement Placement, registrations []Re
 	}
 	lokiService := "loki"
 	alloyService := "alloy"
-	accessSpec := lokiAccessSpec()
-	if storageNetwork != "" {
-		accessSpec.HealthURI = "/ready"
-		accessSpec.Upstream = ""
-		accessSpec.Upstreams = []string{"http://loki-1:3100", "http://loki-2:3100", "http://loki-3:3100"}
-		accessSpec.NetworkAliases = []string{"loki"}
-		accessSpec.CertificateNames = []string{"loki"}
-	}
+	accessSpec := lokiGatewaySpecFor(placement, storageNetwork != "")
 	if placement.Scope == capability.ScopeApplication {
 		lokiService = "baseharbor-internal-loki"
 		alloyService = "baseharbor-internal-alloy"
-		accessSpec.ServiceName = "baseharbor-internal-loki-access"
 	}
 	var b strings.Builder
 	b.WriteString("services:\n")
@@ -373,6 +372,7 @@ func providerComposeYAMLForModeAndAccess(placement Placement, registrations []Re
 		b.WriteString("    tmpfs: [\"/tmp:rw,noexec,nosuid,nodev\"]\n")
 		b.WriteString("    volumes:\n")
 		b.WriteString("      - ./loki.yaml:/etc/loki/loki.yaml:ro\n")
+		b.WriteString("      - ./members/server:/run/baseharbor/loki-member:ro\n")
 		b.WriteString("      - loki-data:/loki\n")
 		if placement.Scope == capability.ScopeApplication {
 			b.WriteString("    networks:\n      logs-internal:\n        aliases:\n          - loki\n")
@@ -405,9 +405,10 @@ func providerComposeYAMLForModeAndAccess(placement Placement, registrations []Re
 			b.WriteString("      SSL_CERT_FILE: /run/baseharbor/object-storage/ca.pem\n")
 			b.WriteString("    volumes:\n")
 			b.WriteString("      - ./loki.yaml:/etc/loki/loki.yaml:ro\n")
+			b.WriteString("      - ./members/server:/run/baseharbor/loki-member:ro\n")
 			b.WriteString("      - ./object-storage-ca.pem:/run/baseharbor/object-storage/ca.pem:ro\n")
 			fmt.Fprintf(&b, "      - loki-data-%d:/loki\n", ordinal)
-			b.WriteString("    networks:\n      logs-internal: {}\n      object-storage: {}\n")
+			b.WriteString("    networks:\n      logs-internal: {}\n      object-storage-internal: {}\n")
 		}
 	}
 	b.WriteString(serviceaccess.HTTPGatewayComposeService(access, accessSpec))
@@ -421,9 +422,7 @@ func providerComposeYAMLForModeAndAccess(placement Placement, registrations []Re
 	b.WriteString("    tmpfs: [\"/tmp:rw,noexec,nosuid,nodev,mode=1777\"]\n")
 	b.WriteString("    volumes:\n")
 	b.WriteString("      - ./config.alloy:/etc/alloy/config.alloy:ro\n")
-	if storageNetwork != "" {
-		b.WriteString("      - ./service-access/runtime:/run/baseharbor/loki-access:ro\n")
-	}
+	b.WriteString("      - ./collector-access:/run/baseharbor/loki-access:ro\n")
 	if mode == bhruntime.LogCollectionJournald {
 		b.WriteString("      - /var/log/journal:/var/log/journal:ro\n")
 		b.WriteString("      - /etc/machine-id:/etc/machine-id:ro\n")
@@ -446,19 +445,19 @@ func providerComposeYAMLForModeAndAccess(placement Placement, registrations []Re
 			fmt.Fprintf(&b, "      - %s\n", strconv.Quote(fmt.Sprintf("127.0.0.1:%d:%d/tcp", platformPort, platformPort)))
 		}
 	}
-	if storageNetwork == "" {
-		fmt.Fprintf(&b, "    depends_on: [%s]\n", lokiService)
-	} else {
-		b.WriteString("    depends_on: [loki-access]\n")
-	}
+	fmt.Fprintf(&b, "    depends_on: [%s]\n", accessSpec.ServiceName)
 	b.WriteString("    networks: [logs-internal, logs-publish]\n")
 	b.WriteString("networks:\n")
 	b.WriteString("  logs-internal:\n")
 	b.WriteString("    internal: true\n")
 	fmt.Fprintf(&b, "    name: %s\n", strconv.Quote(placement.Network))
 	if storageNetwork != "" {
-		b.WriteString("  object-storage:\n    external: true\n")
-		fmt.Fprintf(&b, "    name: %s\n", strconv.Quote(storageNetwork))
+		// Loki HA members reach the S3 gateway through the provider's internal
+		// network only. The shared object-storage network is deliberately NOT
+		// joined: it is not internal, so any workload attached to it could
+		// otherwise reach the members' 0.0.0.0:3100 listener without mTLS.
+		b.WriteString("  object-storage-internal:\n    external: true\n")
+		fmt.Fprintf(&b, "    name: %s\n", strconv.Quote(storageNetwork+"-internal"))
 	}
 	b.WriteString("  logs-publish:\n")
 	b.WriteString("    driver: bridge\n")
