@@ -2450,6 +2450,18 @@
       ]
     },
     {
+      "id": "source.internal.metrics.prometheus.ha.runtime.integration.test.go",
+      "path": "internal/metrics/prometheus_ha_runtime_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestPrometheusHARuntimeFailoverAcceptanceInCI"
+      ]
+    },
+    {
       "id": "source.internal.metrics.topology.runtime.integration.test.go",
       "path": "internal/metrics/topology_runtime_integration_test.go",
       "runtime_specific": true,
