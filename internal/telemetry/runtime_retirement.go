@@ -20,6 +20,8 @@ func ExistingRuntimeInventoryAt(dataDir, namespace, traceNetwork string) (Provid
 	if err != nil {
 		return files, nil, err
 	}
+	
+	// Try the new native TLS layout first (current code).
 	// Reconstruct member TLS material path for native TLS inventory.
 	memberTLS := serviceaccess.NativeTLSFiles{
 		Dir: filepath.Join(files.Dir, "members", "service-access"),
@@ -28,6 +30,7 @@ func ExistingRuntimeInventoryAt(dataDir, namespace, traceNetwork string) (Provid
 			ServerCertificate: filepath.Join(files.Dir, "members", "service-access", "runtime", "server.pem"),
 		},
 	}
+	
 	// Use correct renderer based on member count.
 	var canonical string
 	if members > 1 {
@@ -71,8 +74,34 @@ func ExistingRuntimeInventoryAt(dataDir, namespace, traceNetwork string) (Provid
 	} else {
 		canonical = providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork, memberTLS, files.Network, members, true)
 	}
+	
+	// Try inventory with the new layout first.
 	resources, err := bhruntime.ExistingCanonicalProjectInventory(files.Project, files.Compose, canonical, files.Env)
-	return files, resources, err
+	if err == nil {
+		return files, resources, nil
+	}
+	
+	// If the new layout doesn't match, try the old gateway-based layout
+	// (from develop before native TLS migration). This allows existing
+	// installations to be recognized and retired properly.
+	legacyDir := filepath.Join(files.Dir, "service-access")
+	legacyAccess := serviceaccess.HTTPGatewayFiles{
+		Dir: legacyDir,
+		Caddyfile: filepath.Join(legacyDir, "config", "Caddyfile"),
+		Material: serviceaccess.TLSMaterial{
+			ServerName:        "otel-collector",
+			ServerCertificate: filepath.Join(legacyDir, "runtime", "server.pem"),
+		},
+	}
+	legacyCanonical := providerComposeYAMLWithTraceNetworkAndAccessForNetwork(traceNetwork, legacyAccess, files.Network, members)
+	
+	resources, err = bhruntime.ExistingCanonicalProjectInventory(files.Project, files.Compose, legacyCanonical, files.Env)
+	if err != nil {
+		// Neither layout matches; return the original error from the new layout check.
+		return files, nil, err
+	}
+	
+	return files, resources, nil
 }
 
 // Shared Core project siblings and attached consumer networks are not removal
