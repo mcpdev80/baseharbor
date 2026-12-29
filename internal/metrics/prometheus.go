@@ -149,6 +149,7 @@ type sourceRegistration struct {
 	Application   string `json:"application"`
 	Environment   string `json:"environment"`
 	Network       string `json:"network"`
+	NetworkKey    string `json:"network_key,omitempty"`
 	RuntimeVolume string `json:"runtime_volume,omitempty"`
 }
 

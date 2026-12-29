@@ -16,28 +16,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 )
-
-func reloadConfig(ctx context.Context, client *http.Client, endpoint string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/-/reload", nil)
-	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("Prometheus reload returned HTTP %d", resp.StatusCode)
-	}
-	return nil
-}
 
 func waitReady(ctx context.Context, client *http.Client, endpoint string) error {
 	ticker := time.NewTicker(500 * time.Millisecond)
@@ -474,4 +458,46 @@ func allocatePort() (int, error) {
 	}
 	defer listener.Close()
 	return listener.Addr().(*net.TCPAddr).Port, nil
+}
+
+// buildPrometheusAccessSpec constructs the HTTP gateway access specification for Prometheus.
+// In managed (non-dev) mode, it denies admin-only paths to enforce strict separation.
+// Runtime reconciliation uses the provider-owned process signal, not HTTP.
+// Development reload is permitted only with materialized management credentials;
+// stopping a managed member through the public gateway is never permitted.
+func buildPrometheusAccessSpec(env, ca string, members int, values map[string]string) serviceaccess.HTTPGatewaySpec {
+	spec := prometheusHAAccessSpec(ca, members)
+	spec.DenyPaths = []string{"/-/quit"}
+	if env == "dev" && strings.TrimSpace(values["BASEHARBOR_PROMETHEUS_UI_USER"]) != "" &&
+		values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"] != "" &&
+		values["BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"] != "" {
+		spec.HealthAuthorizationEnv = "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"
+	} else {
+		spec.DenyPaths = append(spec.DenyPaths, "/-/reload", "/api/v1/admin/", "/flags",
+			"/api/v1/status/flags", "/api/v1/status/config")
+	}
+	return spec
+}
+
+func clearManagedPrometheusCredentials(path string, values map[string]string) error {
+	changed := false
+	for _, key := range []string{"BASEHARBOR_PROMETHEUS_UI_USER", "BASEHARBOR_PROMETHEUS_UI_PASSWORD", "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"} {
+		if _, ok := values[key]; ok {
+			delete(values, key)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var env strings.Builder
+	for _, key := range keys {
+		fmt.Fprintf(&env, "%s=%s\n", key, values[key])
+	}
+	return os.WriteFile(path, []byte(env.String()), 0o600)
 }
