@@ -106,7 +106,7 @@ case "$mode" in
       done
     fi
     if (( ${#packages[@]} > 0 )); then
-      go test -p 1 "${packages[@]}" -count=1
+      python3 scripts/pr-go-unit-shard.py --mode package-evidence -- -p 1 "${packages[@]}" -count=1
     fi
     if [[ "$mode" == changed-paths ]]; then
       if (( ${#packages[@]} > 0 )); then go vet "${packages[@]}"; fi
@@ -115,7 +115,7 @@ case "$mode" in
     exit 0
     ;;
   all)
-    go test ./... -count=1
+    python3 scripts/pr-go-unit-shard.py --mode package-evidence -- ./... -count=1
     ;;
   cli-0|cli-1|cli-2|cli-3|packages)
     python3 scripts/pr-go-unit-shard.py --mode "$mode"
