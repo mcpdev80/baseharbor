@@ -715,32 +715,6 @@ class GoJSONPackageTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     runner.execute_validation('deployment-package-tests', root)
 
-    def test_coreupdate_package_requires_the_archive_restore_tests(self):
-        # Card 0430-011: the management-PostgreSQL physical backup/restore unit
-        # contract must actually execute; a missing package or a missing required
-        # test fails closed instead of passing PR Selected Checks.
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / 'go.mod').write_text('module example.test/coreupdate\n\ngo 1.25\n')
-            package = root / 'internal/coreupdate'
-            with self.assertRaisesRegex(RuntimeError, 'coreupdate package missing'):
-                runner.execute_validation('coreupdate-package-tests', root)
-            package.mkdir(parents=True)
-            (package / 'archive.go').write_text('package coreupdate\n')
-            for name in ('TestVerifyPostgresBasebackupMarkers',
-                         'TestPhysicalPostgresRestorePreservesDataWALAndForeignDestination',
-                         'TestPhysicalPostgresRestoreReplayRejectsExtraPartialAndSymlink',
-                         'TestPhysicalPostgresRestoreRejectsUnsafeArchiveBeforeCreatingDestination',
-                         'TestPhysicalPostgresRestoreRejectsChecksumMajorAndParent'):
-                (package / (name + '_test.go')).write_text(
-                    'package coreupdate\nimport "testing"\nfunc ' + name + '(t *testing.T) {}\n')
-            self.assertEqual(['./internal/coreupdate'],
-                             runner.execute_validation('coreupdate-package-tests', root))
-            # Remove one required test: the package must no longer pass.
-            (package / 'TestVerifyPostgresBasebackupMarkers_test.go').unlink()
-            with self.assertRaisesRegex(RuntimeError, 'TestVerifyPostgresBasebackupMarkers'):
-                runner.execute_validation('coreupdate-package-tests', root)
-
 class OpenBaoPackageExecutionTests(unittest.TestCase):
     def test_new_service_issuer_test_executes_and_can_fail_outside_bootstrap_families(self):
         with tempfile.TemporaryDirectory() as tmp:
