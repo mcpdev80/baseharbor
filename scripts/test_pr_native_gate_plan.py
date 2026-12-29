@@ -714,13 +714,29 @@ class NativeGatePlanTests(unittest.TestCase):
 
     def test_native_backend_otlp_family_requires_all_protected_routes(self):
         requirements=json.loads((ROOT / "release-requirements.json").read_text())
-        pairs=[(["internal/application/backend_tls.go","internal/application/runtime_lifecycle.go","internal/application/valkey_credential_rotation.go"], ("lifecycle","connectivity","data-capabilities","observability","policy","control-plane-recovery"), [{"id":f"native/{e}/data-capabilities","runtime":e} for e in ("docker","podman")]),(["internal/telemetry/otlp_identity.go","internal/telemetry/runtime_retirement.go"], ("observability","tempo-runtime"), [])]
-        for paths, names, expected in pairs:
-            gates={f"atomic/{e}/{g}" for e in ("docker","podman") for g in names}
-            self.assertEqual({"include":expected},planner.plan_native_impact(paths,coverage,requirements,trusted_runtime_gates=gates))
+        pairs = [
+            (["internal/application/backend_tls.go", "internal/application/runtime_lifecycle.go",
+              "internal/application/valkey_credential_rotation.go"],
+             ("lifecycle", "connectivity", "data-capabilities", "observability", "policy",
+              "control-plane-recovery", "durable-key-value", "rabbitmq-runtime", "mongodb-runtime"),
+             True),
+            (["internal/telemetry/otlp_identity.go", "internal/telemetry/runtime_retirement.go"],
+             ("observability", "tempo-runtime"), False),
+        ]
+        for paths, names, data in pairs:
+            gates = {f"atomic/{e}/{g}" for e in ("docker", "podman") for g in names}
+            gates.update(f"integration/{e}/coreless-lifecycle" for e in ("docker", "podman"))
+            expected = []
+            for e in ("docker", "podman"):
+                expected.append({"id": f"native/{e}/coreless-lifecycle", "runtime": e})
+                if data:
+                    expected.append({"id": f"native/{e}/data-capabilities", "runtime": e,
+                                     "core_capability_tests_also_selected": True})
+            self.assertEqual({"include": expected}, planner.plan_native_impact(paths, coverage, requirements, trusted_runtime_gates=gates))
             for missing in gates:
-                with self.assertRaisesRegex(ValueError,"absent from the trusted planner selected_gates"):
-                    planner.plan_native_impact(paths,coverage,requirements,trusted_runtime_gates=gates-{missing})
+                with self.assertRaisesRegex(ValueError, "absent from the trusted planner selected_gates"):
+                    planner.plan_native_impact(paths, coverage, requirements, trusted_runtime_gates=gates-{missing})
+
 
 
 if __name__ == '__main__':

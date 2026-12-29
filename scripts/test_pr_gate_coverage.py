@@ -2193,9 +2193,25 @@ class TrustedNativeFamilyTests(unittest.TestCase):
         otlp = ["internal/telemetry/"+x+".go" for x in ("otlp","otlp_identity","realization","runtime_retirement")]
         inherited, admitted = coverage_module.inherit_native_source_families(valkey+otlp, trusted)
         self.assertEqual(set(valkey+otlp), admitted)
-        self.assertEqual((sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("data-capabilities","lifecycle","connectivity","observability","policy","control-plane-recovery")),[]),coverage_module.resolve_covered_gates(valkey,inherited))
-        self.assertEqual(["native/docker/data-capabilities","native/podman/data-capabilities"],coverage_module.resolve_native_checks(valkey,inherited))
-        self.assertEqual((sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("observability","tempo-runtime")),[]),coverage_module.resolve_covered_gates(otlp,inherited))
+        families = [
+            (valkey[4:], ("data-capabilities", "lifecycle", "durable-key-value"), False, True),
+            ([valkey[0], valkey[2]], ("data-capabilities", "observability", "policy",
+                                    "control-plane-recovery", "durable-key-value", "rabbitmq-runtime", "mongodb-runtime"), False, True),
+            ([valkey[1]], ("data-capabilities", "observability", "policy",
+                          "control-plane-recovery", "durable-key-value"), False, True),
+            ([valkey[3]], ("data-capabilities", "lifecycle", "connectivity", "observability", "policy",
+                          "durable-key-value", "rabbitmq-runtime", "mongodb-runtime"), True, True),
+            (otlp, ("observability", "tempo-runtime"), True, False),
+        ]
+        for paths, names, coreless, data in families:
+            expected_gates = {f"atomic/{e}/{g}" for e in ("docker", "podman") for g in names}
+            expected_native = {f"native/{e}/data-capabilities" for e in ("docker", "podman")} if data else set()
+            if coreless:
+                expected_gates.update(f"integration/{e}/coreless-lifecycle" for e in ("docker", "podman"))
+                expected_native.update(f"native/{e}/coreless-lifecycle" for e in ("docker", "podman"))
+            for path in paths:
+                self.assertEqual((sorted(expected_gates), []), coverage_module.resolve_covered_gates([path], inherited))
+                self.assertEqual(sorted(expected_native), coverage_module.resolve_native_checks([path], inherited))
         unknown=["internal/application/valkey_credential_rotation_bypass.go","internal/application/backend_tls_test.go","internal/application/other_tls.go","internal/telemetry/otlp_identity_test.go","internal/telemetry/otlp_identity_untrusted.go","internal/telemetry/unknown.go","internal/authority/otlp.go"]
         self.assertEqual(set(),coverage_module.inherit_native_source_families(unknown,trusted)[1])
         candidate={"schema":trusted["schema"],"release":trusted["release"],"components":[{"id":"candidate.bad","path":valkey[0],"surfaces":["source.gate.atomic.docker.data.capabilities"],"runtime_specific":False}],"native_checks":[]}
@@ -2204,14 +2220,25 @@ class TrustedNativeFamilyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             coverage_module.additive_candidate_coverage(inherited,candidate,[],requirements,valkey+otlp,approved_native_additions={valkey[0]:["source.gate.atomic.docker.data.capabilities"]})
         import copy
-        for problem in ("duplicate","missing","runtime","surface","scope"):
-            broken=copy.deepcopy(trusted);row=next(r for r in broken["gates"] if r["id"]=="atomic/podman/tempo-runtime")
-            if problem=="duplicate":broken["gates"].append(copy.deepcopy(row))
-            elif problem=="missing":broken["gates"].remove(row)
-            elif problem=="runtime":row["runtime"]="docker"
-            elif problem=="surface":row["covers"].remove("gate.tempo-runtime")
-            else:row["selection_scope"]="release-only"
-            with self.assertRaises(ValueError):coverage_module.inherit_native_source_families(otlp,broken)
+        for paths, gate, surface, group in (
+                (valkey[4:], "atomic/podman/durable-key-value", "gate.durable-key-value", "gates"),
+                (valkey[:1], "atomic/docker/rabbitmq-runtime", "gate.rabbitmq-runtime", "gates"),
+                (valkey[:1], "atomic/podman/mongodb-runtime", "gate.mongodb-runtime", "gates"),
+                (otlp, "atomic/podman/tempo-runtime", "gate.tempo-runtime", "gates"),
+                (otlp, "integration/docker/coreless-lifecycle", "source.gate.integration.docker.coreless.lifecycle", "gates"),
+                (otlp, "native/podman/coreless-lifecycle", "source.gate.integration.podman.coreless.lifecycle", "native_checks")):
+            for problem in ("duplicate", "missing", "runtime", "surface", "scope"):
+                with self.subTest(gate=gate, problem=problem):
+                    broken = copy.deepcopy(trusted)
+                    row = next(r for r in broken[group] if r["id"] == gate)
+                    if problem == "duplicate": broken[group].append(copy.deepcopy(row))
+                    elif problem == "missing": broken[group].remove(row)
+                    elif problem == "runtime": row["runtime"] = "podman" if row["runtime"] == "docker" else "docker"
+                    elif problem == "surface": row["covers"].remove(surface)
+                    else: row["selection_scope"] = "release-only"
+                    with self.assertRaises(ValueError):
+                        coverage_module.inherit_native_source_families(paths, broken)
+
 
 
 if __name__ == "__main__":

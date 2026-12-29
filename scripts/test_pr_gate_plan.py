@@ -6117,13 +6117,13 @@ class TrustedFamilyReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             plan,native=self._replay(Path(tmp),sources)
         self.assertEqual("resolved",plan["coverage_status"])
-        self.assertEqual(sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("data-capabilities","lifecycle","connectivity","observability","policy","control-plane-recovery")),plan["selected_gates"])
-        self.assertEqual({"include":[{"id":"native/docker/data-capabilities","runtime":"docker"},{"id":"native/docker/perses-runtime-smoke","runtime":"docker"},{"id":"native/podman/data-capabilities","runtime":"podman"}]},native)
+        self.assertEqual(sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("data-capabilities","lifecycle","connectivity","observability","policy","control-plane-recovery","durable-key-value","rabbitmq-runtime","mongodb-runtime")) + [f"integration/{e}/coreless-lifecycle" for e in ("docker","podman")],plan["selected_gates"])
+        self.assertEqual({"include":[{"id":"native/docker/coreless-lifecycle","runtime":"docker"},{"id":"native/docker/data-capabilities","runtime":"docker","core_capability_tests_also_selected":True},{"id":"native/docker/perses-runtime-smoke","runtime":"docker"},{"id":"native/podman/coreless-lifecycle","runtime":"podman"},{"id":"native/podman/data-capabilities","runtime":"podman","core_capability_tests_also_selected":True}]},native)
         with tempfile.TemporaryDirectory() as tmp:
             plan,native=self._replay(Path(tmp),otlp,added_paths={otlp[1]})
         self.assertEqual("resolved",plan["coverage_status"])
-        self.assertEqual(sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("observability","tempo-runtime")),plan["selected_gates"])
-        self.assertEqual({"include":[]},native)
+        self.assertEqual(sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("observability","tempo-runtime")) + [f"integration/{e}/coreless-lifecycle" for e in ("docker","podman")],plan["selected_gates"])
+        self.assertEqual({"include":[{"id":f"native/{e}/coreless-lifecycle","runtime":e} for e in ("docker","podman")]},native)
 
 
     def test_compose_resource_inventory_modified_and_added_plan_replay(self):
