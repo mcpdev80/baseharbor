@@ -2355,7 +2355,6 @@ jobs:
       BASEHARBOR_TEST_RUNTIME: docker
       BASEHARBOR_CONNECTOR_RUNTIME_ACCEPTANCE: "true"
       BASEHARBOR_CONNECTOR_RUNTIME_KIND: docker
-      BASEHARBOR_CONNECTOR_RUNTIME_IMAGE: ghcr.io/mcpdev80/baseharbor-node-connector@sha256:d8e5f60b3281451e3b8a5d61f65463c36b5e10b633830e99a622c6b67c79e9c9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2372,16 +2371,21 @@ jobs:
           ref: 0e16bd1adc5035717109ccafe1812700f8d10383
           path: candidate-connector
           persist-credentials: false
-      - name: Build Connector binary
-        run: |
-          set -euo pipefail
-          cd candidate-connector
-          go build -o ../candidate-connector-bin ./cmd/baseharbor-node-connector
-          cd ..
-          test -f candidate-connector-bin
-          echo "BASEHARBOR_TEST_CONNECTOR_BIN=$(pwd)/candidate-connector-bin" >> $GITHUB_ENV
       - name: Prepare isolated rootless runtime
         run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Build pinned Connector and resolve test image
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="$RUNNER_TEMP/baseharbor-node-connector"
+          (cd "$GITHUB_WORKSPACE/candidate-connector" && go build -trimpath -o "$binary" ./cmd/baseharbor-node-connector)
+          test -x "$binary"
+          echo "BASEHARBOR_TEST_CONNECTOR_BIN=$binary" >> "$GITHUB_ENV"
+          docker pull docker.io/library/alpine:3.23
+          image="$(docker image inspect docker.io/library/alpine:3.23 --format '{{index .RepoDigests 0}}')"
+          [[ "$image" =~ ^docker\.io/library/alpine@sha256:[0-9a-f]{64}$ ]]
+          echo "BASEHARBOR_CONNECTOR_RUNTIME_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "Connector transport test image: $image" >> "$GITHUB_STEP_SUMMARY"
       - name: Run candidate gate
         shell: bash
         run: |
