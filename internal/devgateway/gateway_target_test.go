@@ -75,9 +75,30 @@ func TestTargetGatewayBoundedRequests(t *testing.T) {
 
 	config := renderCaddyfile(routes, 18443)
 
-	// Verify that request body size limits are enforced
-	// Note: The current devgateway renderer may not have explicit body limits
-	// This test documents the expected behavior for future implementation
+	// Verify that request body size limits are enforced (card 0430-020)
+	if !strings.Contains(config, "request_body {") {
+		t.Errorf("gateway must enforce request body size limits, got config:\n%s", config)
+	}
+	if !strings.Contains(config, "max_size "+gatewayRequestBodyLimit) {
+		t.Errorf("gateway must set request_body max_size to %s, got config:\n%s", gatewayRequestBodyLimit, config)
+	}
+
+	// Verify that maximum header size is enforced (card 0430-020)
+	if !strings.Contains(config, "max_header_size "+gatewayMaxHeaderSize) {
+		t.Errorf("gateway must set max_header_size to %s, got config:\n%s", gatewayMaxHeaderSize, config)
+	}
+
+	// Verify that server timeouts are configured to prevent resource exhaustion (card 0430-020)
+	if !strings.Contains(config, "read_header_timeout "+gatewayReadHeaderTimeout) {
+		t.Errorf("gateway must configure read_header_timeout to %s, got config:\n%s", gatewayReadHeaderTimeout, config)
+	}
+	if !strings.Contains(config, "read_body_timeout "+gatewayReadBodyTimeout) {
+		t.Errorf("gateway must configure read_body_timeout to %s, got config:\n%s", gatewayReadBodyTimeout, config)
+	}
+	if !strings.Contains(config, "idle_timeout "+gatewayIdleTimeout) {
+		t.Errorf("gateway must configure idle_timeout to %s, got config:\n%s", gatewayIdleTimeout, config)
+	}
+
 	if !strings.Contains(config, "reverse_proxy") {
 		t.Errorf("gateway must have reverse_proxy directive, got config:\n%s", config)
 	}
@@ -140,6 +161,23 @@ func TestTargetGatewayUpstreamTrustBoundary(t *testing.T) {
 	}
 
 	config := renderCaddyfile(normalized, 18443)
+
+	// Verify that transport timeouts are configured (card 0430-020)
+	if !strings.Contains(config, "dial_timeout "+gatewayTransportDialTimeout) {
+		t.Errorf("upstream must configure dial_timeout to %s, got config:\n%s", gatewayTransportDialTimeout, config)
+	}
+	if !strings.Contains(config, "expect_continue_timeout "+gatewayTransportExpectContinueTimeout) {
+		t.Errorf("upstream must configure expect_continue_timeout to %s, got config:\n%s", gatewayTransportExpectContinueTimeout, config)
+	}
+	if !strings.Contains(config, "read_timeout "+gatewayTransportReadTimeout) {
+		t.Errorf("upstream must configure read_timeout to %s, got config:\n%s", gatewayTransportReadTimeout, config)
+	}
+	if !strings.Contains(config, "write_timeout "+gatewayTransportWriteTimeout) {
+		t.Errorf("upstream must configure write_timeout to %s, got config:\n%s", gatewayTransportWriteTimeout, config)
+	}
+	if !strings.Contains(config, "tls_handshake_timeout "+gatewayTransportTLSHandshakeTimeout) {
+		t.Errorf("upstream must configure tls_handshake_timeout to %s, got config:\n%s", gatewayTransportTLSHandshakeTimeout, config)
+	}
 
 	// Verify that the trust pool is explicitly configured (not using system defaults)
 	if !strings.Contains(config, "tls_trust_pool file") {
