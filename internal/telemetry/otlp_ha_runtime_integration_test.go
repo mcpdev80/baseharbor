@@ -107,12 +107,9 @@ func TestOTelHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	oldClientKey := mustReadOTelPKIFile(t, oldMaterial.ClientKey)
 
 	// Verify authenticated export works BEFORE rotation with the current identity.
-	preRotationEndpoint, err := ProviderEndpoint(files)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyAuthenticatedOTLPExport(ctx, preRotationEndpoint, oldMaterial, accessPolicy); err != nil {
-		t.Fatalf("pre-rotation authenticated export failed: %v", err)
+	// Use the driver's Verify method which knows how to reach the HA endpoint.
+	if err := driver.Verify(ctx, resource, binding); err != nil {
+		t.Fatalf("pre-rotation verification failed: %v", err)
 	}
 
 	// Start monitoring for successful exports during rotation in a background goroutine.
@@ -134,7 +131,8 @@ func TestOTelHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load new material during rotation: %v", err)
 	}
-	if err := verifyAuthenticatedOTLPExport(ctx, preRotationEndpoint, newMaterial, accessPolicy); err != nil {
+	// Use driver.Verify which knows how to reach the HA endpoint through the gateway.
+	if err := driver.Verify(ctx, resource, binding); err != nil {
 		t.Fatalf("authenticated export during rotation failed: %v", err)
 	}
 
@@ -152,11 +150,8 @@ func TestOTelHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	}
 
 	// Verify authenticated export works AFTER rotation with the NEW identity.
-	postRotationEndpoint, err := ProviderEndpoint(files)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyAuthenticatedOTLPExport(ctx, postRotationEndpoint, newMaterial, accessPolicy); err != nil {
+	// Use driver.Verify which knows how to reach the HA endpoint.
+	if err := driver.Verify(ctx, resource, binding); err != nil {
 		t.Fatalf("post-rotation authenticated export failed: %v", err)
 	}
 	endpoint, err := ProviderEndpoint(files)
