@@ -2413,6 +2413,46 @@ jobs:
           docker pull "$image"
           echo "BASEHARBOR_CONNECTOR_RUNTIME_IMAGE=$image" >> "$GITHUB_ENV"
           echo "Connector transport test image: $image" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run Connector contract tests
+        shell: bash
+        working-directory: ${{ github.workspace }}/candidate-connector
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/connector-targetaccess-contract-test.jsonl"
+          set +e
+          go test -json -count=1 ./internal/targetaccess > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          tests_seen = set()
+          actions_by_test = {}
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              test_name = event.get("Test")
+              action = event.get("Action")
+              # Top-level tests only: no "." (package prefix) and no "/" (subtest)
+              if test_name and "." not in test_name and "/" not in test_name:
+                  tests_seen.add(test_name)
+                  actions_by_test.setdefault(test_name, set()).add(action)
+          passed = sum(1 for actions in actions_by_test.values() if "pass" in actions)
+          skipped = sum(1 for actions in actions_by_test.values() if "skip" in actions)
+          failed = sum(1 for actions in actions_by_test.values() if "fail" in actions)
+          run_count = sum(1 for actions in actions_by_test.values() if "run" in actions)
+          print(f"Targetaccess contract tests: {run_count} run, {passed} passed, {skipped} skipped, {failed} failed")
+          if failed > 0:
+              raise SystemExit(f"{failed} contract test(s) failed")
+          if skipped > 0:
+              raise SystemExit(f"{skipped} contract test(s) skipped — not allowed")
+          if run_count == 0:
+              raise SystemExit("no contract tests ran")
+          PY
       - name: Run candidate gate
         shell: bash
         run: |
