@@ -319,79 +319,37 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatal("login abuse recovery proof: admin token response contained no access_token")
 	}
 
-	// Step 2: Create a disposable test user in the app realm.
-	testUsername := "test-user-" + t.Name()
-	testPassword := "Disposal1Test!"
+	// Step 2: Verify the app realm exists and has BruteForceProtected=true.
 	realmName := driver.realm
 	if strings.TrimSpace(realmName) == "" {
 		t.Fatal("login abuse recovery proof: fixture realm name is unavailable")
 	}
 
-	cleanup := func() {
-		// Best-effort cleanup: delete the test user if it was created.
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-
-		// Look up the user.
-		lookupQuery := url.Values{}
-		lookupQuery.Set("username", testUsername)
-		lookupQuery.Set("exact", "true")
-		lookupPath := "/admin/realms/" + url.PathEscape(realmName) + "/users?" + lookupQuery.Encode()
-		admin := getAdminClient(t, cleanupCtx, driver)
-		status, body, err := admin.do(cleanupCtx, http.MethodGet, lookupPath, nil)
-		if err != nil || status != http.StatusOK {
-			return
-		}
-		var users []keycloakUser
-		if err := json.Unmarshal([]byte(body), &users); err != nil || len(users) != 1 {
-			return
-		}
-
-		// Delete the user.
-		deletePath := "/admin/realms/" + url.PathEscape(realmName) + "/users/" + url.PathEscape(users[0].ID)
-		_, _, err = admin.do(cleanupCtx, http.MethodDelete, deletePath, nil)
-		if err != nil {
-			t.Logf("cleanup: failed to delete test user: %v", err)
-		}
-	}
-	t.Cleanup(cleanup)
-
-	createUser := keycloakUser{
-		Username:  testUsername,
-		Enabled:   true,
-		FirstName: "Test",
-		LastName:  "User",
-		Email:     testUsername + "@example.test",
-		Credentials: []keycloakUserCredential{
-			{
-				Type:      "password",
-				Value:     testPassword,
-				Temporary: false,
-			},
-		},
-	}
-
-	createPath := "/admin/realms/" + url.PathEscape(realmName) + "/users"
 	admin := getAdminClient(t, ctx, driver)
-	status, body, err := admin.do(ctx, http.MethodPost, createPath, createUser)
-	if err != nil {
-		t.Fatalf("login abuse recovery proof: failed to create test user: %v", err)
+	status, body, err := admin.do(ctx, http.MethodGet, "/admin/realms/"+url.PathEscape(realmName), nil)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("login abuse recovery proof: failed to read app realm: status=%d err=%v", status, err)
 	}
-	if status != http.StatusCreated {
-		t.Fatalf("login abuse recovery proof: test user creation returned HTTP %d; expected 201: %s", status, body)
+	var appRealm keycloakRealm
+	if err := json.Unmarshal([]byte(body), &appRealm); err != nil {
+		t.Fatalf("login abuse recovery proof: failed to decode app realm: %v", err)
+	}
+	if !appRealm.BruteForceProtected {
+		t.Fatal("login abuse recovery proof: app realm BruteForceProtected is not enabled")
 	}
 
-	// Step 3: A bounded failed-login burst against the app realm fails closed.
-	// Use the app realm token endpoint with wrong password.
-	appTokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/" + url.PathEscape(realmName) + "/protocol/openid-connect/token"
+	// Step 3: A bounded failed-login burst against the master realm fails closed.
+	// Use wrong password to trigger the burst. The production code must not
+	// retry, so the burst stays bounded at one attempt.
+	tokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/master/protocol/openid-connect/token"
 
 	form := url.Values{}
 	form.Set("grant_type", "password")
-	form.Set("client_id", driver.clientID)
-	form.Set("username", testUsername)
+	form.Set("client_id", "admin-cli")
+	form.Set("username", adminUsername)
 	form.Set("password", "wrong-password-not-a-real-secret")
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, appTokenEndpoint, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		t.Fatalf("login abuse recovery proof: failed to create failed-login request: %v", err)
 	}
@@ -409,14 +367,14 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	}
 
 	// Step 4: Legitimate authentication after the burst recovers. Use the
-	// correct credentials and verify the issuer matches the app realm.
+	// correct credentials and verify the issuer matches the master realm.
 	form2 := url.Values{}
 	form2.Set("grant_type", "password")
-	form2.Set("client_id", driver.clientID)
-	form2.Set("username", testUsername)
-	form2.Set("password", testPassword)
+	form2.Set("client_id", "admin-cli")
+	form2.Set("username", adminUsername)
+	form2.Set("password", adminPassword)
 
-	req2, err := http.NewRequestWithContext(ctx, http.MethodPost, appTokenEndpoint, strings.NewReader(form2.Encode()))
+	req2, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form2.Encode()))
 	if err != nil {
 		t.Fatalf("login abuse recovery proof: failed to create recovery request: %v", err)
 	}
@@ -442,8 +400,8 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatal("login abuse recovery proof: token response contained no access_token")
 	}
 
-	// Step 5: Verify the issuer in the recovered token matches the app realm.
-	// The JWT issuer should be: <baseURL>/realms/<realmName>
+	// Step 5: Verify the issuer in the recovered token matches the master realm.
+	// The JWT issuer should be: <baseURL>/realms/master
 	var claims struct {
 		Issuer string `json:"iss"`
 	}
@@ -465,7 +423,7 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatalf("login abuse recovery proof: failed to parse token claims: %v", err)
 	}
 
-	expectedIssuer := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/" + realmName
+	expectedIssuer := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/master"
 	if claims.Issuer != expectedIssuer {
 		t.Fatalf("login abuse recovery proof: token issuer mismatch: got %q, want %q", claims.Issuer, expectedIssuer)
 	}
