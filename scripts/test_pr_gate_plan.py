@@ -6327,6 +6327,68 @@ class TrustedValkeyTLSAcceptanceTestFamilyTests(unittest.TestCase):
                                         if r['id'] != 'native/podman/data-capabilities']
             self.assertEqual(set(), resolve(bad, statuses, present, inherited, gates), change)
 
+    def test_exact_valkey_ui_acceptance_catalog_route_and_fail_closed(self):
+        source = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        rows = [row for row in source['components']
+                if row.get('path') == planner.VALKEY_UI_INTEGRATION_TEST]
+        self.assertEqual(1, len(rows))
+        status = {planner.VALKEY_UI_INTEGRATION_TEST: 'modified'}
+        present = {planner.VALKEY_UI_INTEGRATION_TEST}
+        selected = {'atomic/docker/durable-key-value', 'atomic/podman/durable-key-value'}
+        resolve = planner.trusted_valkey_ui_test_reasons
+        expected = {planner.APPLICATION_LIFECYCLE_UNRESOLVED
+                    + planner.VALKEY_UI_INTEGRATION_TEST}
+        self.assertEqual(expected, resolve(source, status, present, selected))
+        self.assertEqual(set(), resolve(source, status, present,
+                                       selected - {'atomic/podman/durable-key-value'}))
+        self.assertEqual(set(), resolve(source, dict(status, **{
+            planner.VALKEY_UI_INTEGRATION_TEST: 'deleted'}), present, selected))
+        for change in ('missing', 'duplicate', 'wrong-test', 'wrong-surface',
+                       'not-runtime-specific'):
+            bad = copy.deepcopy(source)
+            row = bad['components'][next(index for index, item in enumerate(bad['components'])
+                                         if item.get('path') == planner.VALKEY_UI_INTEGRATION_TEST)]
+            if change == 'missing':
+                bad['components'].remove(row)
+            elif change == 'duplicate':
+                bad['components'].append(copy.deepcopy(row))
+            elif change == 'wrong-test':
+                row['required_test_names'] = ['TestUnrelated']
+            elif change == 'wrong-surface':
+                row['surfaces'] = ['source.gate.atomic.docker.data.capabilities']
+            else:
+                row['runtime_specific'] = False
+            self.assertEqual(set(), resolve(bad, status, present, selected), change)
+
+    def test_valkey_ui_execution_requires_exact_workflow_and_go_declaration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init', '-q', tmp], check=True)
+            workflow = root / planner.VALKEY_UI_WORKFLOW
+            source = root / planner.VALKEY_UI_INTEGRATION_TEST
+            for path in (workflow, source):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            workflow.write_text('# protected runtime workflow\n'
+                                + planner.VALKEY_UI_EXECUTION_ANCHOR.decode())
+            source.write_text('package application\nfunc TestDurableValkeyManagementUIRuntimeAcceptanceInCI(t *testing.T) {}\n')
+            def commit():
+                subprocess.run(['git', '-C', tmp, 'add', '-A'], check=True)
+                subprocess.run(['git', '-C', tmp, '-c', 'user.name=fixture',
+                                '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'], check=True)
+                return subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'], text=True).strip()
+            base = commit()
+            diff = {'target_base_sha': base, 'head_sha': base}
+            self.assertTrue(planner.verified_valkey_ui_execution(diff, root))
+            source.write_text('package application\nfunc TestOther(t *testing.T) {}\n')
+            self.assertFalse(planner.verified_valkey_ui_execution(
+                {'target_base_sha': base, 'head_sha': commit()}, root))
+            source.write_text('package application\nfunc TestDurableValkeyManagementUIRuntimeAcceptanceInCI(t *testing.T) {}\n')
+            self.assertTrue(planner.verified_valkey_ui_execution(
+                {'target_base_sha': base, 'head_sha': commit()}, root))
+            workflow.write_text('# changed protected workflow\n')
+            self.assertFalse(planner.verified_valkey_ui_execution(
+                {'target_base_sha': base, 'head_sha': commit()}, root))
+
     def test_regular_candidate_blob_excludes_symlink_and_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
