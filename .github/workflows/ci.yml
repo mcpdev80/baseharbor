@@ -2595,6 +2595,118 @@ jobs:
           fi
           bash scripts/ci-runtime-reset.sh podman
 
+  candidate_gateway_continuity_docker:
+    name: Candidate gate · candidate_gateway_continuity_docker
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_gateway_continuity_docker')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: docker
+      BASEHARBOR_GATEWAY_ACCEPTANCE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated Docker runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/gateway-docker-test.jsonl"
+          set +e
+          go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI)$' > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          tests_required = {
+              "TestGatewayRuntimeContinuityAcceptanceInCI",
+              "TestGatewayTwoOwnerIsolationAcceptanceInCI"
+          }
+          for test_name in tests_required:
+              actions = set()
+              for line in open(sys.argv[1], encoding="utf-8"):
+                  try:
+                      event = json.loads(line)
+                  except json.JSONDecodeError:
+                      continue
+                  if event.get("Test") == test_name:
+                      actions.add(event.get("Action"))
+              if not {"run", "pass"} <= actions or "skip" in actions or "fail" in actions:
+                  raise SystemExit(f"gateway acceptance test {test_name} did not run and pass without skipping")
+          PY
+      - name: Cleanup Docker runtime
+        if: always()
+        run: bash scripts/ci-runtime-reset.sh docker
+
+  candidate_gateway_continuity_podman:
+    name: Candidate gate · candidate_gateway_continuity_podman
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_gateway_continuity_podman')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: podman
+      BASEHARBOR_GATEWAY_ACCEPTANCE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated Podman runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/gateway-podman-test.jsonl"
+          set +e
+          go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI)$' > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          tests_required = {
+              "TestGatewayRuntimeContinuityAcceptanceInCI",
+              "TestGatewayTwoOwnerIsolationAcceptanceInCI"
+          }
+          for test_name in tests_required:
+              actions = set()
+              for line in open(sys.argv[1], encoding="utf-8"):
+                  try:
+                      event = json.loads(line)
+                  except json.JSONDecodeError:
+                      continue
+                  if event.get("Test") == test_name:
+                      actions.add(event.get("Action"))
+              if not {"run", "pass"} <= actions or "skip" in actions or "fail" in actions:
+                  raise SystemExit(f"gateway acceptance test {test_name} did not run and pass without skipping")
+          PY
+      - name: Cleanup Podman runtime
+        if: always()
+        run: bash scripts/ci-runtime-reset.sh podman
+
   candidate_keycloak_native_docker:
     name: Candidate gate · candidate_keycloak_native_docker
     needs: pr_candidate_advisory
