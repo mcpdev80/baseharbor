@@ -5211,6 +5211,17 @@
       "required_test_names": [
         "TestAppLocalValkeyNativeTLSEndToEnd"
       ]
+    },
+    {
+      "id": "source.internal_application_valkey_management_ui_integration_test_go",
+      "path": "internal/application/valkey_management_ui_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "gate.durable-key-value"
+      ],
+      "required_test_names": [
+        "TestDurableValkeyManagementUIRuntimeAcceptanceInCI"
+      ]
     }
   ],
   "gates": [
