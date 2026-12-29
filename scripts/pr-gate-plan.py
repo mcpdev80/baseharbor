@@ -3091,15 +3091,23 @@ def verified_valkey_ui_execution(diff, repository):
     only in the PR candidate; this proves that the catalog row names a test
     actually declared there while both engines retain the same protected
     acceptance invocation.
+
+    Both protected-workflow blob comparisons use integration_sha, never
+    head_sha. The integration commit is the merge of this head into the
+    verified target base, so it is the exact tree that carries this PR's
+    catalog row and the protected acceptance workflow the gates really run.
+    The PR head alone may still carry an older workflow blob while develop has
+    already advanced it; comparing that stale head blob against the base would
+    reject a route whose actually executed workflow is intact.
     """
-    base, candidate = diff.get('target_base_sha'), diff.get('head_sha')
+    base, integration = diff.get('target_base_sha'), diff.get('integration_sha')
     required = {VALKEY_UI_INTEGRATION_TEST, VALKEY_UI_WORKFLOW}
     if (_regular_candidate_paths(repository, base, required) != required
-            or _regular_candidate_paths(repository, candidate, required) != required):
+            or _regular_candidate_paths(repository, integration, required) != required):
         return False
     before_workflow = _exact_git_blob(repository, base, VALKEY_UI_WORKFLOW)
-    after_workflow = _exact_git_blob(repository, candidate, VALKEY_UI_WORKFLOW)
-    source = _exact_git_blob(repository, candidate, VALKEY_UI_INTEGRATION_TEST)
+    after_workflow = _exact_git_blob(repository, integration, VALKEY_UI_WORKFLOW)
+    source = _exact_git_blob(repository, integration, VALKEY_UI_INTEGRATION_TEST)
     return (before_workflow is not None and after_workflow is not None
             and source is not None and before_workflow == after_workflow
             and after_workflow.count(VALKEY_UI_EXECUTION_ANCHOR) == 1
@@ -3890,7 +3898,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     and context_repository == 'mcpdev80/baseharbor'
                     and supported_pr_target_branch(context_target_branch)
                     and VALKEY_UI_INTEGRATION_TEST in _regular_candidate_paths(
-                        repository, diff.get('head_sha'), {VALKEY_UI_INTEGRATION_TEST})
+                        repository, diff.get('integration_sha'), {VALKEY_UI_INTEGRATION_TEST})
                     and verified_valkey_ui_execution(diff, repository)):
                 legacy_path_reasons.update(trusted_valkey_ui_test_reasons(
                     candidate_coverage if candidate_coverage is not None else coverage,
