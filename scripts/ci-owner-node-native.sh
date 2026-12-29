@@ -52,3 +52,7 @@ require_pass ./internal/runtime TestSinglePostgresRejectsWrongPassword 2m
 
 # Native SQL/TLS acceptance tests for card 0430-011: real SQL connections with TLS verification
 require_pass ./cmd/baha TestSinglePostgresNativeTLSSQLAcceptance 10m
+
+# Native upgrade acceptance test for card 0430-011: real legacy-to-new endpoint transition
+export BASEHARBOR_SINGLE_UPGRADE_NATIVE_ACCEPTANCE=1
+require_pass ./cmd/baha TestControlPlaneSinglePostgresUpgradeNative 12m
