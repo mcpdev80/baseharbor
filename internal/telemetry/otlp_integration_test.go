@@ -82,7 +82,7 @@ func TestManagedCollectorRealOTLPExport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load Collector provider files: %v", err)
 	}
-	if err := containersecurity.VerifyComposeService(ctx, providerFiles.Project, "otel-collector", containersecurity.Requirements{
+	if err := containersecurity.VerifyComposeService(ctx, providerFiles.Project, "otel-collector-1", containersecurity.Requirements{
 		ReadOnlyRootfs: true, DropAllCaps: true, NoNewPrivs: true,
 	}); err != nil {
 		t.Fatalf("Collector runtime security: %v", err)
