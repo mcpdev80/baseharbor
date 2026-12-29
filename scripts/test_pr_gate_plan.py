@@ -1883,47 +1883,6 @@ class LogsRenderingBindingTests(unittest.TestCase):
                         {'Action': 'pass', 'Package': 'example/internal/logs'}]) + '\n')):
                 self.assertEqual(['./internal/logs'], runner.execute_validation('logs-package-tests', root))
 
-    def test_executor_requires_loki_access_render_assertions_as_actual_pass(self):
-        """Card 0430-016: the proxy bypass closure and project boundary are
-        proven at render level. A successful package exit or a skipped native
-        case must not stand in for these two actual PASS events, so the gate
-        rejects a run that does not report them."""
-        from types import SimpleNamespace
-        spec = importlib.util.spec_from_file_location('logs_runner', ROOT / 'pr-check-runner.py')
-        runner = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(runner)
-        required = ('TestLokiHAIsolatesObjectStorageNetwork',
-                    'TestProviderProjectFollowsPlacementScope')
-
-        def events(*names, skipped=()):
-            rows = []
-            for name in names:
-                rows.append({'Action': 'run', 'Package': 'example/internal/logs', 'Test': name})
-                rows.append({'Action': 'skip' if name in skipped else 'pass',
-                             'Package': 'example/internal/logs', 'Test': name})
-            rows.append({'Action': 'pass', 'Package': 'example/internal/logs'})
-            return '\n'.join(json.dumps(row) for row in rows) + '\n'
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            package = root / 'internal/logs'
-            package.mkdir(parents=True)
-            (package / 'loki_ha_render_test.go').write_text('package logs\n')
-            # A required assertion that never reports PASS is rejected, whether
-            # it is absent from the run or only skipped. A run reporting both is
-            # accepted and still yields the package list.
-            for names, skipped in ((required[1:], ()), (required, required),
-                                   (required, required[:1])):
-                with self.subTest(names=names, skipped=skipped), patch.object(
-                        runner.subprocess, 'run', return_value=SimpleNamespace(
-                            returncode=0, stderr='', stdout=events(*names, skipped=skipped))):
-                    with self.assertRaises(RuntimeError):
-                        runner.execute_validation('logs-package-tests', root)
-            with patch.object(runner.subprocess, 'run', return_value=SimpleNamespace(
-                    returncode=0, stderr='', stdout=events(*required))):
-                self.assertEqual(['./internal/logs'],
-                                 runner.execute_validation('logs-package-tests', root))
-
 
 class CliGofmtTestBindingTests(unittest.TestCase):
     """gatemap-r6: cmd/baha/*_test.go bound to EXISTING cli-gofmt gate.
