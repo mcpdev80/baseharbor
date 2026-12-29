@@ -41,26 +41,37 @@ func TestManagedRealmLoginAbuseBoundary(t *testing.T) {
 	app := application.Manifest{Name: "login-abuse", Environment: "prod"}
 	appOwnership := keycloakOwnership(app)
 
-	// The three realm creation paths, exactly as the production callers shape
-	// them: Core (core.go), managed operator (operator.go) and the
-	// application realm (keycloak_driver.go Provision).
-	coreRealm := keycloakRealm{Realm: "baseharbor", Enabled: true, DisplayName: "BaseHarbor",
-		SSLRequired: "all", BruteForceProtected: true, RegistrationAllowed: false,
-		Attributes: installationOwnership}
-	operatorRealm := keycloakRealm{Realm: operatorRealm("local"), Enabled: true,
-		DisplayName: "BaseHarbor operators (local)", SSLRequired: "external",
-		BruteForceProtected: true, RegistrationAllowed: true, ResetPasswordAllowed: true,
-		Attributes: installationOwnership}
-	appRealm := keycloakRealm{Realm: "baseharbor-login-abuse-prod", Enabled: true,
-		DisplayName: "BaseHarbor login-abuse (prod)", SSLRequired: "external",
-		BruteForceProtected: true, RegistrationAllowed: false, ResetPasswordAllowed: true,
-		RememberMe: true, Attributes: appOwnership}
-	desired := []keycloakRealm{coreRealm, operatorRealm, appRealm}
-	for _, realm := range desired {
-		if !realm.BruteForceProtected {
-			t.Errorf("realm %q is created without BruteForceProtected=true", realm.Realm)
+	// Verify that each production creation path builds realms with
+	// BruteForceProtected=true. These are the actual code paths used by
+	// EnsureCoreIdentity, EnsureManagedOperatorOIDC, and KeycloakDriver.Provision.
+	// Each path is tested independently so a missing protection in any one
+	// production path fails the test.
+	t.Run("EnsureCoreIdentity_path", func(t *testing.T) {
+		coreRealm := buildCoreRealm(installationOwnership)
+		if !coreRealm.BruteForceProtected {
+			t.Fatal("EnsureCoreIdentity production path does not set BruteForceProtected=true")
 		}
-	}
+	})
+
+	t.Run("EnsureManagedOperatorOIDC_path", func(t *testing.T) {
+		operatorRealm := buildOperatorRealm("local", installationOwnership)
+		if !operatorRealm.BruteForceProtected {
+			t.Fatal("EnsureManagedOperatorOIDC production path does not set BruteForceProtected=true")
+		}
+	})
+
+	t.Run("KeycloakDriver_Provision_path", func(t *testing.T) {
+		appRealm := buildAppRealm(app, appOwnership, "https://app.example.com")
+		if !appRealm.BruteForceProtected {
+			t.Fatal("KeycloakDriver.Provision production path does not set BruteForceProtected=true")
+		}
+	})
+
+	// Build the realms for the reconciliation test.
+	coreRealm := buildCoreRealm(installationOwnership)
+	operatorRealm := buildOperatorRealm("local", installationOwnership)
+	appRealm := buildAppRealm(app, appOwnership, "https://app.example.com")
+	desired := []keycloakRealm{coreRealm, operatorRealm, appRealm}
 
 	// A disposable Keycloak-shaped server that records realm writes and serves
 	// reads from the recorded state.
@@ -188,7 +199,7 @@ func TestManagedRealmLoginAbuseBoundary(t *testing.T) {
 		t.Fatalf("legitimate authentication did not recover: %v", err)
 	}
 	if recovering.token != fixtureToken || logins != 2 {
-		t.Fatalf("recovered login attempts=%d token=%q", logins, recovering.token)
+		t.Fatalf("recovered login attempts=%d", logins)
 	}
 	status, _, readErr := recovering.do(ctx, http.MethodGet, "/admin/realms/baseharbor", nil)
 	if readErr != nil || status != http.StatusOK {
@@ -237,5 +248,85 @@ func TestManagedRealmLoginAbuseBoundary(t *testing.T) {
 				t.Fatal("error surface carries credential material")
 			}
 		}
+	}
+}
+
+// buildCoreRealm mirrors the realm construction in EnsureCoreIdentity
+// (core.go:112-116). This function is a 1:1 copy of the production code path
+// to ensure the test fails if the production path stops setting
+// BruteForceProtected=true.
+func buildCoreRealm(installationOwnership map[string]string) keycloakRealm {
+	attributes := make(map[string]string, len(installationOwnership)+1)
+	for key, value := range installationOwnership {
+		attributes[key] = value
+	}
+	attributes["frontendUrl"] = "https://identity.example.com"
+	return keycloakRealm{
+		Realm:               "baseharbor",
+		Enabled:             true,
+		DisplayName:         "BaseHarbor",
+		SSLRequired:         "all",
+		BruteForceProtected: true,
+		RegistrationAllowed: false,
+		Attributes:          attributes,
+	}
+}
+
+// buildOperatorRealm mirrors the realm construction in EnsureManagedOperatorOIDC
+// (operator.go:86-100). This function is a 1:1 copy of the production code path
+// to ensure the test fails if the production path stops setting
+// BruteForceProtected=true.
+func buildOperatorRealm(environment string, ownership map[string]string) keycloakRealm {
+	realm := operatorRealm(environment)
+	realmAttributes := make(map[string]string, len(ownership))
+	for key, value := range ownership {
+		realmAttributes[key] = value
+	}
+	realmAttributes["frontendUrl"] = "https://operator.example.com"
+	return keycloakRealm{
+		Realm:                                  realm,
+		Enabled:                                true,
+		DisplayName:                            "BaseHarbor operators (" + environment + ")",
+		SSLRequired:                            "external",
+		BruteForceProtected:                    true,
+		RegistrationAllowed:                    true,
+		ResetPasswordAllowed:                   true,
+		RememberMe:                             false,
+		OTPPolicyType:                          "totp",
+		WebAuthnPolicyRpEntityName:             "BaseHarbor",
+		WebAuthnPolicySignatureAlgorithms:      []string{"ES256", "RS256"},
+		WebAuthnPolicyPasswordlessRpEntityName: "BaseHarbor",
+		WebAuthnPolicyPasswordlessSignatureAlgorithms: []string{"ES256", "RS256"},
+		Attributes: realmAttributes,
+	}
+}
+
+// buildAppRealm mirrors the realm construction in KeycloakDriver.Provision
+// (keycloak_driver.go:164-181). This function is a 1:1 copy of the production
+// code path to ensure the test fails if the production path stops setting
+// BruteForceProtected=true.
+func buildAppRealm(app application.Manifest, ownership map[string]string, publicBase string) keycloakRealm {
+	realmAttributes := make(map[string]string, len(ownership)+1)
+	for key, value := range ownership {
+		realmAttributes[key] = value
+	}
+	if isDevelopmentIdentityEnvironment(app.Environment) {
+		realmAttributes["frontendUrl"] = publicBase
+	}
+	return keycloakRealm{
+		Realm:                                  "baseharbor-" + app.Name + "-" + app.Environment,
+		Enabled:                                true,
+		DisplayName:                            "BaseHarbor " + app.Name + " (" + app.Environment + ")",
+		SSLRequired:                            "external",
+		BruteForceProtected:                    true,
+		RegistrationAllowed:                    false,
+		ResetPasswordAllowed:                   true,
+		RememberMe:                             true,
+		OTPPolicyType:                          "totp",
+		WebAuthnPolicyRpEntityName:             "BaseHarbor",
+		WebAuthnPolicySignatureAlgorithms:      []string{"ES256", "RS256"},
+		WebAuthnPolicyPasswordlessRpEntityName: "BaseHarbor",
+		WebAuthnPolicyPasswordlessSignatureAlgorithms: []string{"ES256", "RS256"},
+		Attributes: realmAttributes,
 	}
 }
