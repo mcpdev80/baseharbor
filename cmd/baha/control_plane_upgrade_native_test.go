@@ -88,31 +88,28 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	legacyStr := strings.ReplaceAll(originalStr, "PGHOST: postgres-member-1", "PGHOST: postgres")
 
 	// Replace depends_on: postgres-member-1 with depends_on: postgres for postgres-init.
-	// This is a targeted replacement for the postgres-init service section.
+	// The depends_on structure can be multi-line, so we use a more robust approach:
+	// Find the postgres-init section and replace postgres-member-1 references within it.
 	lines := strings.Split(legacyStr, "\n")
 	inPostgresInitSection := false
+	sectionIndent := ""
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "postgres-init:") {
 			inPostgresInitSection = true
+			// Capture indentation to know when section ends.
+			sectionIndent = line[:len(line)-len(strings.TrimLeft(line, " "))]
 			continue
 		}
 		if inPostgresInitSection {
-			// Look for depends_on and replace postgres-member-1 with postgres.
-			if strings.Contains(trimmed, "depends_on:") {
-				// Found depends_on, now replace the next line or inline value.
-				if strings.Contains(line, "postgres-member-1") {
-					lines[i] = strings.ReplaceAll(line, "postgres-member-1", "postgres")
-				} else {
-					// Multi-line depends_on: replace in the following lines.
-					for j := i + 1; j < len(lines) && j < i+10; j++ {
-						if strings.Contains(lines[j], "postgres-member-1") {
-							lines[j] = strings.ReplaceAll(lines[j], "postgres-member-1", "postgres")
-							break
-						}
-					}
-				}
+			// Check if we've left the postgres-init section (next service at same indent level).
+			if strings.HasPrefix(line, sectionIndent) && !strings.HasPrefix(line, sectionIndent+" ") && strings.Contains(line, ":") {
 				inPostgresInitSection = false
+				continue
+			}
+			// Replace postgres-member-1 with postgres within the postgres-init section.
+			if strings.Contains(line, "postgres-member-1") {
+				lines[i] = strings.ReplaceAll(line, "postgres-member-1", "postgres")
 			}
 		}
 	}
