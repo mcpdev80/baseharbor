@@ -92,17 +92,6 @@ func buildRuntimeDestroyImpact(ctx context.Context, plans []targetDestroyInvento
 		operation = "installation.destroy"
 	}
 	for _, plan := range plans {
-		// Skip targets whose runtime state root no longer exists (e.g. after
-		// 'app setup destroy --yes' already removed the target state). This prevents
-		// ownership verification failures in deferred cleanup when the target state
-		// has already been destroyed.
-		if stateRoot, err := deployment.TargetStateRoot(plan.Target.Name); err == nil {
-			if _, statErr := os.Stat(stateRoot); os.IsNotExist(statErr) {
-				owners["unavailable-target/"+plan.Target.Name] = runtimeMutationRevision([]byte("target state root does not exist"))
-				p.Preserved = append(p.Preserved, fullDestroyResult{Status: "PRESERVED", Target: plan.Target.Name, Resource: "target-runtime", Detail: "target state root does not exist; target already destroyed or never created"})
-				continue
-			}
-		}
 		if err := authorizeMCPOperation(ctx, operation, plan.Target.Name, "dev", "", ""); err != nil {
 			return p, err
 		}
