@@ -1,0 +1,6 @@
+version: 1
+app:
+  name: freeze-probe
+  environment: dev
+services:
+  cache: true
