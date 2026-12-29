@@ -739,8 +739,13 @@ jobs:
             done
             ;;
           loki-runtime)
-            BASEHARBOR_LOGS_INTEGRATION=1 \
-              run_provider_tests ./internal/logs TestManagedLokiIngestsRealComposeWorkloadLogs
+            export BASEHARBOR_LOGS_INTEGRATION=1
+            export BASEHARBOR_LOKI_HA_ACCEPTANCE=1
+            run_provider_tests ./internal/logs TestManagedLokiIngestsRealComposeWorkloadLogs \
+              TestLokiHARuntimeFailoverAcceptanceInCI \
+              TestLokiSharedHAUnregisterRetainsProtectedSiblingInCI \
+              TestLokiHAIsolatesObjectStorageNetwork \
+              TestProviderProjectFollowsPlacementScope
             ;;
           tempo-runtime)
             export BASEHARBOR_TRACES_INTEGRATION=1

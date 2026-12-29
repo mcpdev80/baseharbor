@@ -1553,6 +1553,42 @@
       ]
     },
     {
+      "id": "source.internal_logs_loki_consumer_assertion_test_go",
+      "path": "internal/logs/loki_consumer_assertion_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_loki_ha_runtime_integration_test_go",
+      "path": "internal/logs/loki_ha_runtime_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_rolling_rotation_test_go",
+      "path": "internal/logs/rolling_rotation_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_loki_ha_render_test_go",
+      "path": "internal/logs/loki_ha_render_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
       "id": "source.internal.logs.render.go",
       "path": "internal/logs/render.go",
       "surfaces": [

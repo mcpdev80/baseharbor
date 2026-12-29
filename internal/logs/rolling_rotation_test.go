@@ -50,7 +50,7 @@ func TestLokiRotationWaitsForEachMemberBeforeNextRestart(t *testing.T) {
 	if err := rollLokiStorageMembers(context.Background(), r, Placement{Project: "owned"}, files); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"restart:loki-1", "probe:http://loki-1:3100/ready", "restart:loki-2", "probe:http://loki-2:3100/ready", "restart:loki-3", "probe:http://loki-3:3100/ready"}
+	want := []string{"restart:loki-1", "probe:https://loki-1:3100/ready", "restart:loki-2", "probe:https://loki-2:3100/ready", "restart:loki-3", "probe:https://loki-3:3100/ready"}
 	if !reflect.DeepEqual(r.events, want) {
 		t.Fatalf("events=%v", r.events)
 	}
