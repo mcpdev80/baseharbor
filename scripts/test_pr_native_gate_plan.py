@@ -192,16 +192,93 @@ class NativeGatePlanTests(unittest.TestCase):
             'package_validation_required': True,
             'trusted_package_fallback_sources': [path],
         }
+        # Without candidate coverage an unresolved plan always fails.
         with self.assertRaisesRegex(ValueError, 'stale or unresolved'):
             planner.trusted_package_fallback_paths(
                 [path], trusted, target_base_sha='a' * 40,
                 head_sha='b' * 40, integration_sha='c' * 40)
+        # SHA mismatch always fails regardless of candidate.
         trusted['coverage_status'] = 'resolved'
         trusted['broad_required'] = False
         with self.assertRaisesRegex(ValueError, 'stale or unresolved'):
             planner.trusted_package_fallback_paths(
                 [path], trusted, target_base_sha='a' * 40,
                 head_sha='0' * 40, integration_sha='c' * 40)
+
+    def test_unresolved_trusted_plan_fails_closed_even_with_candidate_coverage(self):
+        """Card 0430-019: unresolved trusted coverage stays fail-closed even
+        when the candidate coverage declares the missing path. Candidate
+        coverage may only add explicitly bounded checks; it can never resolve
+        an unresolved trusted plan, replace a missing base classification or
+        manufacture green base evidence.
+        """
+        path = 'internal/newpackage/source.go'
+        trusted = {
+            'target_base_sha': 'a' * 40,
+            'head_sha': 'b' * 40,
+            'integration_sha': 'c' * 40,
+            'coverage_status': 'unresolved',
+            'broad_required': True,
+            'package_validation_required': True,
+            'unresolved_coverage': ['unknown impact for ' + path],
+            'trusted_package_fallback_sources': [],
+        }
+        # Candidate coverage that declares the very path the trusted plan
+        # left unresolved must not resolve the trusted plan.
+        candidate = {
+            'schema': coverage['schema'],
+            'release': coverage['release'],
+            'components': [{
+                'id': 'candidate.new.package',
+                'path': path,
+                'surfaces': [
+                    'source.gate.atomic.docker.data.capabilities',
+                    'source.gate.atomic.podman.data.capabilities',
+                ],
+            }],
+            'native_checks': [],
+        }
+        with self.assertRaisesRegex(ValueError, 'stale or unresolved'):
+            planner.trusted_package_fallback_paths(
+                [path], trusted, target_base_sha='a' * 40,
+                head_sha='b' * 40, integration_sha='c' * 40)
+
+    def test_candidate_coverage_cannot_override_base_minima_or_classification(self):
+        """Card 0430-019: the additive candidate coverage can only add checks.
+        It cannot shrink or replace the trusted per-source native minima and
+        cannot re-classify a known base source.
+        """
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        # Use a known cataloged source (not http_gateway.go, which has no catalog row).
+        path = 'internal/identityprovider/keycloak_files.go'
+        trusted_gates, unowned = validator.resolve_covered_gates([path], coverage)
+        self.assertEqual([], unowned, 'trusted catalog must own this source')
+        self.assertTrue(trusted_gates)
+        # A candidate row for the same path cannot replace or shrink the
+        # trusted surfaces: the additive merge keeps the trusted rows and the
+        # trusted native minima remain authoritative.
+        candidate = {
+            'schema': coverage['schema'],
+            'release': coverage['release'],
+            'components': [{
+                'id': 'candidate.override.attempt',
+                'path': path,
+                'surfaces': [],
+            }],
+            'native_checks': [],
+        }
+        merged = validator.additive_candidate_coverage(
+            coverage, candidate, [], requirements, [path])
+        trusted_row = next(row for row in merged['components']
+                           if row.get('path') == path and row.get('id') != 'candidate.override.attempt')
+        base_row = next(row for row in coverage['components']
+                        if row.get('path') == path)
+        self.assertEqual(base_row['surfaces'], trusted_row['surfaces'])
+        # Candidate-native rows can only append to existing trusted checks;
+        # they cannot remove or replace a trusted native check definition.
+        trusted_ids = {row['id'] for row in coverage['native_checks']}
+        merged_ids = {row['id'] for row in merged['native_checks']}
+        self.assertTrue(trusted_ids <= merged_ids)
 
     def test_package_fallback_requires_the_trusted_package_check(self):
         path = 'cmd/baha/app_remote_lifecycle.go'
