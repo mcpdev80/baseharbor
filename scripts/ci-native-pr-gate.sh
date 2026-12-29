@@ -188,6 +188,22 @@ PY
     GOFLAGS="${GOFLAGS:+$GOFLAGS }-race" run_exact_test TestCoreHACutoverRollbackRuntimeAcceptance 25m ./cmd/baha \
       BASEHARBOR_CORE_HA_CUTOVER_ACCEPTANCE=1
     ;;
+  native/docker/observability|native/podman/observability)
+    # The managed OTLP native TLS surfaces: the single-member Collector export
+    # and the HA gateway failover acceptance. Both are the exact tests the
+    # catalog binds to source.internal_telemetry_otlp_identity_go, so they run
+    # on the runtime the gate names instead of resolving to a gray matrix.
+    export XDG_CONFIG_HOME="${RUNNER_TEMP:-/tmp}/baseharbor-otlp-xdg/config"
+    export XDG_DATA_HOME="${RUNNER_TEMP:-/tmp}/baseharbor-otlp-xdg/data"
+    export XDG_CACHE_HOME="${RUNNER_TEMP:-/tmp}/baseharbor-otlp-xdg/cache"
+    export BASEHARBOR_TEST_RUNTIME="$runtime"
+    # Single-member Collector with native TLS and producer authentication.
+    run_exact_test TestManagedCollectorRealOTLPExport 10m ./internal/telemetry \
+      BASEHARBOR_OTLP_INTEGRATION=1
+    # HA gateway with native TLS, two-member failover and verified rotation.
+    run_exact_test TestOTelHARuntimeFailoverAcceptanceInCI 12m ./internal/telemetry \
+      BASEHARBOR_OTEL_HA_ACCEPTANCE=1
+    ;;
   native/podman/service-stop)
     run_exact_test TestSelectedStopAcceptsPinnedContainerName 5m ./internal/runtime
     ;;
