@@ -78,6 +78,29 @@ def requirements():
 
 
 class CoverageCatalogTests(unittest.TestCase):
+    def test_registered_loki_production_sources_require_both_engine_gates(self):
+        # Card 0430-016 baseline registration: the existing focused integration
+        # gates actually exercise Loki on both engines, not the legacy native
+        # dispatcher. The exact mapping must never collapse to Docker-only.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        minima = coverage_module.load_native_source_minima(ROOT / "pr-native-source-minima.json")
+        rows = {r["path"]: r for r in current["components"]}
+        for name in ("credential_rotation", "lifecycle", "rolling_rotation", "realization", "state"):
+            path = f"internal/logs/{name}.go"
+            with self.subTest(path=path):
+                row = rows[path]
+                self.assertIs(row["runtime_specific"], True)
+                expected_minima = {"gate.loki-runtime"}
+                required = {f"atomic/{engine}/loki-runtime" for engine in ("docker", "podman")}
+                if name == "realization":
+                    expected_minima.update(f"source.gate.atomic.{engine}.observability" for engine in ("docker", "podman"))
+                    required.update(f"atomic/{engine}/observability" for engine in ("docker", "podman"))
+                self.assertEqual(expected_minima, set(minima[path]))
+                self.assertTrue(expected_minima <= set(row["surfaces"]))
+                selected, missing = coverage_module.resolve_covered_gates([path], current)
+                self.assertEqual([], missing)
+                self.assertTrue(required <= set(selected), selected)
+
     def test_runtime_neutral_package_fallback_uses_docker_representative(self):
         selected, unresolved = coverage_module.resolve_covered_gates(
             ["internal/runtime/new_feature.go"], catalog())
