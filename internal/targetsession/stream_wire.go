@@ -41,3 +41,6 @@ type streamEvent struct {
 	ExitCode        *int      `json:"exit_code,omitempty"`
 	Message         string    `json:"message,omitempty"`
 }
+
+// StreamEvent is the exported version for testing purposes.
+type StreamEvent = streamEvent
