@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/objectstorage"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
@@ -124,25 +124,31 @@ func (d *Driver) RotateAccessPKI(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	spec := lokiAccessSpec()
-	if application.ComponentHA(d.app, "logs") {
-		spec.HealthURI = "/ready"
-		spec.Upstream = ""
-		spec.Upstreams = []string{"http://loki-1:3100", "http://loki-2:3100", "http://loki-3:3100"}
-		spec.NetworkAliases = []string{"loki"}
-		spec.CertificateNames = []string{"loki"}
+	ha, err := retainedLokiHA(files, placement)
+	if err != nil {
+		return err
 	}
-	if placement.Scope == capability.ScopeApplication {
-		spec.ServiceName = "baseharbor-internal-loki-access"
+	// Never rotate a legacy plaintext member layout into a broken mixed
+	// gateway/member configuration. Normal managed reconciliation upgrades
+	// the retained topology without changing its storage/member ownership.
+	compose, err := os.ReadFile(files.Compose)
+	if err != nil {
+		return err
 	}
+	for _, required := range []string{"./members/server:/run/baseharbor/loki-member:ro", "./members/gateway:/upstream:ro", "./collector-access:/run/baseharbor/loki-access:ro"} {
+		if !strings.Contains(string(compose), required) {
+			return errors.New("reconcile retained Loki provider to protected member access before rotating public PKI")
+		}
+	}
+	spec := lokiGatewaySpecFor(placement, ha)
 	reconcile := func() error {
-		if _, err := serviceaccess.EnsureHTTPGateway(ctx, d.issuer, policy, files.Dir, spec); err != nil {
+		if _, err := ensureLokiGateway(ctx, d.issuer, policy, files.Dir, placement, ha); err != nil {
 			return err
 		}
 		if err := d.runtime.ConfigProject(ctx, placement.Project, files.Compose, files.Env); err != nil {
 			return err
 		}
-		if err := reconcileLokiAccessRuntime(ctx, d.runtime, placement, files, spec.ServiceName, application.ComponentHA(d.app, "logs")); err != nil {
+		if err := reconcileLokiAccessRuntime(ctx, d.runtime, placement, files, spec.ServiceName, ha); err != nil {
 			return err
 		}
 		if _, err := executor.ExecProject(ctx, placement.Project, files.Compose, files.Env, spec.ServiceName,

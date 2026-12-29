@@ -65,7 +65,7 @@ func rollLokiStorageMembers(ctx context.Context, runtime Runtime, placement Plac
 
 func waitLokiMember(ctx context.Context, runtime lokiSelectedRuntime, project string, files ProviderFiles, gateway, member string) error {
 	for {
-		_, err := runtime.ExecProject(ctx, project, files.Compose, files.Env, gateway, "wget", "-q", "-T", "2", "-O", "/dev/null", "http://"+member+":3100/ready")
+		_, err := runtime.ExecProject(ctx, project, files.Compose, files.Env, gateway, "curl", "--noproxy", "*", "--fail", "--silent", "--show-error", "--connect-timeout", "2", "--max-time", "4", "--cacert", "/upstream/ca.pem", "--cert", "/upstream/client-cert.pem", "--key", "/upstream/client-key.pem", "--output", "/dev/null", "https://"+member+":3100/ready")
 		if err == nil {
 			return nil
 		}
