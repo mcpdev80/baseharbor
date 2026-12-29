@@ -317,7 +317,10 @@ class NativeMCPWorkflowRoute(TestCase):
 
     def test_exact_source_runtime_receipts_and_cleanup_are_required(self):
         job = self.workflow_jobs()["mcp-edit-native"]
-        self.assertEqual("ubuntu-24.04", job["runs-on"])
+        # Renovate commit 44cb70486e (2026-12-27) migrated the GitHub-hosted
+        # runner labels from ubuntu-24.04 to ubuntu-26.04 across all workflow
+        # files. This test must track the actual workflow label.
+        self.assertEqual("ubuntu-26.04", job["runs-on"])
         self.assertGreaterEqual(job["timeout-minutes"], 45)
         self.assertEqual("true", job["env"]["BASEHARBOR_MCP_EDIT_NATIVE_ACCEPTANCE"])
         self.assertEqual("local", job["env"]["GOTOOLCHAIN"])

@@ -3060,6 +3060,115 @@ def trusted_application_provider_reasons(coverage, changed_statuses, present, se
     return resolved
 
 
+# Exact Valkey native TLS acceptance families. Ordinary application tests do
+# not automatically acquire lifecycle authority from a candidate mapping.
+VALKEY_TLS_E2E_TEST = 'internal/application/valkey_native_tls_runtime_test.go'
+VALKEY_TLS_TEST_COMPANIONS = {
+    'internal/application/remote_runtime_projection_test.go': 'internal/application/backend_tls.go',
+    'internal/application/runtime_postgres_test.go': 'internal/application/runtime_postgres.go',
+    'internal/application/valkey_credential_rotation_helpers_test.go': 'internal/application/valkey_credential_rotation_helpers.go',
+    'internal/application/valkey_ha_gateway_regression_test.go': 'internal/application/valkey_ha.go',
+    'internal/application/valkey_native_tls_boundary_test.go': 'internal/application/backend_tls.go',
+    VALKEY_TLS_E2E_TEST: 'internal/application/backend_tls.go',
+    'internal/application/valkey_native_tls_test.go': 'internal/application/backend_tls.go',
+}
+
+
+def _regular_candidate_paths(repository, head_sha, paths):
+    if not isinstance(head_sha, str) or not re.fullmatch(r'[0-9a-f]{40}', head_sha):
+        return set()
+    eligible = set()
+    for path in paths:
+        try:
+            row = subprocess.check_output(
+                ['git', '-C', str(repository), 'ls-tree', '-z', head_sha, '--', path],
+                stderr=subprocess.DEVNULL)
+            meta, name = row.rstrip(b'\0').split(b'\t', 1)
+            mode, kind, oid = meta.split()
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            continue
+        if mode in {b'100644', b'100755'} and kind == b'blob' and name == path.encode():
+            eligible.add(path)
+    return eligible
+
+
+VALKEY_NATIVE_EXECUTOR = 'scripts/ci-native-pr-gate.sh'
+VALKEY_NATIVE_WORKFLOW = '.github/workflows/ci.yml'
+VALKEY_NATIVE_INVOCATION = (
+    b'    export BASEHARBOR_CI_RUNTIME_INTEGRATION=1\n'
+    b'    run_exact_test TestAppLocalValkeyNativeTLSEndToEnd 15m ./internal/application\n')
+VALKEY_NATIVE_ANCHOR = b'    run_exact_test TestDestroyRealRecoveryVolumes 5m ./cmd/baha \\'+b'\n'
+
+
+def exact_valkey_native_executor_delta(before, after):
+    """Retain the complete existing exact RUN/PASS executor and every old test."""
+    if before.count(VALKEY_NATIVE_ANCHOR) != 1:
+        return False
+    if before.count(VALKEY_NATIVE_INVOCATION) == 1:
+        return before == after
+    return (VALKEY_NATIVE_INVOCATION not in before
+            and before.replace(VALKEY_NATIVE_ANCHOR,
+                               VALKEY_NATIVE_INVOCATION + VALKEY_NATIVE_ANCHOR, 1) == after)
+
+
+def verified_valkey_native_execution(diff, repository):
+    """Bind the named test and unchanged protected workflow to exact integration blobs."""
+    base, integration = diff.get('target_base_sha'), diff.get('integration_sha')
+    paths = {VALKEY_NATIVE_EXECUTOR, VALKEY_NATIVE_WORKFLOW}
+    if (_regular_candidate_paths(repository, base, paths) != paths
+            or _regular_candidate_paths(repository, integration,
+                                        paths | {VALKEY_TLS_E2E_TEST}) != paths | {VALKEY_TLS_E2E_TEST}):
+        return False
+    try:
+        def blob(sha, path):
+            return subprocess.check_output(
+                ['git', '-C', str(repository), 'show', sha + ':' + path],
+                stderr=subprocess.DEVNULL)
+        before, after = blob(base, VALKEY_NATIVE_EXECUTOR), blob(integration, VALKEY_NATIVE_EXECUTOR)
+        source = blob(integration, VALKEY_TLS_E2E_TEST)
+        return (blob(base, VALKEY_NATIVE_WORKFLOW) == blob(integration, VALKEY_NATIVE_WORKFLOW)
+                and exact_valkey_native_executor_delta(before, after)
+                and len(re.findall(rb'^func TestAppLocalValkeyNativeTLSEndToEnd\s*\(', source, re.M)) == 1)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
+
+
+def trusted_valkey_tls_test_reasons(coverage, changed_statuses, present, inherited,
+                                     selected):
+    """Retire only the exact application test catch-all after full native binding."""
+    validator = _coverage_module()
+    companion_paths = set(VALKEY_TLS_TEST_COMPANIONS.values())
+    if (not companion_paths <= present
+            or any(changed_statuses.get(p) not in ('added', 'modified') for p in companion_paths)
+            or not (companion_paths - {'internal/application/runtime_postgres.go'}) <= set(inherited)
+            or VALKEY_TLS_E2E_TEST not in present
+            or changed_statuses.get(VALKEY_TLS_E2E_TEST) not in ('added', 'modified')):
+        return set()
+    required_gates = ADMITTED_DATA_CAPABILITY_GATES | {
+        'atomic/docker/durable-key-value', 'atomic/podman/durable-key-value'}
+    if not required_gates <= set(selected):
+        return set()
+    rows = [r for r in coverage.get('components', [])
+            if isinstance(r, dict) and r.get('path') == VALKEY_TLS_E2E_TEST]
+    if len(rows) != 1:
+        return set()
+    row = rows[0]
+    if (row.get('runtime_specific') is not True
+            or set(row.get('surfaces', [])) != {
+                'source.gate.atomic.docker.data.capabilities',
+                'source.gate.atomic.podman.data.capabilities'}
+            or row.get('required_test_names') != ['TestAppLocalValkeyNativeTLSEndToEnd']):
+        return set()
+    gates, unowned = validator.resolve_covered_gates([VALKEY_TLS_E2E_TEST], coverage)
+    native = set(validator.resolve_native_checks([VALKEY_TLS_E2E_TEST], coverage))
+    if (unowned or not ADMITTED_DATA_CAPABILITY_GATES <= set(gates)
+            or not ADMITTED_NATIVE_DATA_CAPABILITY_GATES <= native):
+        return set()
+    return {APPLICATION_LIFECYCLE_UNRESOLVED + path
+            for path in VALKEY_TLS_TEST_COMPANIONS.keys() & present
+            if changed_statuses.get(path) in ('added', 'modified')}
+
+
 def approved_lifecycle_reasons(approved_minima, candidate_coverage, coverage,
                                merged_coverage, changed_statuses, candidate_present):
     """Retire an admitted source's unresolved reason only for a fully bound route.
@@ -3700,6 +3809,16 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 legacy_path_reasons.update(trusted_application_provider_reasons(
                     base_coverage, changed_statuses,
                     _candidate_tree_paths(repository, diff.get('head_sha'), provider_paths), covered))
+            valkey_test_paths = set(VALKEY_TLS_TEST_COMPANIONS) | set(VALKEY_TLS_TEST_COMPANIONS.values())
+            if (valkey_test_paths & changed_statuses.keys()
+                    and context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)
+                    and verified_valkey_native_execution(diff, repository)):
+                legacy_path_reasons.update(trusted_valkey_tls_test_reasons(
+                    coverage, changed_statuses,
+                    _regular_candidate_paths(repository, diff.get('head_sha'),
+                                             valkey_test_paths & changed_statuses.keys()),
+                    inherited_sources, covered))
             remaining = [reason for reason in result['unresolved_coverage']
                          if reason not in legacy_path_reasons]
             if remaining != result['unresolved_coverage']:
