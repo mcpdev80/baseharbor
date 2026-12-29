@@ -211,7 +211,21 @@ def execute_validation(check, repository):
         return result
     if check == 'logs-package-tests':
         # Native opt-in scenarios run in their separately selected runtime jobs.
-        return go_package_tests(repository, ['./internal/logs'], 'Logs', allow_skips=True)
+        # The Loki access-control card requires these two render assertions as
+        # actual PASS events, not merely a successful package exit: the proxy
+        # bypass closure and the project boundary are proven at render level,
+        # and the native gates only exercise the runtime path. Enforce them for
+        # candidates that carry the dedicated Loki access assertions.
+        loki_access_fixture = Path(repository) / 'internal/logs/loki_ha_render_test.go'
+        required = (
+            'TestLokiHAIsolatesObjectStorageNetwork',
+            'TestProviderProjectFollowsPlacementScope',
+        ) if loki_access_fixture.is_file() else ()
+        result = go_package_tests(repository, ['./internal/logs'], 'Logs', allow_skips=True,
+                                  required_tests=required)
+        if required:
+            print(json.dumps({'check': check, 'required_pass': list(required)}))
+        return result
     if check == 'openbao-package-tests':
         # Require the frozen bootstrap unit families; native opt-in acceptance
         # tests keep their separate runtime gates. Discover once and run once.
