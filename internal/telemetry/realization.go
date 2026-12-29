@@ -467,9 +467,9 @@ func (d *Driver) regenerateRuntimeProjection(files ProviderFiles) error {
 	}
 
 	// Regenerate gateway runtime projection.
-	// The PKI is at files.Dir/gateway/service-access/pki
-	// The runtime projection must be at files.Dir/gateway/service-access/runtime
-	gatewayServiceAccessDir := filepath.Join(files.Dir, "gateway", "service-access")
+	// The PKI is at files.Dir/service-access/pki
+	// The runtime projection must be at files.Dir/service-access/runtime
+	gatewayServiceAccessDir := filepath.Join(files.Dir, "service-access")
 	gatewayPKIDir := filepath.Join(gatewayServiceAccessDir, "pki")
 	gatewayPolicy := policy
 	gatewayPolicy.ServerName = ManagedOTLSServerName
