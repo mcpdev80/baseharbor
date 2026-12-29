@@ -760,6 +760,7 @@ jobs:
             export BASEHARBOR_LOKI_HA_ACCEPTANCE=1
             run_provider_tests ./internal/logs TestManagedLokiIngestsRealComposeWorkloadLogs \
               TestLokiHARuntimeFailoverAcceptanceInCI \
+              TestLokiSharedHAUnregisterRetainsProtectedSiblingInCI \
               TestLokiHAIsolatesObjectStorageNetwork \
               TestProviderProjectFollowsPlacementScope
             ;;

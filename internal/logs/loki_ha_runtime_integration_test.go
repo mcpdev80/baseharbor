@@ -1,11 +1,15 @@
 package logs_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +43,223 @@ func TestLokiComponentOverrideRuntimeAcceptanceInCI(t *testing.T) {
 		t.Skip("isolated component topology acceptance is not enabled")
 	}
 	runLokiHARuntimeAcceptance(t, true)
+}
+
+// This is a separate narrow retained-owner native journey; it does not repeat
+// the existing member-loss and credential-rotation acceptance matrix.
+func TestLokiSharedHAUnregisterRetainsProtectedSiblingInCI(t *testing.T) {
+	if os.Getenv("BASEHARBOR_LOKI_HA_ACCEPTANCE") != "1" {
+		t.Skip("Loki HA acceptance requires BASEHARBOR_LOKI_HA_ACCEPTANCE=1")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Minute)
+	defer cancel()
+	runtime, err := testruntime.Resolve(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(t.TempDir(), "data")
+	namespace := "loki-ha-unregister"
+	t.Setenv("BASEHARBOR_STATE_DIR", dataDir)
+	t.Setenv(application.LogsEnabledEnv, "true")
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderLoki), "shared")
+	manifest := func(name string) application.Manifest {
+		m := application.WithLogsCollection(application.New(name, "test", false, false, false), "application")
+		m.HA = true
+		return m
+	}
+	departing, sibling := manifest("loki-departing"), manifest("loki-sibling")
+	issuer := serviceissuer.New(t)
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if err := objectstorage.DestroySharedProviderAt(cleanup, runtime, dataDir, namespace); err != nil {
+			t.Errorf("owned retained test storage cleanup: %v", err)
+		}
+	}()
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if err := logs.DestroyProviderAt(cleanup, runtime, dataDir, namespace, sibling); err != nil {
+			t.Errorf("owned retained test Loki cleanup: %v", err)
+		}
+	}()
+	for _, m := range []application.Manifest{departing, sibling} {
+		driver := logs.NewDriverAt(runtime, m, issuer, dataDir, namespace)
+		resource := capability.Resource{Application: m.Name, Kind: capability.Logs, Name: "api", Provider: capability.ProviderLoki}
+		binding := capability.Binding{Resource: resource, Workload: "service/api", Logs: &capability.LogsBinding{Direction: "collect", Format: "syslog-rfc5424", Service: "api"}}
+		if err := driver.Preflight(ctx, resource, binding); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Provision(ctx, resource, binding); err != nil {
+			t.Fatalf("provision retained owner %s: %v", m.Name, err)
+		}
+		if err := driver.Bind(ctx, resource, binding); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registration, err := logs.ApplicationRegistrationAt(dataDir, namespace, sibling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := application.WorkloadProjectNameForNamespace(sibling, namespace)
+	workdir := t.TempDir()
+	composeFile, envFile := filepath.Join(workdir, "compose.yaml"), filepath.Join(workdir, "runtime.env")
+	workload := fmt.Sprintf(`services:
+  api:
+    image: docker.io/library/busybox:1.37
+    command: ["sh", "-c", "while true; do echo baseharbor-loki-sibling-before; sleep 1; done"]
+    logging:
+      driver: syslog
+      options:
+        syslog-address: "tcp://127.0.0.1:%d"
+        syslog-format: rfc5424
+        tag: "api"
+`, registration.SyslogPort)
+	if runtime.LogCollectionMode() == bhruntime.LogCollectionJournald {
+		workload = `services:
+  api:
+    image: docker.io/library/busybox:1.37
+    command: ["sh", "-c", "while true; do echo baseharbor-loki-sibling-before; sleep 1; done"]
+    logging:
+      driver: journald
+`
+	}
+	if err := os.WriteFile(composeFile, []byte(workload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		if err := runtime.DestroyProject(cleanup, project, composeFile, envFile); err != nil {
+			t.Errorf("owned retained workload cleanup: %v", err)
+		}
+	}()
+	if err := runtime.UpProject(ctx, project, composeFile, envFile); err != nil {
+		t.Fatal(err)
+	}
+	placement, err := logs.PlacementForAt(dataDir, namespace, sibling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := logs.ExistingProviderFilesAt(dataDir, namespace, sibling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := logs.ProviderEndpoint(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := serviceaccess.Resolve(sibling.Environment, "loki", serviceaccess.AuthenticationMTLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(files.Dir, "service-access", "pki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitRetainedLokiLine(t, ctx, client, endpoint, policy.ServerName, sibling, "baseharbor-loki-sibling-before")
+	beforeIDs := retainedLokiNativeMemberIDs(t, ctx, runtime, placement.Project)
+	beforeEnv := mustReadLokiPKIFile(t, files.Env)
+	beforeMemberCA := mustReadLokiPKIFile(t, filepath.Join(files.Dir, "members", "server", "ca.pem"))
+	// The departing app's newer single intent is not authority to replace
+	// the retained shared HA provider's actual existing storage or members.
+	departing.HA = false
+	if err := logs.UnregisterApplicationAt(ctx, runtime, issuer, dataDir, namespace, departing); err != nil {
+		t.Fatal(err)
+	}
+	afterRegistration, err := logs.ApplicationRegistrationAt(dataDir, namespace, sibling)
+	if err != nil || afterRegistration != registration {
+		t.Fatalf("retained registration changed: %v", err)
+	}
+	if registered, err := logs.ApplicationRegisteredAt(dataDir, namespace, departing); err != nil || registered {
+		t.Fatalf("departing registration retained: %v", err)
+	}
+	if current, err := logs.ProviderEndpoint(files); err != nil || current != endpoint {
+		t.Fatalf("retained endpoint changed: %v", err)
+	}
+	if !bytes.Equal(beforeEnv, mustReadLokiPKIFile(t, files.Env)) || !bytes.Equal(beforeMemberCA, mustReadLokiPKIFile(t, filepath.Join(files.Dir, "members", "server", "ca.pem"))) {
+		t.Fatal("retained provider configuration or private trust changed")
+	}
+	if afterIDs := retainedLokiNativeMemberIDs(t, ctx, runtime, placement.Project); !maps.Equal(beforeIDs, afterIDs) {
+		t.Fatal("unregister replaced retained native Loki/S3 members")
+	}
+	if output, err := runtime.ExecProject(ctx, project, composeFile, envFile, "api", "sh", "-c", "echo baseharbor-loki-sibling-after >/proc/1/fd/1"); err != nil {
+		t.Fatalf("emit retained sibling line: %v %s", err, output)
+	}
+	waitRetainedLokiLine(t, ctx, client, endpoint, policy.ServerName, sibling, "baseharbor-loki-sibling-after")
+	t.Log("actual retained sibling: departing owner removed; same live Loki/S3 member IDs, endpoint, provider environment and private CA; authorized query sees newly emitted sibling line")
+}
+
+func retainedLokiNativeMemberIDs(t *testing.T, ctx context.Context, runtime runtimecontract.RuntimeProvider, project string) map[string]string {
+	t.Helper()
+	inventory, err := runtime.ListRuntimeContainers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := map[string]string{}
+	for _, item := range inventory {
+		if item.Project != project || !(item.Service == "loki-1" || item.Service == "loki-2" || item.Service == "loki-3" || strings.HasPrefix(item.Service, "seaweedfs-node-")) {
+			continue
+		}
+		if !item.Running || item.ID == "" || members[item.Service] != "" {
+			t.Fatalf("retained native member not uniquely running: %s", item.Service)
+		}
+		members[item.Service] = item.ID
+	}
+	if members["loki-1"] == "" || members["loki-2"] == "" || members["loki-3"] == "" || len(members) != 6 {
+		t.Fatalf("retained HA Loki/S3 member inventory incomplete: %d", len(members))
+	}
+	return members
+}
+
+func waitRetainedLokiLine(t *testing.T, ctx context.Context, client *http.Client, endpoint, serverName string, m application.Manifest, marker string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	query := fmt.Sprintf(`{baseharbor_application=%q,baseharbor_environment=%q,baseharbor_service="api"} |= %q`, m.Name, m.Environment, marker)
+	for {
+		now := time.Now()
+		values := url.Values{"query": {query}, "start": {strconv.FormatInt(now.Add(-10*time.Minute).UnixNano(), 10)}, "end": {strconv.FormatInt(now.UnixNano(), 10)}, "limit": {"10"}}
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/loki/api/v1/query_range?"+values.Encode(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Host = serverName
+		response, err := client.Do(request)
+		if err == nil {
+			var payload struct {
+				Status string `json:"status"`
+				Data   struct {
+					Result []struct {
+						Values [][]string `json:"values"`
+					} `json:"result"`
+				} `json:"data"`
+			}
+			decodeErr := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&payload)
+			_ = response.Body.Close()
+			if response.StatusCode == http.StatusOK && decodeErr == nil && payload.Status == "success" {
+				for _, stream := range payload.Data.Result {
+					for _, value := range stream.Values {
+						if len(value) == 2 && strings.Contains(value[1], marker) {
+							return
+						}
+					}
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("actual retained sibling marker %s not received: %v", marker, ctx.Err())
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func runLokiHARuntimeAcceptance(t *testing.T, componentOverride bool) {
