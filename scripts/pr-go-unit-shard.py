@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -175,6 +176,200 @@ def _emit_per_test_out(selected, executed, passed, skipped):
     print("shard-test-out:END", flush=True)
 
 
+
+# Package runs already execute once with -count=1. This is observation only:
+# no test discovery, filter, package selection or additional Go invocation.
+# Keep test output/stderr out of the evidence log (a test can log credentials).
+# A complete ledger is useful evidence; it never replaces Go's exit status.
+PACKAGE_NAME = re.compile(r"^[A-Za-z0-9._/-]{1,256}$")
+MAX_EVIDENCE_LINE = 1024 * 1024
+MAX_EVIDENCE_TESTS = 20000
+MAX_EVIDENCE_PACKAGES = 4000
+
+# Fixed diagnostic classes, never raw compiler text, test payloads or subtest
+# labels. These are hints about a FAILED event only, not success evidence.
+DIAGNOSTIC_CLASSES = {
+    "panic": ("panic:", "fatal error:"),
+    "data-race": ("warning: data race",),
+    "timeout": ("test timed out", "context deadline exceeded", "deadline exceeded"),
+    "permission": ("permission denied",),
+    "not-found": ("no such file or directory",),
+    "connection": ("connection refused", "connection reset",),
+    "compile": ("undefined:", "cannot use ", "syntax error", "too many arguments", "not enough arguments"),
+    "dependency": ("no required module provides package", "missing go.sum entry", "import cycle not allowed"),
+}
+
+
+def emit_package_evidence(stream, *, emit=None):
+    """Stream bounded, package-qualified top-level Go JSON lifecycle events."""
+    emit = print if emit is None else emit
+    tests, packages, builds = {}, {}, set()
+    active, failed, passed_tests, seen_tests = {}, set(), set(), set()
+    diagnostics = {}
+    valid = True
+
+    def event(package, action, test=None):
+        value = {"package": package, "action": action}
+        if test is not None:
+            value["test"] = test
+        emit("go-unit-test-out " + json.dumps(value, separators=(",", ":"), sort_keys=True), flush=True)
+        if action in ("fail", "build-fail"):
+            classes = set(diagnostics.get((package, test), ()))
+            classes.add("build-failed" if action == "build-fail" else "test-failed" if test is not None else "package-failed")
+            emit("go-unit-test-diagnostic " + json.dumps({**value, "classes": sorted(classes)}, separators=(",", ":"), sort_keys=True), flush=True)
+
+    while True:
+        line = stream.readline(MAX_EVIDENCE_LINE + 1)
+        if not line:
+            break
+        if len(line) > MAX_EVIDENCE_LINE or not line.endswith(b"\n"):
+            valid = False
+            while line and not line.endswith(b"\n"):
+                line = stream.readline(MAX_EVIDENCE_LINE + 1)
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, UnicodeError):
+            valid = False
+            continue
+        if not isinstance(row, dict):
+            valid = False
+            continue
+        action = row.get("Action")
+        if action in ("output", "build-output"):
+            # Collect only fixed classes for already bounded exact identities.
+            # No output text or arbitrary dynamic subtest name is retained.
+            package = row.get("Package") if action == "output" else row.get("ImportPath")
+            test = row.get("Test")
+            if isinstance(package, str) and PACKAGE_NAME.fullmatch(package):
+                if isinstance(test, str) and "/" in test:
+                    test = test.split("/", 1)[0]
+                known = ((package, test) in tests if isinstance(test, str) else test is None and package in packages)
+                if (known or action == "build-output" and test is None and len(diagnostics) < MAX_EVIDENCE_PACKAGES + MAX_EVIDENCE_TESTS):
+                    output = row.get("Output")
+                    if isinstance(output, str):
+                        text = output.lower()
+                        matches = {kind for kind, terms in DIAGNOSTIC_CLASSES.items() if any(term in text for term in terms)}
+                        if matches:
+                            diagnostics.setdefault((package, test), set()).update(matches)
+            continue
+        if action in ("pause", "cont"):
+            continue
+        if action == "build-fail":
+            # Build events use ImportPath rather than Package; never echo
+            # arbitrary compiler output or an unverified path.
+            package = row.get("ImportPath")
+            if (not isinstance(package, str) or not PACKAGE_NAME.fullmatch(package)
+                    or package in builds or len(builds) >= MAX_EVIDENCE_PACKAGES):
+                valid = False
+                continue
+            if packages.get(package) == "pass" or package in passed_tests:
+                valid = False
+            builds.add(package)
+            event(package, "build-fail")
+            continue
+        if action not in ("start", "run", "pass", "fail", "skip"):
+            valid = False
+            continue
+        package = row.get("Package")
+        if not isinstance(package, str) or not PACKAGE_NAME.fullmatch(package):
+            valid = False
+            continue
+        test = row.get("Test")
+        if test is not None:
+            # Only top-level Go declarations are reported. Subtest names may
+            # contain arbitrary test inputs; do not emit or store them.
+            if isinstance(test, str) and "/" in test:
+                continue
+            if (not isinstance(test, str) or len(test) > 256 or not TEST_NAME.fullmatch(test)
+                    or action not in ("run", "pass", "fail", "skip")):
+                valid = False
+                continue
+            if packages.get(package) != "start":
+                valid = False
+                continue
+            key = (package, test)
+            previous = tests.get(key)
+            if action == "run":
+                if previous is not None or len(tests) >= MAX_EVIDENCE_TESTS:
+                    valid = False
+                    continue
+            elif previous != "run":
+                valid = False
+                continue
+            tests[key] = action
+            if action == "run":
+                active[package] = active.get(package, 0) + 1
+                seen_tests.add(package)
+            else:
+                active[package] -= 1
+                if action == "fail":
+                    failed.add(package)
+                if action == "pass":
+                    passed_tests.add(package)
+                    if package in builds:
+                        valid = False
+            event(package, action, test)
+        else:
+            previous = packages.get(package)
+            if action == "start":
+                if previous is not None or len(packages) >= MAX_EVIDENCE_PACKAGES:
+                    valid = False
+                    continue
+            elif action not in ("pass", "fail", "skip") or previous != "start":
+                valid = False
+                continue
+            if active.get(package, 0) or (action == "pass" and (package in failed or package in builds)) or (action == "skip" and package in seen_tests):
+                valid = False
+            packages[package] = action
+            event(package, action)
+    # A missing terminal event, invalid stream, duplicate or bounded overflow
+    # never yields a complete ledger. Package skips (no tests) stay skips.
+    return (valid and bool(packages) and all(v != "start" for v in packages.values())
+            and all(v != "run" for v in tests.values())
+            and all(package in packages and packages[package] != "start" for package, _ in tests))
+
+
+def stderr_diagnostic_classes(stream):
+    """Drain raw Go stderr separately; it can never supply lifecycle evidence."""
+    classes = set()
+    seen = False
+    while True:
+        line = stream.readline(MAX_EVIDENCE_LINE + 1)
+        if not line:
+            break
+        seen = True
+        text = line.decode("utf-8", "replace").lower()
+        classes.update(kind for kind, terms in DIAGNOSTIC_CLASSES.items() if any(term in text for term in terms))
+    if seen:
+        classes.add("toolchain-stderr")
+    return classes
+
+
+def run_package_tests(go_args):
+    """Run the exact existing Go arguments once; observe only safe event IDs."""
+    print("go-unit-test-out:BEGIN", flush=True)
+    with subprocess.Popen(["go", "test", "-json", *go_args], cwd=ROOT,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        # Keep Go-generated JSON stdout authoritative. The raw stderr
+        # channel is drained concurrently and cannot forge a test event.
+        stderr_classes = set()
+        def drain_stderr():
+            stderr_classes.update(stderr_diagnostic_classes(proc.stderr))
+        reader = threading.Thread(target=drain_stderr, daemon=True)
+        reader.start()
+        complete = emit_package_evidence(proc.stdout)
+        rc = proc.wait()
+        reader.join()
+    if rc and stderr_classes:
+        print("go-unit-test-diagnostic " + json.dumps({"scope": "toolchain", "classes": sorted(stderr_classes)},
+                                                     separators=(",", ":"), sort_keys=True), flush=True)
+    # A complete lifecycle ledger is not acceptance, and Go's exit still
+    # controls the existing job. An incomplete ledger is explicitly unusable.
+    print(f"go-unit-test-out:END complete={'true' if complete else 'false'} exit={rc}", flush=True)
+    return rc if rc >= 0 else 128 - rc
+
+
 def packages():
     result = run(["go", "list", "./..."])
     if result.returncode:
@@ -189,24 +384,31 @@ def packages():
     if not others:
         raise RuntimeError("non-CLI package inventory empty")
     print(f"Running every non-CLI Go package ({len(others)}), no test filters", flush=True)
-    completed = subprocess.run(["go", "test", "-count=1", *others], cwd=ROOT, check=False)
-    if completed.returncode:
+    if run_package_tests(["-count=1", *others]):
         raise RuntimeError("non-CLI Go unit package tests failed")
     print("PASS all non-CLI Go package tests")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["cli-0", "cli-1", "cli-2", "cli-3", "packages"], required=True)
-    mode = parser.parse_args().mode
-    if mode == "packages":
+    parser.add_argument("--mode", choices=["cli-0", "cli-1", "cli-2", "cli-3", "packages", "package-evidence"], required=True)
+    parser.add_argument("go_args", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.mode == "package-evidence":
+        if not args.go_args or args.go_args[0] != "--" or len(args.go_args) < 3:
+            parser.error("package-evidence requires explicit Go arguments after --")
+        return run_package_tests(args.go_args[1:])
+    if args.go_args:
+        parser.error("unexpected Go arguments")
+    if args.mode == "packages":
         packages()
     else:
-        cli(mode)
+        cli(args.mode)
+    return 0
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (RuntimeError, ValueError) as error:
         sys.exit(str(error))
