@@ -250,7 +250,7 @@ func (r *runtimeLokiRealization) Apply(ctx context.Context) (LokiInstance, error
 		}
 		return LokiInstance{}, fmt.Errorf("Loki readiness: %w", err)
 	}
-	if err := r.registerProviderSignals(placement); err != nil {
+	if err := r.registerProviderSignals(placement, files); err != nil {
 		return LokiInstance{}, err
 	}
 	return instance, nil
@@ -336,7 +336,7 @@ func (r *runtimeLokiRealization) instance(files ProviderFiles) (LokiInstance, er
 	return LokiInstance{Endpoint: endpoint, HTTPClient: client}, nil
 }
 
-func (r *runtimeLokiRealization) registerProviderSignals(placement Placement) error {
+func (r *runtimeLokiRealization) registerProviderSignals(placement Placement, files ProviderFiles) error {
 	class := observability.SourcePlatformProvider
 	if placement.Scope == capability.ScopeApplication {
 		class = observability.SourceApplicationProvider
@@ -353,9 +353,20 @@ func (r *runtimeLokiRealization) registerProviderSignals(placement Placement) er
 	}
 	signals := map[string]observability.ProviderSignalRuntime{}
 	if metricsEnabled {
+		policy, err := serviceaccess.Resolve(r.app.Environment, "loki", serviceaccess.AuthenticationMTLS)
+		if err != nil {
+			return err
+		}
+		// Metrics remain on the authorized gateway, never on a member admin
+		// listener and never with the private member gateway credential.
+		material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(files.Dir, "service-access", "pki"))
+		if err != nil {
+			return err
+		}
 		signals["loki-metrics"] = observability.ProviderSignalRuntime{
-			Network: placement.Network,
-			Target:  "loki:3100",
+			Network:  placement.Network,
+			Target:   "loki-gateway:8443",
+			Security: observability.Security{TLSRequired: true, Authentication: "mtls", TrustFile: material.CA, ClientCertificate: material.ClientCertificate, ClientKey: material.ClientKey, ServerName: policy.ServerName},
 		}
 	}
 	return observability.RegisterProviderSignals(observability.ProviderSignalRegistration{

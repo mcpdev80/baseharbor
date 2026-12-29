@@ -6025,6 +6025,11 @@ class TrustedFamilyReplayTests(unittest.TestCase):
             'internal/logs/lifecycle.go': 'package logs\n',
             'internal/logs/loki_consumer_assertion_test.go': 'package logs_test\n',
             'internal/logs/loki_ha_runtime_integration_test.go': 'package logs_test\n',
+            'internal/logs/credential_rotation.go': 'package logs\n',
+            'internal/logs/rolling_rotation.go': 'package logs\n',
+            'internal/logs/rolling_rotation_test.go': 'package logs\n',
+            'internal/logs/loki_ha_render_test.go': 'package logs\n',
+            'internal/logs/realization.go': 'package logs\n',
             'scripts/pr-gate-coverage.json': '{}\n',
             'scripts/pr-native-source-minima.json': '{}\n',
         }
@@ -6076,6 +6081,11 @@ class TrustedFamilyReplayTests(unittest.TestCase):
                 'internal/logs/lifecycle.go',
                 'internal/logs/loki_consumer_assertion_test.go',
                 'internal/logs/loki_ha_runtime_integration_test.go',
+                'internal/logs/credential_rotation.go',
+                'internal/logs/rolling_rotation.go',
+                'internal/logs/rolling_rotation_test.go',
+                'internal/logs/loki_ha_render_test.go',
+                'internal/logs/realization.go',
             ])
         self.assertEqual('resolved', result['coverage_status'])
         self.assertEqual([], result['trusted_package_fallback_sources'])

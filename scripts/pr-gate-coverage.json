@@ -1533,6 +1533,53 @@
       ]
     },
     {
+      "id": "source.internal_logs_credential_rotation_go",
+      "path": "internal/logs/credential_rotation.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_rolling_rotation_go",
+      "path": "internal/logs/rolling_rotation.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_rolling_rotation_test_go",
+      "path": "internal/logs/rolling_rotation_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_loki_ha_render_test_go",
+      "path": "internal/logs/loki_ha_render_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_realization_go",
+      "path": "internal/logs/realization.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime",
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ]
+    },
+    {
       "id": "source.internal.logs.render.go",
       "path": "internal/logs/render.go",
       "surfaces": [

@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/objectstorage"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	"github.com/mcpdev80/baseharbor/internal/providertopology"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 )
@@ -102,21 +105,39 @@ func UnregisterApplicationAt(ctx context.Context, runtime Runtime, issuer servic
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(files.AlloyConfig, []byte(alloyConfigForModeSources(registrations, providerSources, mode, platformSyslogPort)), 0o644); err != nil {
+	ha, err := retainedLokiHA(files, p)
+	if err != nil {
 		return err
 	}
-	if err := os.Chmod(files.AlloyConfig, 0o644); err != nil {
-		return err
+	storageNetwork := ""
+	config := lokiConfig()
+	if ha {
+		storage, err := objectstorage.ExistingProviderFilesAt(dataDir, namespace)
+		if err != nil {
+			return err
+		}
+		storageNetwork = storage.Network
+		config = lokiHAConfig()
 	}
 	accessPolicy, err := serviceaccess.Resolve(lokiAccessEnvironment(m, registrations), "loki", serviceaccess.AuthenticationMTLS)
 	if err != nil {
 		return err
 	}
-	accessFiles, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, accessPolicy, files.Dir, lokiAccessSpec())
+	accessFiles, err := ensureLokiGateway(ctx, issuer, accessPolicy, files.Dir, p, ha)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(files.Compose, []byte(providerComposeYAMLForModeAndAccess(p, registrations, mode, accessFiles, platformSyslogPort, journalMapping)), 0o600); err != nil {
+	alloy := lokiAlloyConfigWithAccess(alloyConfigForModeSources(registrations, providerSources, mode, platformSyslogPort), accessPolicy.ServerName)
+	if err := os.WriteFile(files.AlloyConfig, []byte(alloy), 0o644); err != nil {
+		return err
+	}
+	if err := os.Chmod(files.AlloyConfig, 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(files.LokiConfig, []byte(config), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(files.Compose, []byte(providerComposeYAMLForModeAndAccess(p, registrations, mode, accessFiles, platformSyslogPort, storageNetwork, journalMapping)), 0o600); err != nil {
 		return err
 	}
 	if err := runtime.ConfigProject(ctx, p.Project, files.Compose, files.Env); err != nil {
@@ -217,12 +238,18 @@ func lokiDevelopmentEnvironment(environment string) bool {
 
 func lokiAccessSpec() serviceaccess.HTTPGatewaySpec {
 	return serviceaccess.HTTPGatewaySpec{
-		ServiceName:      "loki-access",
-		Upstream:         "http://loki:3100",
-		PublishedPortEnv: "BASEHARBOR_LOKI_PORT",
-		ContainerPort:    8443,
-		Networks:         []string{"logs-internal", "logs-publish"},
-		RequireClient:    true,
+		ServiceName:               "loki-access",
+		Upstream:                  "https://loki:3100",
+		PublishedPortEnv:          "BASEHARBOR_LOKI_PORT",
+		ContainerPort:             8443,
+		Networks:                  []string{"logs-internal", "logs-publish"},
+		NetworkAliases:            []string{"loki-gateway"},
+		CertificateNames:          []string{"loki-gateway"},
+		UpstreamTrustFile:         "./members/gateway/ca.pem",
+		UpstreamServerName:        "loki-member",
+		UpstreamClientCertificate: "./members/gateway/client-cert.pem",
+		UpstreamClientKey:         "./members/gateway/client-key.pem",
+		RequireClient:             true,
 		// Loki's provider-owned certificate authorizes ingestion, scoped queries,
 		// build information and metrics, not cluster administration. Its native
 		// control endpoints do not enforce this distinction (including in a
@@ -243,4 +270,150 @@ func lokiAccessSpec() serviceaccess.HTTPGatewaySpec {
 		HealthURI:    "/loki/api/v1/status/buildinfo",
 		HealthStatus: http.StatusOK,
 	}
+}
+
+// Loki members are not consumer endpoints. A distinct private trust domain is
+// needed because a valid public consumer certificate must never grant direct
+// access to native Loki administration. Reuse the existing local issuer and
+// native TLS lifecycle; no new service and no changes to the public issuer.
+func lokiGatewaySpecFor(placement Placement, ha bool) serviceaccess.HTTPGatewaySpec {
+	spec := lokiAccessSpec()
+	if ha {
+		spec.Upstream = ""
+		spec.Upstreams = []string{"https://loki-1:3100", "https://loki-2:3100", "https://loki-3:3100"}
+		spec.NetworkAliases = append(spec.NetworkAliases, "loki")
+		spec.CertificateNames = append(spec.CertificateNames, "loki")
+		spec.HealthURI = "/ready"
+	}
+	if placement.Scope == capability.ScopeApplication {
+		spec.ServiceName = "baseharbor-internal-loki-access"
+	}
+	return spec
+}
+
+func ensureLokiGateway(ctx context.Context, issuer serviceaccess.Issuer, policy serviceaccess.Policy, dir string, placement Placement, ha bool) (serviceaccess.HTTPGatewayFiles, error) {
+	members := filepath.Join(dir, "members")
+	if err := os.MkdirAll(members, 0o700); err != nil {
+		return serviceaccess.HTTPGatewayFiles{}, err
+	}
+	if info, err := os.Lstat(members); err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return serviceaccess.HTTPGatewayFiles{}, errors.New("Loki member trust requires protected owner state")
+	}
+	issuerDir := filepath.Join(members, "issuer")
+	// Never silently replace a lost internal trust root while retained member
+	// certificates or projections still exist. The normal issuer checks
+	// additionally reject partial or redirected authority files.
+	for _, retained := range []string{"service-access", "server", "gateway"} {
+		if _, err := os.Lstat(filepath.Join(members, retained)); err == nil {
+			if _, err := os.Lstat(filepath.Join(issuerDir, "issuer.pem")); err != nil {
+				return serviceaccess.HTTPGatewayFiles{}, errors.New("retained Loki member trust is incomplete; recover its private issuer before reconciliation")
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return serviceaccess.HTTPGatewayFiles{}, err
+		}
+	}
+	internal, err := serviceaccess.EnsureLocalIssuer(issuerDir)
+	if err != nil {
+		return serviceaccess.HTTPGatewayFiles{}, fmt.Errorf("ensure private Loki member issuer: %w", err)
+	}
+	memberPolicy := serviceaccess.Policy{Environment: policy.Environment, Provider: "loki-member", ServerName: "loki-member", TLSRequired: true, Authentication: serviceaccess.AuthenticationMTLS, AuthenticationRequired: true, PKISource: serviceaccess.PKIManagedLocal}
+	material, err := serviceaccess.EnsureNativeTLS(ctx, internal, memberPolicy, members, "loki", "loki-1", "loki-2", "loki-3")
+	if err != nil {
+		return serviceaccess.HTTPGatewayFiles{}, fmt.Errorf("ensure Loki member identity: %w", err)
+	}
+	// Never mount the issuer private key, the gateway client key in a member,
+	// or the server private key in the gateway. Both mounted projections are
+	// derived from owner-only PKI and are restricted to the precise consumer.
+	if err := projectLokiAccess(filepath.Join(members, "server"), map[string]string{"ca.pem": material.Material.CA, "server.pem": material.Material.ServerCertificate, "server-key.pem": material.Material.ServerKey}); err != nil {
+		return serviceaccess.HTTPGatewayFiles{}, err
+	}
+	gateway := filepath.Join(members, "gateway")
+	if err := projectLokiAccess(gateway, map[string]string{"ca.pem": material.Material.CA, "client-cert.pem": material.Material.ClientCertificate, "client-key.pem": material.Material.ClientKey}); err != nil {
+		return serviceaccess.HTTPGatewayFiles{}, err
+	}
+	spec := lokiGatewaySpecFor(placement, ha)
+	spec.UpstreamTrustFile = filepath.Join(gateway, "ca.pem")
+	spec.UpstreamClientCertificate = filepath.Join(gateway, "client-cert.pem")
+	spec.UpstreamClientKey = filepath.Join(gateway, "client-key.pem")
+	access, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, policy, dir, spec)
+	if err != nil {
+		return serviceaccess.HTTPGatewayFiles{}, err
+	}
+	if err := projectLokiAccess(filepath.Join(dir, "collector-access"), map[string]string{"ca.pem": access.Material.CA, "client-cert.pem": access.Material.ClientCertificate, "client-key.pem": access.Material.ClientKey}); err != nil {
+		return serviceaccess.HTTPGatewayFiles{}, err
+	}
+	return access, nil
+}
+
+// Each projection is a directory bind mount; atomically replace its own
+// regular files so a live certificate reload never observes a partial file.
+func projectLokiAccess(dir string, sources map[string]string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return errors.New("Loki runtime PKI projection is not a regular directory")
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if _, ok := sources[entry.Name()]; !ok || !entry.Type().IsRegular() {
+			return errors.New("unexpected Loki runtime PKI projection entry")
+		}
+	}
+	for name, source := range sources {
+		data, err := os.ReadFile(source)
+		if err != nil {
+			return fmt.Errorf("read Loki runtime PKI %s: %w", name, err)
+		}
+		temp, err := os.CreateTemp(dir, ".project-")
+		if err != nil {
+			return err
+		}
+		path := temp.Name()
+		if err := temp.Close(); err != nil {
+			_ = os.Remove(path)
+			return err
+		}
+		if err := bhruntime.WriteContainerReadableProjection(path, data); err != nil {
+			_ = os.Remove(path)
+			return err
+		}
+		if err := os.Rename(path, filepath.Join(dir, name)); err != nil {
+			_ = os.Remove(path)
+			return err
+		}
+	}
+	return nil
+}
+
+// Maintenance follows the protected retained topology, not a departing
+// application's current HA flag. Ambiguous or partial state fails closed.
+func retainedLokiHA(files ProviderFiles, placement Placement) (bool, error) {
+	services, err := providertopology.ServiceNames(files.Compose)
+	if err != nil {
+		return false, err
+	}
+	single := "loki"
+	if placement.Scope == capability.ScopeApplication {
+		single = "baseharbor-internal-loki"
+	}
+	_, hasSingle := services[single]
+	_, hasHA := services["loki-1"]
+	if hasSingle == hasHA {
+		return false, errors.New("retained Loki topology is unverified")
+	}
+	if hasHA {
+		members, err := providertopology.ExistingMembers(files.Compose, "loki")
+		if err != nil || members != 3 {
+			return false, errors.New("retained Loki HA member inventory is incomplete")
+		}
+	}
+	return hasHA, nil
 }

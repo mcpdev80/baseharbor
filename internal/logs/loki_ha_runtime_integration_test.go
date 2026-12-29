@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -204,7 +205,7 @@ func runLokiHARuntimeAcceptance(t *testing.T, componentOverride bool) {
 
 	emitProbes()
 	waitLokiHA(t, ctx, driver, resource, binding, diagnose)
-	assertLokiHAForeignStoragePeerDenied(t, ctx, runtime, dataDir, namespace, placement, m)
+	assertLokiHAForeignStoragePeerDenied(t, ctx, runtime, dataDir, namespace, placement, m, files)
 	if err := runtime.StopProjectFilesSelected(ctx, placement.Project, files.Dir, env, []string{"loki-2"}, files.Compose); err != nil {
 		t.Fatalf("stop Loki member: %v", err)
 	}
@@ -265,7 +266,7 @@ func runLokiHARuntimeAcceptance(t *testing.T, componentOverride bool) {
 // A successful TCP handshake to the legitimate S3 gateway is the positive
 // control for the same peer, network, engine and probe program; the existing
 // HA journey separately proves authorized S3-backed Loki continuity/rotation.
-func assertLokiHAForeignStoragePeerDenied(t *testing.T, ctx context.Context, runtime runtimecontract.RuntimeProvider, dataDir, namespace string, placement logs.Placement, owner application.Manifest) {
+func assertLokiHAForeignStoragePeerDenied(t *testing.T, ctx context.Context, runtime runtimecontract.RuntimeProvider, dataDir, namespace string, placement logs.Placement, owner application.Manifest, files logs.ProviderFiles) {
 	t.Helper()
 	storage, err := objectstorage.ExistingProviderFilesAt(dataDir, namespace)
 	if err != nil {
@@ -275,20 +276,47 @@ func assertLokiHAForeignStoragePeerDenied(t *testing.T, ctx context.Context, run
 	project := application.WorkloadProjectNameForNamespace(foreign, namespace)
 	workdir := t.TempDir()
 	composeFile, envFile := filepath.Join(workdir, "compose.yaml"), filepath.Join(workdir, "runtime.env")
+	// This disposable foreign peer intentionally has the legitimate public
+	// consumer certificate but never a member client or private issuer key.
+	// The same public identity must be denied at each direct member address.
+	policy, err := serviceaccess.Resolve(owner.Environment, "loki", serviceaccess.AuthenticationMTLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(files.Dir, "service-access", "pki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageCA, err := objectstorage.ServiceTrustBundle(storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerTLS := filepath.Join(workdir, "peer-tls")
+	if err := os.Mkdir(peerTLS, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"member-ca.pem": filepath.Join(files.Dir, "members", "server", "ca.pem"), "storage-ca.pem": storageCA, "consumer.pem": outer.ClientCertificate, "consumer-key.pem": outer.ClientKey} {
+		if err := os.WriteFile(filepath.Join(peerTLS, name), mustReadLokiPKIFile(t, path), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	yaml := fmt.Sprintf(`services:
   peer:
-    image: docker.io/library/busybox:1.37
+    image: %q
     user: "65534:65534"
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
-    command: ["sh", "-c", "while true; do sleep 60; done"]
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["while true; do sleep 60; done"]
+    volumes:
+      - ./peer-tls:/run/peer-tls:ro
     networks: [storage-peer]
 networks:
   storage-peer:
     external: true
     name: %q
-`, storage.Network)
+`, serviceaccess.GatewayImage, storage.Network)
 	if err := os.WriteFile(composeFile, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -332,26 +360,15 @@ networks:
 	if err != nil || len(peerNetworks) != 1 || peerNetworks[0] != storage.Network {
 		t.Fatalf("foreign peer must join only public storage network: %v (%v)", peerNetworks, err)
 	}
-	// BusyBox nc executes /bin/true only after establishing the connection;
-	// do not interpret an HTTP error or a post-connect read timeout as denial.
-	probe := func(host, port string) bool {
-		output, err := runtime.ExecProject(ctx, project, composeFile, envFile, "peer", "sh", "-c", `if nc -w 2 "$1" "$2" -e /bin/true </dev/null >/dev/null 2>&1; then echo CONNECTED; else echo REFUSED; fi`, "probe", host, port)
-		if err != nil {
-			t.Fatalf("storage peer TCP probe %s:%s did not execute: %v", host, port, err)
-		}
-		switch strings.TrimSpace(output) {
-		case "CONNECTED":
-			return true
-		case "REFUSED":
-			return false
-		default:
-			t.Fatalf("unexpected storage peer probe result: %q", output)
-			return false
-		}
+	// A real authenticated-server TLS response from the S3 gateway is the
+	// positive control for the same peer and engine. This peer intentionally
+	// has no S3 credentials; existing HA ingestion/rotation exercises the
+	// provider's actual authorized bucket operations independently.
+	storageProbe := runLokiNativeCurl(t, ctx, runtime, project, composeFile, envFile, "peer", "--cacert", "/run/peer-tls/storage-ca.pem", "https://seaweedfs:8443/")
+	if storageProbe.exit != 0 || storageProbe.http < 200 || storageProbe.http >= 500 {
+		t.Fatalf("foreign storage peer cannot reach verified S3 gateway: exit=%d HTTP=%d", storageProbe.exit, storageProbe.http)
 	}
-	if !probe("seaweedfs", "8443") {
-		t.Fatal("foreign storage peer cannot reach legitimate S3 gateway; negative control invalid")
-	}
+
 	// The same real foreign project cannot cross the managed source-owner
 	// boundary. The source descriptor must be valid; a generic validation
 	// error would not prove the ownership denial before any raw Loki query.
@@ -378,16 +395,109 @@ networks:
 		if len(networks) != 2 || !containsLokiNetwork(networks, placement.Network) || !containsLokiNetwork(networks, storage.Network+"-internal") || containsLokiNetwork(networks, storage.Network) {
 			t.Fatalf("Loki member %s has unexpected native network membership: %v", name, networks)
 		}
-		if probe(name, "3100") {
-			t.Fatalf("foreign storage peer can directly reach %s:3100", name)
-		}
+		// The protected gateway must reach this exact member with its private
+		// client, while even its own public consumer client cannot bypass it.
+		assertLokiMemberAccessDenied(t, ctx, runtime, placement, files, name)
 		for _, ip := range lokiMemberIPs(t, ctx, runtime, id, networks) {
-			if probe(ip, "3100") {
-				t.Fatalf("foreign storage peer can directly reach Loki member %s IP:3100", name)
+			host := ip
+			if strings.Contains(ip, ":") {
+				host = "[" + ip + "]"
+			}
+			resolve := "loki-member:3100:" + host
+			base := []string{"--cacert", "/run/peer-tls/member-ca.pem", "--resolve", resolve}
+			anonymous := runLokiNativeCurl(t, ctx, runtime, project, composeFile, envFile, "peer", append(append([]string{}, base...), "https://loki-member:3100/config")...)
+			public := runLokiNativeCurl(t, ctx, runtime, project, composeFile, envFile, "peer", append(append([]string{}, base...), "--cert", "/run/peer-tls/consumer.pem", "--key", "/run/peer-tls/consumer-key.pem", "https://loki-member:3100/config")...)
+			for _, result := range []lokiNativeCurlResult{anonymous, public} {
+				if !result.clientRejected() && !result.networkDenied() {
+					t.Fatalf("foreign storage peer direct Loki %s member %s not refused: exit=%d HTTP=%d connected=%g", runtime.Kind(), name, result.exit, result.http, result.connect)
+				}
 			}
 		}
 	}
-	t.Log("actual foreign project: public S3 gateway reachable; all three live Loki member names and IPs reject direct HTTP TCP access")
+	t.Log("actual foreign project: verified S3 gateway reachable; all three members reject direct anonymous and public consumer access over every live member IP")
+}
+
+// Only status and bounded transport diagnostics are recorded, never a provider
+// admin response body. Distinguish a client certificate alert from connectivity
+// failure and from a TLS server trust error.
+type lokiNativeCurlResult struct {
+	exit, http int
+	connect    float64
+	diagnostic string
+}
+
+func runLokiNativeCurl(t *testing.T, ctx context.Context, runtime runtimecontract.RuntimeProvider, project, compose, env, service string, args ...string) lokiNativeCurlResult {
+	t.Helper()
+	const probe = `curl --noproxy '*' --connect-timeout 2 --max-time 5 --silent --show-error --output /dev/null --write-out '\nBH_HTTP=%{http_code}\nBH_CONNECT=%{time_connect}\n' "$@" 2>&1; rc=$?; printf 'BH_EXIT=%s\n' "$rc"`
+	argv := append([]string{"sh", "-c", probe, "probe"}, args...)
+	output, err := runtime.ExecProject(ctx, project, compose, env, service, argv...)
+	if err != nil {
+		t.Fatalf("native Loki probe did not execute: %v", err)
+	}
+	result := lokiNativeCurlResult{exit: -1, http: -1, connect: -1}
+	for _, line := range strings.Split(output, "\n") {
+		switch {
+		case strings.HasPrefix(line, "BH_HTTP="):
+			result.http, err = strconv.Atoi(strings.TrimPrefix(line, "BH_HTTP="))
+		case strings.HasPrefix(line, "BH_EXIT="):
+			result.exit, err = strconv.Atoi(strings.TrimPrefix(line, "BH_EXIT="))
+		case strings.HasPrefix(line, "BH_CONNECT="):
+			result.connect, err = strconv.ParseFloat(strings.TrimPrefix(line, "BH_CONNECT="), 64)
+		default:
+			result.diagnostic += " " + strings.ToLower(line)
+		}
+		if err != nil {
+			t.Fatalf("invalid native Loki probe status: %v", err)
+		}
+	}
+	if result.exit < 0 || result.http < 0 || result.connect < 0 {
+		t.Fatal("native Loki probe returned no complete status")
+	}
+	return result
+}
+
+func (r lokiNativeCurlResult) clientRejected() bool {
+	if r.http != 0 || (r.exit != 35 && r.exit != 56) {
+		return false
+	}
+	for _, token := range []string{"certificate required", "unknown ca", "unknown certificate authority", "bad certificate", "certificate unknown"} {
+		if strings.Contains(r.diagnostic, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r lokiNativeCurlResult) networkDenied() bool {
+	return r.http == 0 && r.connect == 0 && (r.exit == 7 || r.exit == 28)
+}
+
+func assertLokiMemberAccessDenied(t *testing.T, ctx context.Context, runtime runtimecontract.RuntimeProvider, placement logs.Placement, files logs.ProviderFiles, member string) {
+	t.Helper()
+	gateway := "loki-access"
+	if placement.Scope == capability.ScopeApplication {
+		gateway = "baseharbor-internal-loki-access"
+	}
+	url := "https://" + member + ":3100"
+	probe := func(args ...string) lokiNativeCurlResult {
+		return runLokiNativeCurl(t, ctx, runtime, placement.Project, files.Compose, files.Env, gateway, args...)
+	}
+	private := probe("--cacert", "/upstream/ca.pem", "--cert", "/upstream/client-cert.pem", "--key", "/upstream/client-key.pem", url+"/ready")
+	if private.exit != 0 || private.http != http.StatusOK {
+		t.Fatalf("authorized private gateway cannot verify member %s: exit=%d HTTP=%d", member, private.exit, private.http)
+	}
+	anonymous := probe("--cacert", "/upstream/ca.pem", url+"/config")
+	public := probe("--cacert", "/upstream/ca.pem", "--cert", "/certs/client-cert.pem", "--key", "/certs/client-key.pem", url+"/config")
+	for label, result := range map[string]lokiNativeCurlResult{"anonymous": anonymous, "public consumer certificate": public} {
+		if !result.clientRejected() {
+			t.Fatalf("direct %s to verified member %s did not get client authentication refusal: exit=%d HTTP=%d (%s)", label, member, result.exit, result.http, result.diagnostic)
+		}
+	}
+	plain := probe("http://" + member + ":3100/config")
+	if plain.exit != 0 || plain.http != http.StatusBadRequest {
+		t.Fatalf("direct plaintext member %s did not reject HTTP: exit=%d HTTP=%d", member, plain.exit, plain.http)
+	}
+	t.Logf("actual member %s: private gateway mTLS ready; plaintext, missing certificate and valid public consumer certificate rejected", member)
 }
 
 func containsLokiNetwork(networks []string, name string) bool {
