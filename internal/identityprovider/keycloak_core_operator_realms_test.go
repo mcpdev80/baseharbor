@@ -19,7 +19,7 @@ import (
 // EnsureManagedOperatorOIDC against a real runtime, then reads back both stored
 // realms through the admin API to verify brute force protection and ownership.
 func TestCoreOperatorRealmsBruteForceProtected(t *testing.T) {
-	if os.Getenv("BASEHARBOR_KEYCLOAK_NATIVE_ACCEPTANCE") != "1" {
+	if os.Getenv("BASEHARBOR_KEYCLOAK_SINGLE_NATIVE_ACCEPTANCE") != "1" {
 		t.Skip("native Keycloak identity realm readback belongs to selected Docker/Podman acceptance")
 	}
 	kind := strings.TrimSpace(os.Getenv("BASEHARBOR_TEST_RUNTIME"))

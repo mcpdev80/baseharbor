@@ -2384,7 +2384,7 @@ jobs:
           output="$RUNNER_TEMP/keycloak-native-docker-test.jsonl"
           set +e
           go test -p 1 -json -count=1 -timeout 25m ./internal/identityprovider \
-            -run '^(TestKeycloakSingleNativeSQLInCI|TestKeycloakHARuntimeFailoverAcceptanceInCI)$' \
+            -run '^(TestKeycloakSingleNativeSQLInCI|TestKeycloakHARuntimeFailoverAcceptanceInCI|TestCoreOperatorRealmsBruteForceProtected)$' \
             > "$output" 2>&1
           status=$?
           set -e
@@ -2395,7 +2395,8 @@ jobs:
           import sys
           required = {
             "TestKeycloakSingleNativeSQLInCI", 
-            "TestKeycloakHARuntimeFailoverAcceptanceInCI"
+            "TestKeycloakHARuntimeFailoverAcceptanceInCI",
+            "TestCoreOperatorRealmsBruteForceProtected"
           }
           actions_by_test = {}
           for line in open(sys.argv[1], encoding="utf-8"):
@@ -2499,7 +2500,7 @@ jobs:
           output="$RUNNER_TEMP/keycloak-native-podman-test.jsonl"
           set +e
           go test -p 1 -json -count=1 -timeout 25m ./internal/identityprovider \
-            -run '^(TestKeycloakSingleNativeSQLInCI|TestKeycloakHARuntimeFailoverAcceptanceInCI)$' \
+            -run '^(TestKeycloakSingleNativeSQLInCI|TestKeycloakHARuntimeFailoverAcceptanceInCI|TestCoreOperatorRealmsBruteForceProtected)$' \
             > "$output" 2>&1
           status=$?
           set -e
@@ -2510,7 +2511,8 @@ jobs:
           import sys
           required = {
             "TestKeycloakSingleNativeSQLInCI", 
-            "TestKeycloakHARuntimeFailoverAcceptanceInCI"
+            "TestKeycloakHARuntimeFailoverAcceptanceInCI",
+            "TestCoreOperatorRealmsBruteForceProtected"
           }
           actions_by_test = {}
           for line in open(sys.argv[1], encoding="utf-8"):
