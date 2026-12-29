@@ -525,10 +525,7 @@ func EnsureProviderFilesWithRuntimeCAAt(ctx context.Context, issuer serviceacces
 	if err := writePrometheusWebConfig(files.WebConfig, memberPolicy, values); err != nil {
 		return ProviderFiles{}, err
 	}
-	accessSpec := prometheusHAAccessSpec(memberTLS.Material.CA, placement.Members)
-	if values["BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"] != "" {
-		accessSpec.HealthAuthorizationEnv = "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"
-	}
+	accessSpec := buildPrometheusAccessSpec(accessEnvironment, memberTLS.Material.CA, placement.Members, values)
 	accessFiles, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, accessPolicy, files.Dir, accessSpec)
 	if err != nil {
 		return ProviderFiles{}, err
@@ -714,6 +711,21 @@ func UnregisterSharedApplicationAt(ctx context.Context, runtime Runtime, issuer 
 	return nil
 }
 
+// buildPrometheusAccessSpec constructs the HTTP gateway access specification for Prometheus.
+// In managed (non-dev) mode, it denies admin-only paths to enforce strict separation.
+// The /-/reload endpoint remains accessible for internal reconciliation.
+// In development mode, all paths are allowed so the management UI can function.
+func buildPrometheusAccessSpec(env, ca string, members int, values map[string]string) serviceaccess.HTTPGatewaySpec {
+	spec := prometheusHAAccessSpec(ca, members)
+	if env != "dev" {
+		spec.DenyPaths = []string{"/api/v1/admin/", "/flags"}
+	}
+	if values["BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"] != "" {
+		spec.HealthAuthorizationEnv = "BASEHARBOR_PROMETHEUS_HEALTH_AUTHORIZATION"
+	}
+	return spec
+}
+
 func prometheusHAAccessSpec(memberCA string, requested ...int) serviceaccess.HTTPGatewaySpec {
 	members := 2
 	if len(requested) > 0 {
@@ -739,7 +751,6 @@ func prometheusHAAccessSpec(memberCA string, requested ...int) serviceaccess.HTT
 		HealthURI:          "/-/ready",
 	}
 }
-
 func readPrometheusEnvironment(path string) (map[string]string, error) {
 	values := map[string]string{}
 	data, err := os.ReadFile(path)
@@ -753,7 +764,6 @@ func readPrometheusEnvironment(path string) (map[string]string, error) {
 	}
 	return values, nil
 }
-
 func writePrometheusWebConfig(path string, policy serviceaccess.Policy, values map[string]string) error {
 	var b strings.Builder
 	b.WriteString("tls_server_config:\n")

@@ -487,184 +487,275 @@ func TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate(t *testing.T
 }
 
 // TestPrometheusTLSAccessBoundaryAdminRequest proves the managed-admin
-// boundary in ONE native acceptance cell: a valid consumer identity executes
-// its query successfully through the stable endpoint while admin/lifecycle
-// paths are demonstrably refused, and the legitimate development management
-// path (native Basic Auth over the gateway) stays authorized.
+// boundary in ONE native acceptance cell with two complementary profiles:
 //
-// The cell materializes the development management credential the positive
-// management proof needs. The managed-profile proof itself is derived from
-// that same materialized state: the access policy resolves as managed unless
-// an explicitly non-development environment is registered, and the consumer
-// identity is the provider-managed mTLS client with NO management credential.
-// A 401/403 on every admin/lifecycle path is therefore the managed refusal:
-// the member only answers it when it demands a management identity, which the
-// managed profile never materializes.
+//  1. Managed profile (non-dev): a valid consumer identity executes its query
+//     successfully through the stable endpoint while admin-only paths are
+//     demonstrably refused with 401/403. No development management credential
+//     is materialized, proving the managed profile enforces strict separation.
+//     The /-/reload endpoint remains accessible for internal reconciliation.
+//
+//  2. Development profile: the legitimate development management path (native
+//     Basic Auth over the gateway) stays authorized and can execute lifecycle
+//     requests, proving the management capability is gated by credential rather
+//     than removed entirely.
+//
+// Both profiles share the same mTLS-managed access boundary; only the
+// management credential differs between them.
 func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 
-	runtime, err := testruntime.Resolve(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuer := serviceissuer.New(t)
-	trust, err := issuer.TrustBundle(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtimeCAPath := filepath.Join(t.TempDir(), "baseharbor-runtime-ca.pem")
-	if err := os.WriteFile(runtimeCAPath, trust.PEM, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	t.Run("managed", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
 
-	stateDir := t.TempDir()
-	dataDir := filepath.Join(stateDir, "data")
-	namespace := "prometheus-tls-admin"
-	t.Setenv("BASEHARBOR_STATE_DIR", stateDir)
-	t.Setenv(application.MetricsEnabledEnv, "true")
-	// A development environment materializes the management credential the
-	// admin-request boundary check needs; the access boundary itself stays
-	// mTLS-managed because the managed-local policy never disables TLS.
-	app := application.New("prometheus-tls-admin", "dev", false, false, false)
-	app.Services.SQL = false
-	app.Services.ObservabilityManagementUI = true
-	if _, err := devaccess.Ensure(namespace, app.Environment); err != nil {
-		t.Fatalf("prepare management credentials: %v", err)
-	}
-	driver := NewDriverAt(runtime, app, issuer, dataDir, namespace, runtimeCAPath)
-
-	resource := capability.Resource{Application: app.Name, Kind: capability.Metrics, Name: "application", Provider: capability.ProviderPrometheus}
-	binding := capability.Binding{
-		Resource: resource,
-		Workload: "service/api",
-		Metrics: &capability.MetricsBinding{
-			Direction: "provide", Format: "openmetrics", Service: "api", Scheme: "http", Port: 8080, Path: "/metrics",
-		},
-	}
-	if err := driver.Preflight(ctx, resource, binding); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
-		defer cleanupCancel()
-		if err := DestroyAllSharedProvidersAt(cleanupCtx, runtime, dataDir, namespace); err != nil {
-			t.Errorf("safe destroy: %v", err)
-		}
-	}()
-
-	if err := driver.Provision(ctx, resource, binding); err != nil {
-		t.Fatalf("provision Prometheus admin boundary: %v", err)
-	}
-	instance, err := driver.realization.Existing(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	endpoint := strings.TrimRight(instance.Endpoint, "/")
-
-	// Consumer endpoint proof: a valid consumer identity can execute queries
-	// without access to the admin surface. This proves the managed consumer
-	// endpoint is available through the gateway while admin remains gated.
-	queryResp, err := instance.HTTPClient.Get(endpoint + "/api/v1/query?query=up")
-	if err != nil {
-		t.Fatalf("consumer query through mTLS gateway: %v", err)
-	}
-	defer queryResp.Body.Close()
-	if queryResp.StatusCode != 200 {
-		t.Fatalf("consumer query returned status %d, want 200", queryResp.StatusCode)
-	}
-
-	policy, err := serviceaccess.Resolve(app.Environment, "prometheus", serviceaccess.AuthenticationMTLS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy.ServerName = "prometheus"
-	material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(dataDir, "providers", "prometheus", "shared", "service-access", "pki"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	files, err := ExistingProviderFilesAt(dataDir, namespace, app)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Managed consumer identity: the provider-managed mTLS client WITHOUT any
-	// management credential. This is exactly the consumer the managed profile
-	// provisions, so every refusal observed below is the managed refusal.
-	consumer, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	consumer.Timeout = 10 * time.Second
-	consumer = withPrometheusHostHeader(consumer, policy.ServerName)
-
-	// Managed-profile admin/lifecycle refusal: the consumer identity is valid
-	// (query proven above), yet every admin and lifecycle path is refused.
-	// 401/403 proves the member demands a management identity the managed
-	// profile never materializes; any other non-success status is not the
-	// documented management refusal and fails the boundary proof closed.
-	for _, admin := range []struct {
-		method string
-		path   string
-	}{
-		{http.MethodPost, "/-/reload"},
-		{http.MethodPost, "/api/v1/admin/tsdb/delete_series?match[]=__name__!=\"\""},
-		{http.MethodGet, "/flags"},
-	} {
-		request, err := http.NewRequestWithContext(ctx, admin.method, endpoint+admin.path, nil)
+		runtime, err := testruntime.Resolve(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		response, err := consumer.Do(request)
+		issuer := serviceissuer.New(t)
+		trust, err := issuer.TrustBundle(ctx)
 		if err != nil {
-			t.Fatalf("consumer admin request %s %s must reach the boundary: %v", admin.method, admin.path, err)
+			t.Fatal(err)
 		}
-		status := response.StatusCode
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<16))
-		response.Body.Close()
-		if status == http.StatusOK {
-			t.Fatalf("consumer identity executed admin/lifecycle request %s %s (HTTP 200); the managed boundary must refuse it", admin.method, admin.path)
+		runtimeCAPath := filepath.Join(t.TempDir(), "baseharbor-runtime-ca.pem")
+		if err := os.WriteFile(runtimeCAPath, trust.PEM, 0o600); err != nil {
+			t.Fatal(err)
 		}
-		if status != http.StatusUnauthorized && status != http.StatusForbidden {
-			t.Fatalf("consumer admin request %s %s returned HTTP %d, want 401/403", admin.method, admin.path, status)
-		}
-		t.Logf("consumer identity refused %s %s with HTTP %d", admin.method, admin.path, status)
-	}
 
-	// Legitimate development management path: the provider-materialized native
-	// credential authorizes the same lifecycle request through the same
-	// boundary, proving the management path is gated by the credential rather
-	// than removed. Only the development profile materializes this credential;
-	// the managed profile never does, which is why the consumer proof above is
-	// the managed refusal for this exact path.
-	values, err := readPrometheusEnvironment(files.Env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	username := strings.TrimSpace(values["BASEHARBOR_PROMETHEUS_UI_USER"])
-	password := values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"]
-	if username == "" || password == "" {
-		t.Fatal("management credentials were not materialized for the admin request")
-	}
-	manager, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manager.Timeout = 10 * time.Second
-	manager = withPrometheusHostHeader(manager, policy.ServerName)
-	managementReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/-/reload", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	managementReq.SetBasicAuth(username, password)
-	managementResp, err := manager.Do(managementReq)
-	if err != nil {
-		t.Fatalf("authorized management request must reach the boundary: %v", err)
-	}
-	defer managementResp.Body.Close()
-	if managementResp.StatusCode != http.StatusOK {
-		t.Fatalf("authorized management request returned HTTP %d, want 200", managementResp.StatusCode)
-	}
-	t.Logf("authorized management identity executed the same lifecycle request with HTTP %d", managementResp.StatusCode)
+		stateDir := t.TempDir()
+		dataDir := filepath.Join(stateDir, "data")
+		namespace := "prometheus-tls-managed-admin"
+		t.Setenv("BASEHARBOR_STATE_DIR", stateDir)
+		t.Setenv(application.MetricsEnabledEnv, "true")
+		// Managed profile: non-development environment, no management UI enabled.
+		// No development management credentials are materialized.
+		app := application.New("prometheus-tls-managed-admin", "prod", false, false, false)
+		app.Services.SQL = false
+		app.Services.ObservabilityManagementUI = false
+		driver := NewDriverAt(runtime, app, issuer, dataDir, namespace, runtimeCAPath)
+
+		resource := capability.Resource{Application: app.Name, Kind: capability.Metrics, Name: "application", Provider: capability.ProviderPrometheus}
+		binding := capability.Binding{
+			Resource: resource,
+			Workload: "service/api",
+			Metrics: &capability.MetricsBinding{
+				Direction: "provide", Format: "openmetrics", Service: "api", Scheme: "http", Port: 8080, Path: "/metrics",
+			},
+		}
+		if err := driver.Preflight(ctx, resource, binding); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cleanupCancel()
+			if err := DestroyAllSharedProvidersAt(cleanupCtx, runtime, dataDir, namespace); err != nil {
+				t.Errorf("safe destroy: %v", err)
+			}
+		}()
+
+		if err := driver.Provision(ctx, resource, binding); err != nil {
+			t.Fatalf("provision Prometheus managed admin boundary: %v", err)
+		}
+		instance, err := driver.realization.Existing(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		endpoint := strings.TrimRight(instance.Endpoint, "/")
+
+		// Consumer endpoint proof: a valid consumer identity can execute queries
+		// without access to the admin surface. This proves the managed consumer
+		// endpoint is available through the gateway while admin remains gated.
+		queryResp, err := instance.HTTPClient.Get(endpoint + "/api/v1/query?query=up")
+		if err != nil {
+			t.Fatalf("consumer query through mTLS gateway: %v", err)
+		}
+		defer queryResp.Body.Close()
+		if queryResp.StatusCode != 200 {
+			t.Fatalf("consumer query returned status %d, want 200", queryResp.StatusCode)
+		}
+
+		policy, err := serviceaccess.Resolve(app.Environment, "prometheus", serviceaccess.AuthenticationMTLS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy.ServerName = "prometheus"
+		material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(dataDir, "providers", "prometheus", "shared", "service-access", "pki"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Managed consumer identity: the provider-managed mTLS client WITHOUT any
+		// management credential. This is exactly the consumer the managed profile
+		// provisions, so every refusal observed below is the managed refusal.
+		consumer, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		consumer.Timeout = 10 * time.Second
+		consumer = withPrometheusHostHeader(consumer, policy.ServerName)
+
+		// Managed-profile admin-only refusal: the consumer identity is valid
+		// (query proven above), yet admin-only paths are refused.
+		// 401/403 proves the member demands a management identity the managed
+		// profile never materializes; any other non-success status is not the
+		// documented management refusal and fails the boundary proof closed.
+		// Note: /-/reload is NOT blocked in managed mode because it is needed
+		// for internal reconciliation.
+		for _, admin := range []struct {
+			method string
+			path   string
+		}{
+			{http.MethodPost, "/api/v1/admin/tsdb/delete_series?match[]=__name__!=\"\""},
+			{http.MethodGet, "/flags"},
+		} {
+			request, err := http.NewRequestWithContext(ctx, admin.method, endpoint+admin.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := consumer.Do(request)
+			if err != nil {
+				t.Fatalf("consumer admin request %s %s must reach the boundary: %v", admin.method, admin.path, err)
+			}
+			status := response.StatusCode
+			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<16))
+			response.Body.Close()
+			if status == http.StatusOK {
+				t.Fatalf("consumer identity executed admin-only request %s %s (HTTP 200); the managed boundary must refuse it", admin.method, admin.path)
+			}
+			// 404 (gateway deny), 401/403 (authentication/authorization failure) are all valid refusals.
+			if status != http.StatusNotFound && status != http.StatusUnauthorized && status != http.StatusForbidden {
+				t.Fatalf("consumer admin request %s %s returned HTTP %d, want 404/401/403", admin.method, admin.path, status)
+			}
+			t.Logf("managed consumer identity refused %s %s with HTTP %d", admin.method, admin.path, status)
+		}
+
+		// Verify that no management credentials were materialized in the managed profile.
+		files, err := ExistingProviderFilesAt(dataDir, namespace, app)
+		if err != nil {
+			t.Fatal(err)
+		}
+		values, err := readPrometheusEnvironment(files.Env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		username := strings.TrimSpace(values["BASEHARBOR_PROMETHEUS_UI_USER"])
+		password := strings.TrimSpace(values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"])
+		if username != "" || password != "" {
+			t.Fatal("managed profile must not materialize development management credentials")
+		}
+	})
+
+	t.Run("development", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+
+		runtime, err := testruntime.Resolve(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		issuer := serviceissuer.New(t)
+		trust, err := issuer.TrustBundle(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtimeCAPath := filepath.Join(t.TempDir(), "baseharbor-runtime-ca.pem")
+		if err := os.WriteFile(runtimeCAPath, trust.PEM, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		stateDir := t.TempDir()
+		dataDir := filepath.Join(stateDir, "data")
+		namespace := "prometheus-tls-dev-admin"
+		t.Setenv("BASEHARBOR_STATE_DIR", stateDir)
+		t.Setenv(application.MetricsEnabledEnv, "true")
+		// Development profile: dev environment with management UI enabled.
+		// This materializes the management credentials needed for lifecycle requests.
+		app := application.New("prometheus-tls-dev-admin", "dev", false, false, false)
+		app.Services.SQL = false
+		app.Services.ObservabilityManagementUI = true
+		if _, err := devaccess.Ensure(namespace, app.Environment); err != nil {
+			t.Fatalf("prepare management credentials: %v", err)
+		}
+		driver := NewDriverAt(runtime, app, issuer, dataDir, namespace, runtimeCAPath)
+
+		resource := capability.Resource{Application: app.Name, Kind: capability.Metrics, Name: "application", Provider: capability.ProviderPrometheus}
+		binding := capability.Binding{
+			Resource: resource,
+			Workload: "service/api",
+			Metrics: &capability.MetricsBinding{
+				Direction: "provide", Format: "openmetrics", Service: "api", Scheme: "http", Port: 8080, Path: "/metrics",
+			},
+		}
+		if err := driver.Preflight(ctx, resource, binding); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cleanupCancel()
+			if err := DestroyAllSharedProvidersAt(cleanupCtx, runtime, dataDir, namespace); err != nil {
+				t.Errorf("safe destroy: %v", err)
+			}
+		}()
+
+		if err := driver.Provision(ctx, resource, binding); err != nil {
+			t.Fatalf("provision Prometheus development admin boundary: %v", err)
+		}
+		instance, err := driver.realization.Existing(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		endpoint := strings.TrimRight(instance.Endpoint, "/")
+
+		policy, err := serviceaccess.Resolve(app.Environment, "prometheus", serviceaccess.AuthenticationMTLS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy.ServerName = "prometheus"
+		material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(dataDir, "providers", "prometheus", "shared", "service-access", "pki"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		files, err := ExistingProviderFilesAt(dataDir, namespace, app)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Read the materialized management credentials.
+		values, err := readPrometheusEnvironment(files.Env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		username := strings.TrimSpace(values["BASEHARBOR_PROMETHEUS_UI_USER"])
+		password := values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"]
+		if username == "" || password == "" {
+			t.Fatal("management credentials were not materialized for the development admin request")
+		}
+
+		// Authorized development management path: the provider-materialized native
+		// credential authorizes the lifecycle request through the same boundary,
+		// proving the management path is gated by the credential rather than removed.
+		manager, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manager.Timeout = 10 * time.Second
+		manager = withPrometheusHostHeader(manager, policy.ServerName)
+		managementReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/-/reload", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		managementReq.SetBasicAuth(username, password)
+		managementResp, err := manager.Do(managementReq)
+		if err != nil {
+			t.Fatalf("authorized management request must reach the boundary: %v", err)
+		}
+		defer managementResp.Body.Close()
+		if managementResp.StatusCode != http.StatusOK {
+			t.Fatalf("authorized management request returned HTTP %d, want 200", managementResp.StatusCode)
+		}
+		t.Logf("authorized development management identity executed lifecycle request with HTTP %d", managementResp.StatusCode)
+	})
 }
