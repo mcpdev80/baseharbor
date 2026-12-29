@@ -6259,3 +6259,76 @@ class CandidateCoverageCannotOverrideTrustedBaseTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class TrustedValkeyTLSAcceptanceTestFamilyTests(unittest.TestCase):
+    def fixture(self):
+        v = planner._coverage_module()
+        companion = set(planner.VALKEY_TLS_TEST_COMPANIONS.values())
+        tests = set(planner.VALKEY_TLS_TEST_COMPANIONS)
+        present = companion | tests
+        statuses = dict.fromkeys(present, 'modified')
+        coverage, inherited = v.inherit_native_source_families(
+            sorted(companion), json.loads((ROOT / 'pr-gate-coverage.json').read_text()))
+        row = {'id': 'test.fixture.valkey.tls.e2e',
+               'path': planner.VALKEY_TLS_E2E_TEST,
+               'surfaces': ['source.gate.atomic.docker.data.capabilities',
+                            'source.gate.atomic.podman.data.capabilities'],
+               'runtime_specific': True,
+               'required_test_names': ['TestAppLocalValkeyNativeTLSEndToEnd']}
+        coverage['components'].append(row)
+        for native in coverage['native_checks']:
+            if native['id'] in planner.ADMITTED_NATIVE_DATA_CAPABILITY_GATES:
+                native.setdefault('source_components', []).append(row['id'])
+        gates, _ = v.resolve_covered_gates(sorted(companion), coverage)
+        return coverage, statuses, present, inherited, set(gates)
+
+    def test_exact_native_valkey_test_family_and_fail_closed(self):
+        coverage, statuses, present, inherited, gates = self.fixture()
+        resolve = planner.trusted_valkey_tls_test_reasons
+        expected = {planner.APPLICATION_LIFECYCLE_UNRESOLVED + path
+                    for path in planner.VALKEY_TLS_TEST_COMPANIONS}
+        self.assertEqual(expected, resolve(coverage, statuses, present, inherited, gates))
+        path = 'internal/application/valkey_other_test.go'
+        self.assertEqual(expected, resolve(coverage, dict(statuses, **{path: 'added'}),
+                                          present | {path}, inherited, gates))
+        for missing in ('internal/application/backend_tls.go',
+                        'internal/application/runtime_postgres.go',
+                        planner.VALKEY_TLS_E2E_TEST):
+            self.assertEqual(set(), resolve(coverage, statuses, present - {missing}, inherited, gates))
+        for missing in inherited:
+            self.assertEqual(set(), resolve(coverage, statuses, present, inherited - {missing}, gates))
+        for missing in ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+                        'atomic/docker/durable-key-value', 'atomic/podman/durable-key-value'):
+            self.assertEqual(set(), resolve(coverage, statuses, present, inherited, gates - {missing}))
+        for label in ('deleted', 'renamed', 'unknown'):
+            self.assertEqual(set(), resolve(coverage, dict(statuses, **{planner.VALKEY_TLS_E2E_TEST: label}),
+                                             present, inherited, gates))
+        for change in ('missing', 'duplicate', 'test-name', 'one-engine', 'native-missing'):
+            bad = copy.deepcopy(coverage)
+            row = bad['components'][-1]
+            if change == 'missing':
+                bad['components'].pop()
+            elif change == 'duplicate':
+                bad['components'].append(copy.deepcopy(row))
+            elif change == 'test-name':
+                row['required_test_names'] = ['TestUnrelated']
+            elif change == 'one-engine':
+                row['surfaces'].pop()
+            else:
+                bad['native_checks'] = [r for r in bad['native_checks']
+                                        if r['id'] != 'native/podman/data-capabilities']
+            self.assertEqual(set(), resolve(bad, statuses, present, inherited, gates), change)
+
+    def test_regular_candidate_blob_excludes_symlink_and_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init', '-q', tmp], check=True)
+            regular = root / 'regular.go'
+            regular.write_text('package application\n')
+            (root / 'symlink.go').symlink_to('regular.go')
+            subprocess.run(['git', '-C', tmp, 'add', '-A'], check=True)
+            subprocess.run(['git', '-C', tmp, '-c', 'user.name=fixture',
+                            '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'], check=True)
+            head = subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'], text=True).strip()
+            self.assertEqual({'regular.go'}, planner._regular_candidate_paths(
+                tmp, head, {'regular.go', 'symlink.go', 'missing.go'}))
