@@ -194,9 +194,14 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		}
 	}
 
-	// Strict ownership check: if we have no legacy users AND no digest pins,
-	// this is a completely foreign Compose and must be rejected.
+	// Accept Compose if it has any recognized legacy structure:
+	// - Legacy user overrides (old format)
+	// - Digest pins (after provider upgrade transaction)
+	// - Both (mixed state, e.g. partially upgraded)
+	// Reject only if completely foreign (no recognized images at all).
+	// The strict check ensures we don't accept arbitrary images.
 	if len(legacyUsers) == 0 && !hasDigestPin {
+		// No legacy user overrides and no digest pins - this is foreign
 		return false
 	}
 
