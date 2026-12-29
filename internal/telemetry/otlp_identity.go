@@ -148,6 +148,23 @@ func withOTelHostHeader(client *http.Client, host string) *http.Client {
 	return &copyClient
 }
 
+// managedOTLPGatewayDir is the protected state tree of the gateway identity.
+// The gateway is NOT a member: it terminates the published ingress and holds its
+// own certificate. Reconciling it under the member tree (the defect this card
+// fixes) made EnsureHTTPGateway rewrite the SAME members/service-access/pki the
+// member identity lives in, with the gateway's SAN set — the member certificate
+// was overwritten on every HA reconcile and its member SANs were lost.
+// Following the Develop design already used by Prometheus, the gateway owns its
+// own tree directly under the provider root, beside members/.
+func managedOTLPGatewayDir(providerDir string) string {
+	return filepath.Join(providerDir, "service-access")
+}
+
+// managedOTLPGatewayPKIDir is the authoritative gateway PKI source directory.
+func managedOTLPGatewayPKIDir(providerDir string) string {
+	return filepath.Join(managedOTLPGatewayDir(providerDir), "pki")
+}
+
 // ensureHAComposeWithGateway creates the gateway PKI/Caddyfile and renders
 // the HA compose YAML. The spec is shared between EnsureHTTPGateway and the
 // compose renderer so they cannot drift.
@@ -167,7 +184,10 @@ func ensureHAComposeWithGateway(ctx context.Context, issuer serviceaccess.Issuer
 		UpstreamClientCertificate: memberTLS.Material.ClientCertificate,
 		UpstreamClientKey:         memberTLS.Material.ClientKey,
 	}
-	gatewayFiles, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, gatewayPolicy, ManagedOTLPMembersDir(files.Dir), gatewaySpec)
+	// The gateway reconciles under its OWN state tree (files.Dir), never under
+	// the member tree, so its certificate and its pki/ cannot replace the member
+	// identity minted by EnsureNativeTLS.
+	gatewayFiles, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, gatewayPolicy, files.Dir, gatewaySpec)
 	if err != nil {
 		return "", fmt.Errorf("create HA OTLP gateway: %w", err)
 	}

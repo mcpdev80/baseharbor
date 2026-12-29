@@ -446,6 +446,8 @@ func EnsureProviderFilesWithTraceBackendForEnvironmentAt(ctx context.Context, is
 	}
 
 	// For HA mode (members > 1), use gateway for failover; otherwise direct native TLS.
+	// The gateway PKI is reconciled under files.Dir (the provider root), NOT under
+	// the member tree, so the two identities cannot overwrite each other's pki/.
 	var composeContent string
 	if members > 1 {
 		composeContent, err = ensureHAComposeWithGateway(ctx, issuer, memberPolicy, memberTLS, files, traceNetwork, members, requireClientCertificate)

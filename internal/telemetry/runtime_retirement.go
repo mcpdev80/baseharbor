@@ -52,8 +52,9 @@ func ExistingRuntimeInventoryAt(dataDir, namespace, traceNetwork string) (Provid
 			UpstreamClientKey:         material.ClientKey,
 		}
 		// Read the existing Caddyfile and material projection that EnsureProviderFiles
-		// created, so the canonical renderer matches the actual compose.
-		gatewayDir := filepath.Join(files.Dir, "members", "service-access")
+		// created, so the canonical renderer matches the actual compose. The gateway
+		// owns its own state tree beside members/, never the member tree.
+		gatewayDir := managedOTLPGatewayDir(files.Dir)
 		gatewayFiles := serviceaccess.HTTPGatewayFiles{
 			Dir:         gatewayDir,
 			ProviderDir: files.Dir,
