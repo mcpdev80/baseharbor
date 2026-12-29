@@ -70,6 +70,7 @@ func assertActualLokiConsumerLine(t *testing.T, ctx context.Context, m applicati
 		t.Fatal(err)
 	}
 	assertActualLokiConsumerQuery(t, ctx, verified, endpoint, values, policy.ServerName, "verified client identity", expected)
+	assertLokiConsumerAdminDenied(t, ctx, verified, endpoint, policy.ServerName)
 
 	roots, err := trustPool(material.CA)
 	if err != nil {
@@ -87,7 +88,54 @@ func assertActualLokiConsumerLine(t *testing.T, ctx context.Context, m applicati
 	foreign := foreignLokiClientIdentity(t, roots, policy.ServerName)
 	assertLokiEndpointRejectsClientIdentity(t, ctx, foreign, endpoint, values, policy.ServerName, "foreign client identity")
 
-	t.Log("actual isolated workload line received through verified Loki mTLS; the same verified endpoint rejects a missing and a foreign client identity through TLS client authentication")
+	t.Log("actual isolated workload line received through verified Loki mTLS; same endpoint denies authenticated admin routes and missing/foreign client identities")
+}
+
+// assertLokiConsumerAdminDenied uses the same accepted consumer certificate and
+// endpoint. The buildinfo/metrics controls are real permitted upstream routes;
+// only gateway HTTP 404 (not TLS failure, timeout or unrelated authorization)
+// is accepted for the administrative routes. Never print an admin response:
+// a regression could expose provider configuration or credential material.
+func assertLokiConsumerAdminDenied(t *testing.T, ctx context.Context, client *http.Client, endpoint, serverName string) {
+	t.Helper()
+	for _, path := range []string{"/loki/api/v1/status/buildinfo", "/metrics"} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = serverName
+		response, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("authorized Loki control %s: %v", path, err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("authorized Loki control %s: HTTP %d", path, response.StatusCode)
+		}
+	}
+	for _, probe := range []struct{ method, path string }{
+		{http.MethodGet, "/config"}, {http.MethodGet, "/%63onfig?mode=diff"},
+		{http.MethodGet, "/services"}, {http.MethodGet, "/log_level"},
+		{http.MethodGet, "/ring"}, {http.MethodGet, "/distributor/ring"},
+		{http.MethodGet, "/memberlist"}, {http.MethodGet, "/ingester/prepare_shutdown"},
+		{http.MethodPost, "/flush"}, {http.MethodGet, "/loki/api/v1/delete"},
+		{http.MethodGet, "/loki/api/v1/rules"},
+	} {
+		req, err := http.NewRequestWithContext(ctx, probe.method, endpoint+probe.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = serverName
+		response, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("authenticated Loki admin refusal %s %s: %v", probe.method, probe.path, err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusNotFound {
+			t.Fatalf("authenticated Loki admin route %s %s returned HTTP %d, want gateway 404", probe.method, probe.path, response.StatusCode)
+		}
+	}
+	t.Log("actual authenticated Loki consumer: buildinfo/metrics allowed, administrative routes denied")
 }
 
 // assertActualLokiConsumerQuery runs the scoped consumer query with the given

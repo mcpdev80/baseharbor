@@ -223,6 +223,19 @@ func lokiAccessSpec() serviceaccess.HTTPGatewaySpec {
 		ContainerPort:    8443,
 		Networks:         []string{"logs-internal", "logs-publish"},
 		RequireClient:    true,
+		// Loki's provider-owned certificate authorizes ingestion, scoped queries,
+		// build information and metrics, not cluster administration. Its native
+		// control endpoints do not enforce this distinction (including in a
+		// single-tenant deployment). Keep those handlers on the trusted member
+		// network; neither the published proxy nor an authenticated consumer
+		// may operate them. The generic gateway applies these as path prefixes
+		// before forwarding, regardless of HTTP method.
+		DenyPaths: []string{
+			"/config", "/services", "/log_level", "/runtime_config", "/debug",
+			"/flush", "/shutdown", "/ingester", "/ring", "/memberlist",
+			"/distributor/ring", "/indexgateway/ring", "/ruler", "/compactor", "/scheduler/ring", "/query-scheduler/ring",
+			"/loki/api/v1/delete", "/loki/api/v1/rules", "/api/prom/rules", "/api/v1/rules",
+		},
 		// /ready reflects cluster-wide module readiness and can become 503
 		// transiently after a member loss even while this process can serve
 		// queries. The frontend health check must only evict dead processes;
