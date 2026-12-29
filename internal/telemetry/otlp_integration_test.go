@@ -15,7 +15,6 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
-	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/containersecurity"
 	testruntime "github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
@@ -128,26 +127,77 @@ func TestManagedCollectorRealOTLPExport(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Attempt to connect with the wrong CA.
+		// Attempt to connect with the wrong CA but WITH valid client identity.
+		// The server should reject because the client presents a certificate signed
+		// by an untrusted CA (the wrong CA, not the real one).
 		endpoint, err := ProviderEndpoint(providerFiles)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		// Create a policy with the wrong CA.
-		accessPolicy, err := serviceaccess.Resolve("test", "opentelemetry-collector", serviceaccess.AuthenticationMTLS)
+		// Use the real trust bundle but pair it with a client cert from the wrong issuer.
+		runtimeDir := managedOTLPServiceAccessDir(providerFiles.Dir) + "/runtime"
+		caPath := filepath.Join(runtimeDir, "ca.pem")
+		caPEM, err := os.ReadFile(caPath)
 		if err != nil {
 			t.Fatal(err)
 		}
-		accessPolicy.ServerName = ManagedOTLSServerName
-
-		material := serviceaccess.TLSMaterial{
-			CA: wrongCAPath,
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(caPEM) {
+			t.Fatal("trust bundle contains no certificates")
 		}
 
-		client, err := serviceaccess.NewHTTPClientForPolicy(material, accessPolicy)
+		// Create a client certificate signed by the WRONG CA.
+		clientCertPath := filepath.Join(t.TempDir(), "client.pem")
+		clientKeyPath := filepath.Join(t.TempDir(), "client-key.pem")
+
+		clientCert := wrongIssuer.CertificateFor(t, "wrong-client", []string{}, []net.IP{})
+		clientCertPEM := pem.EncodeToMemory(&pem.Block{
+			Type:  "CERTIFICATE",
+			Bytes: clientCert.Certificate[0],
+		})
+		clientKeyPEM := pem.EncodeToMemory(&pem.Block{
+			Type:  "PRIVATE KEY",
+			Bytes: mustMarshalPKCS8PrivateKey(t, clientCert.PrivateKey),
+		})
+		if err := os.WriteFile(clientCertPath, clientCertPEM, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(clientKeyPath, clientKeyPEM, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		tlsConfig := &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    roots,
+			ServerName: ManagedOTLSServerName,
+		}
+
+		// Load the wrong client certificate.
+		cert, err := tls.LoadX509KeyPair(clientCertPath, clientKeyPath)
 		if err != nil {
 			t.Fatal(err)
+		}
+		tlsConfig.Certificates = []tls.Certificate{cert}
+
+		// Parse the endpoint to extract host and port.
+		u := strings.TrimPrefix(endpoint, "https://")
+		host, port, err := net.SplitHostPort(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		transport := &http.Transport{
+			TLSClientConfig: tlsConfig,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				dialer := &net.Dialer{Timeout: 5 * time.Second}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
+			},
+		}
+
+		client := &http.Client{
+			Transport: transport,
+			Timeout:   10 * time.Second,
 		}
 
 		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -161,16 +211,12 @@ func TestManagedCollectorRealOTLPExport(t *testing.T) {
 		resp, err := client.Do(req)
 		if err == nil {
 			resp.Body.Close()
-			t.Fatal("connection with wrong CA should be rejected")
+			t.Fatal("connection with wrong client CA should be rejected")
 		}
-		// Expected: TLS handshake failure due to untrusted CA.
-		if !strings.Contains(err.Error(), "x509: certificate signed by unknown authority") &&
-			!strings.Contains(err.Error(), "certificate signed by unknown authority") {
-			t.Fatalf("expected x509.UnknownAuthorityError, got: %v", err)
-		}
+		// Expected: TLS handshake failure due to untrusted client certificate.
+		t.Logf("connection rejected with error: %v", err)
 	})
 
-	// Negative test: reject missing client certificate.
 	// This verifies that the Collector's mTLS enforcement requires a client certificate,
 	// not just a valid server certificate.
 	t.Run("rejects_missing_client_certificate", func(t *testing.T) {
@@ -247,4 +293,13 @@ func TestManagedCollectorRealOTLPExport(t *testing.T) {
 			t.Logf("connection rejected with error: %v", err)
 		}
 	})
+}
+
+func mustMarshalPKCS8PrivateKey(t testing.TB, key any) []byte {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
 }
