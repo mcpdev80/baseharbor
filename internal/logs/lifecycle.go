@@ -80,6 +80,37 @@ func UnregisterApplicationAt(ctx context.Context, runtime Runtime, issuer servic
 	if !hasApplicationRegistration(existing, m) {
 		return nil
 	}
+	// Validate the real retained shared layout before removing this owner.
+	// No registration/Compose/PKI change is allowed when sibling topology or
+	// its external S3 provider is missing, ambiguous or incomplete.
+	ha := false
+	storageNetwork := ""
+	config := lokiConfig()
+	for _, registration := range existing {
+		if p.Scope != capability.ScopeShared || (registration.Application == m.Name && registration.Environment == m.Environment) {
+			continue
+		}
+		ha, err = retainedLokiHA(files, p)
+		if err != nil {
+			return err
+		}
+		if ha {
+			storage, err := objectstorage.ExistingProviderFilesAt(dataDir, namespace)
+			if err != nil {
+				return fmt.Errorf("retained Loki HA storage: %w", err)
+			}
+			members, err := providertopology.ExistingMembers(storage.Compose, "seaweedfs-node")
+			if err != nil || (members != 1 && (members < 3 || members%2 == 0)) {
+				return errors.New("retained Loki HA storage member inventory is unverified")
+			}
+			if info, err := os.Lstat(storage.Env); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+				return errors.New("retained Loki HA storage requires protected regular environment state")
+			}
+			storageNetwork = storage.Network
+			config = lokiHAConfig()
+		}
+		break
+	}
 	registrations, err := reconcileRegistrationAt(files.Registrations, m, namespace, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -107,20 +138,6 @@ func UnregisterApplicationAt(ctx context.Context, runtime Runtime, issuer servic
 	if err != nil {
 		return err
 	}
-	ha, err := retainedLokiHA(files, p)
-	if err != nil {
-		return err
-	}
-	storageNetwork := ""
-	config := lokiConfig()
-	if ha {
-		storage, err := objectstorage.ExistingProviderFilesAt(dataDir, namespace)
-		if err != nil {
-			return err
-		}
-		storageNetwork = storage.Network
-		config = lokiHAConfig()
-	}
 	accessPolicy, err := serviceaccess.Resolve(lokiAccessEnvironment(m, registrations), "loki", serviceaccess.AuthenticationMTLS)
 	if err != nil {
 		return err
@@ -137,6 +154,9 @@ func UnregisterApplicationAt(ctx context.Context, runtime Runtime, issuer servic
 		return err
 	}
 	if err := os.WriteFile(files.LokiConfig, []byte(config), 0o644); err != nil {
+		return err
+	}
+	if err := os.Chmod(files.LokiConfig, 0o644); err != nil {
 		return err
 	}
 	if err := os.WriteFile(files.Compose, []byte(providerComposeYAMLForModeAndAccess(p, registrations, mode, accessFiles, platformSyslogPort, storageNetwork, journalMapping)), 0o600); err != nil {
@@ -430,15 +450,26 @@ func retainedLokiHA(files ProviderFiles, placement Placement) (bool, error) {
 		single = "baseharbor-internal-loki"
 	}
 	_, hasSingle := services[single]
-	_, hasHA := services["loki-1"]
-	if hasSingle == hasHA {
-		return false, errors.New("retained Loki topology is unverified")
-	}
-	if hasHA {
-		members, err := providertopology.ExistingMembers(files.Compose, "loki")
-		if err != nil || members != 3 {
-			return false, errors.New("retained Loki HA member inventory is incomplete")
+	memberCount := 0
+	for name := range services {
+		switch name {
+		case "loki", "baseharbor-internal-loki":
+			if name != single {
+				return false, errors.New("retained Loki topology has a foreign single member")
+			}
+		case "loki-1", "loki-2", "loki-3":
+			memberCount++
+		default:
+			if strings.HasPrefix(name, "loki-") && name != "loki-access" {
+				return false, errors.New("retained Loki topology has an unknown member")
+			}
 		}
 	}
-	return hasHA, nil
+	if hasSingle && memberCount == 0 {
+		return false, nil
+	}
+	if !hasSingle && memberCount == 3 {
+		return true, nil
+	}
+	return false, errors.New("retained Loki topology has incomplete or ambiguous member inventory")
 }
