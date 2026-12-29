@@ -113,6 +113,7 @@ jobs:
     env:
       BASEHARBOR_TEST_RUNTIME: podman
       BASEHARBOR_SINGLE_DEFAULT_NATIVE_ACCEPTANCE: "1"
+      BASEHARBOR_TLS_NEGATIVE_ACCEPTANCE: "1"
     steps:
       - name: Checkout exact develop commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,6 +152,13 @@ jobs:
       - name: Validate real installation destroy and interrupted retry
         shell: bash
         run: bash scripts/ci-native-installation-destroy.sh
+      - name: Validate native TLS negative and SQL acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BASEHARBOR_TLS_NEGATIVE_ACCEPTANCE=1
+          go test -p 1 ./internal/runtime -run '^(TestSinglePostgresRejectsInvalidCA|TestSinglePostgresRejectsSANMismatch|TestSinglePostgresRejectsWrongPassword)$' -count=1 -timeout 5m -v
+          go test -p 1 ./cmd/baha -run '^TestSinglePostgresNativeTLSSQLAcceptance$' -count=1 -timeout 10m -v
       - name: Validate native pinned workload lifecycle and backup
         shell: bash
         timeout-minutes: 20
