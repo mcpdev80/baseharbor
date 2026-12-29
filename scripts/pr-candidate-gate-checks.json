@@ -128,21 +128,15 @@
     },
     {
       "id": "identity/keycloak-single-postgres-entrypoint",
-      "runtime": "go_test",
+      "runtime": "workflow_job",
       "paths": [
         "internal/identityprovider/keycloak_single_security_test.go",
         "internal/identityprovider/keycloak_lifecycle_test.go"
       ],
       "checks": [
         {
-          "kind": "go_test",
-          "target": "./internal/identityprovider",
-          "name": "TestKeycloakSinglePostgresStartsWithoutPrivilegedEntrypoint"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/identityprovider",
-          "name": "TestKeycloakLifecycleHidesComposeVocabularyFromDriver"
+          "kind": "workflow_job",
+          "target": "candidate_keycloak_native_docker"
         }
       ]
     },

@@ -2355,11 +2355,21 @@ jobs:
       BASEHARBOR_TEST_RUNTIME: docker
       BASEHARBOR_KEYCLOAK_SINGLE_NATIVE_ACCEPTANCE: '1'
       BASEHARBOR_KEYCLOAK_HA_ACCEPTANCE: '1'
+      EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout exact PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Verify exact PR head
+        shell: bash
+        run: |
+          set -euo pipefail
+          checkout_head="$(git rev-parse HEAD)"
+          echo "candidate_keycloak_native_docker checkout HEAD: $checkout_head"
+          echo "candidate_keycloak_native_docker expected PR head: $EXPECTED_HEAD"
+          test "$checkout_head" = "$EXPECTED_HEAD"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -2370,6 +2380,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           output="$RUNNER_TEMP/keycloak-native-docker-test.jsonl"
           set +e
           go test -p 1 -json -count=1 -timeout 25m ./internal/identityprovider \
@@ -2404,6 +2415,45 @@ jobs:
               if "skip" in actions or "fail" in actions:
                   raise SystemExit(f"{test_name} skipped or failed")
           PY
+      - name: Run focused Keycloak unit gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          output="$RUNNER_TEMP/keycloak-single-postgres-docker-test.jsonl"
+          set +e
+          go test -p 1 -json -count=1 -timeout 5m ./internal/identityprovider \
+            -run '^(TestKeycloakSinglePostgresStartsWithoutPrivilegedEntrypoint|TestKeycloakLifecycleHidesComposeVocabularyFromDriver)$' \
+            > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          required = {
+            "TestKeycloakSinglePostgresStartsWithoutPrivilegedEntrypoint",
+            "TestKeycloakLifecycleHidesComposeVocabularyFromDriver"
+          }
+          actions_by_test = {}
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              test_name = event.get("Test")
+              if test_name in required:
+                  actions_by_test.setdefault(test_name, set()).add(event.get("Action"))
+          missing = required - set(actions_by_test.keys())
+          if missing:
+              raise SystemExit(f"required Keycloak focused unit tests did not run: {sorted(missing)}")
+          for test_name, actions in actions_by_test.items():
+              if not {"run", "pass"} <= actions:
+                  raise SystemExit(f"{test_name} did not run and pass")
+              if "skip" in actions or "fail" in actions:
+                  raise SystemExit(f"{test_name} skipped or failed")
+          PY
       - name: Cleanup Docker runtime
         if: always()
         run: bash scripts/ci-runtime-reset.sh docker
@@ -2420,11 +2470,21 @@ jobs:
       BASEHARBOR_TEST_RUNTIME: podman
       BASEHARBOR_KEYCLOAK_SINGLE_NATIVE_ACCEPTANCE: '1'
       BASEHARBOR_KEYCLOAK_HA_ACCEPTANCE: '1'
+      EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout exact PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Verify exact PR head
+        shell: bash
+        run: |
+          set -euo pipefail
+          checkout_head="$(git rev-parse HEAD)"
+          echo "candidate_keycloak_native_podman checkout HEAD: $checkout_head"
+          echo "candidate_keycloak_native_podman expected PR head: $EXPECTED_HEAD"
+          test "$checkout_head" = "$EXPECTED_HEAD"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -2435,6 +2495,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           output="$RUNNER_TEMP/keycloak-native-podman-test.jsonl"
           set +e
           go test -p 1 -json -count=1 -timeout 25m ./internal/identityprovider \
