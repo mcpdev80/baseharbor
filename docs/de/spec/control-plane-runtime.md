@@ -56,12 +56,12 @@ Handler-spezifische Limits bleiben für ihre eigenen Endpunkte maßgeblich; sie 
 
 ### Probe-Endpunkte
 
-`GET /healthz` und `GET /readyz` sind nicht authentifizierte Prozesslebendigkeits- und Abhängigkeitsbereitschafts-Probes:
+`GET /healthz` und `GET /readyz` sind Prozesslebendigkeits- und Abhängigkeitsbereitschafts-Probes, die auf demselben Control-Plane-Mux registriert sind:
 
 - `GET /healthz` gibt `{"status":"ok"}` zurück und legt keine Konfigurations- oder Abhängigkeitsdetails offen.
 - `GET /readyz` prüft Abhängigkeiten (Datenbank, OpenBao, Runtime-Executor) und gibt bei Fehlschlag HTTP 503 mit dem Namen der betroffenen Abhängigkeit zurück (z. B. `"dependency": "database"`) und, wenn konfiguriert, optionale Build-Metadaten (`"version"` und `"commit"`).
 
-Beide Probes bleiben nicht authentifiziert und unterliegen weiterhin den serverinternen HTTP-Timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`).
+Diese Probes durchlaufen die Bearer-Token- oder OIDC-Middleware nicht, die `/api/...`-Endpunkte schützt. In gebundener Runtime werden sie weiterhin über die TLS-Konfiguration des Haupt-Listeners erreicht; dadurch gilt Client-Zertifikatsprüfung an der Transportschicht weiter. Die Probes lassen nur ihre eigene zusätzliche HTTP-Bearer-Prüfung weg. Beide Probes unterliegen weiterhin den serverinternen HTTP-Timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`).
 
 ## HTTP-Grenzen
 
@@ -72,7 +72,7 @@ GET /healthz
 /api/v1/...
 ```
 
-`/healthz` ist ein nicht authentifizierter Endpunkt für die Prozesslebendigkeit und legt keine Konfigurations- oder Abhängigkeitsdetails offen.
+`/healthz` ist ein Endpunkt für die Prozesslebendigkeit auf dem Control-Plane-Listener und legt keine Konfigurations- oder Abhängigkeitsdetails offen.
 
 Jede `/api/` Anfrage geht durch die obligatorische Sicherheitskette:
 

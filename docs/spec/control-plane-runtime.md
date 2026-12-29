@@ -56,12 +56,12 @@ Handler-specific limits remain authoritative for their own endpoints; they are n
 
 ### Probe endpoints
 
-`GET /healthz` and `GET /readyz` are unauthenticated process-liveness and dependency-readiness probes:
+`GET /healthz` and `GET /readyz` are process-liveness and dependency-readiness probes registered on the same control-plane mux:
 
 - `GET /healthz` returns `{"status":"ok"}` and does not expose configuration or dependency details.
 - `GET /readyz` checks dependencies (database, OpenBao, runtime executor) and on failure returns HTTP 503 with the name of the affected dependency (e.g., `"dependency": "database"`) and, when configured, optional build metadata (`"version"` and `"commit"`).
 
-Both probes remain unauthenticated and are still subject to the server-level HTTP timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`).
+These probes do not run the bearer-token or OIDC middleware that protects `/api/...` endpoints. In bound runtime they are still reached through the main listener TLS configuration, so client-certificate verification continues to apply at the transport boundary; the probes only omit their own additional HTTP bearer check. Both probes remain subject to the server-level HTTP timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`).
 
 ## HTTP boundaries
 
@@ -72,7 +72,7 @@ GET /healthz
 /api/v1/...
 ```
 
-`/healthz` is an unauthenticated process-liveness endpoint and does not expose configuration or dependency details.
+`/healthz` is a process-liveness endpoint on the control-plane listener and does not expose configuration or dependency details.
 
 Every `/api/` request passes through the mandatory security chain:
 
