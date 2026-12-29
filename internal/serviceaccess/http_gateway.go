@@ -334,6 +334,13 @@ func readAuthToken(path string) (string, error) {
 	return token, nil
 }
 
+// ProjectGatewayMaterial recreates the runtime projection from the current
+// PKI material. This is exported for use during PKI rotation to ensure the
+// containers mount the updated PKI material.
+func ProjectGatewayMaterial(dir string, material TLSMaterial) (TLSMaterial, error) {
+	return projectGatewayMaterial(dir, material)
+}
+
 func projectGatewayMaterial(dir string, material TLSMaterial) (TLSMaterial, error) {
 	runtimeDir := filepath.Join(dir, "runtime")
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {

@@ -380,6 +380,13 @@ func (d *Driver) finalizeHARotation(ctx context.Context, files ProviderFiles) er
 		return nil // No HA to finalize.
 	}
 
+	// Regenerate the runtime projection before restarting containers so they
+	// mount the updated PKI material. The projection is what the containers
+	// actually read at /run/baseharbor/tls.
+	if err := d.regenerateRuntimeProjection(files); err != nil {
+		return fmt.Errorf("regenerate runtime projection before HA finalization: %w", err)
+	}
+
 	memberNames := providertopology.Names(ProviderService, members)
 	environment := map[string]string{}
 	if data, err := os.ReadFile(files.Env); err == nil {
@@ -435,4 +442,39 @@ func (d *Driver) startProjectService(ctx context.Context, files ProviderFiles, e
 		return starter.UpProjectFilesSelected(ctx, files.Project, files.Dir, environment, []string{service}, files.Compose)
 	}
 	return fmt.Errorf("runtime does not support selected service start for staggered rotation")
+}
+
+// regenerateRuntimeProjection recreates the runtime projection from the
+// current PKI material. This ensures the containers mount the updated PKI
+// material after rotation.
+func (d *Driver) regenerateRuntimeProjection(files ProviderFiles) error {
+	policy, err := managedOTLSPolicy(d.app.Environment)
+	if err != nil {
+		return err
+	}
+
+	// Regenerate member runtime projection.
+	memberAccessDir := managedOTLPPKIDir(files.Dir)
+	memberMaterial, err := serviceaccess.ExistingTLSMaterial(policy, memberAccessDir)
+	if err != nil {
+		return fmt.Errorf("resolve member PKI material: %w", err)
+	}
+	if _, err := serviceaccess.ProjectGatewayMaterial(files.Dir, memberMaterial); err != nil {
+		return fmt.Errorf("project member runtime material: %w", err)
+	}
+
+	// Regenerate gateway runtime projection.
+	gatewayPolicy := policy
+	gatewayPolicy.ServerName = ManagedOTLSServerName
+	gatewayAccessDir := managedOTLPGatewayPKIDir(files.Dir)
+	gatewayMaterial, err := serviceaccess.ExistingTLSMaterial(gatewayPolicy, gatewayAccessDir)
+	if err != nil {
+		return fmt.Errorf("resolve gateway PKI material: %w", err)
+	}
+	gatewayDir := filepath.Dir(gatewayAccessDir)
+	if _, err := serviceaccess.ProjectGatewayMaterial(gatewayDir, gatewayMaterial); err != nil {
+		return fmt.Errorf("project gateway runtime material: %w", err)
+	}
+
+	return nil
 }
