@@ -771,13 +771,14 @@ func runHAOpenBaoUpgradeRecovery(t *testing.T, ctx context.Context, ops *coreNat
 	// Retry after verified recovery: prove the productive update path can resume
 	// and complete the upgrade to the target version using the same transaction API.
 	// This demonstrates journaled execution continuity without clearing recovery state.
-	retryJournal := filepath.Join(t.TempDir(), "ha-openbao-retry")
-	if err := os.MkdirAll(retryJournal, 0700); err != nil {
+	retryJournalDir := filepath.Join(t.TempDir(), "ha-openbao-retry")
+	if err := os.MkdirAll(retryJournalDir, 0700); err != nil {
 		t.Fatalf("HA OpenBao retry journal directory: %v", err)
 	}
 	// Reuse the same bound transaction hooks to resume from the recovered 2.7.1 state.
 	// The journal tracks this as a fresh execution attempt that must complete.
-	if err := coreupdate.ExecuteJournaled(ctx, plan, retryJournal, hooks); err != nil {
+	retryJournalPath := filepath.Join(retryJournalDir, "journal.json")
+	if err := coreupdate.ExecuteJournaled(ctx, plan, retryJournalPath, hooks); err != nil {
 		t.Fatalf("HA OpenBao productive retry after recovery: %v", err)
 	}
 	// Verify all members are now on the target 2.7.3 version with digests intact.
