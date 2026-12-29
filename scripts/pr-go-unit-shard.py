@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -203,7 +204,7 @@ def emit_package_evidence(stream, *, emit=None):
     """Stream bounded, package-qualified top-level Go JSON lifecycle events."""
     emit = print if emit is None else emit
     tests, packages, builds = {}, {}, set()
-    active, failed, seen_tests = {}, set(), set()
+    active, failed, passed_tests, seen_tests = {}, set(), set(), set()
     diagnostics = {}
     valid = True
 
@@ -262,6 +263,8 @@ def emit_package_evidence(stream, *, emit=None):
                     or package in builds or len(builds) >= MAX_EVIDENCE_PACKAGES):
                 valid = False
                 continue
+            if packages.get(package) == "pass" or package in passed_tests:
+                valid = False
             builds.add(package)
             event(package, "build-fail")
             continue
@@ -302,6 +305,10 @@ def emit_package_evidence(stream, *, emit=None):
                 active[package] -= 1
                 if action == "fail":
                     failed.add(package)
+                if action == "pass":
+                    passed_tests.add(package)
+                    if package in builds:
+                        valid = False
             event(package, action, test)
         else:
             previous = packages.get(package)
@@ -312,7 +319,7 @@ def emit_package_evidence(stream, *, emit=None):
             elif action not in ("pass", "fail", "skip") or previous != "start":
                 valid = False
                 continue
-            if active.get(package, 0) or (action == "pass" and package in failed) or (action == "skip" and package in seen_tests):
+            if active.get(package, 0) or (action == "pass" and (package in failed or package in builds)) or (action == "skip" and package in seen_tests):
                 valid = False
             packages[package] = action
             event(package, action)
@@ -323,13 +330,40 @@ def emit_package_evidence(stream, *, emit=None):
             and all(package in packages and packages[package] != "start" for package, _ in tests))
 
 
+def stderr_diagnostic_classes(stream):
+    """Drain raw Go stderr separately; it can never supply lifecycle evidence."""
+    classes = set()
+    seen = False
+    while True:
+        line = stream.readline(MAX_EVIDENCE_LINE + 1)
+        if not line:
+            break
+        seen = True
+        text = line.decode("utf-8", "replace").lower()
+        classes.update(kind for kind, terms in DIAGNOSTIC_CLASSES.items() if any(term in text for term in terms))
+    if seen:
+        classes.add("toolchain-stderr")
+    return classes
+
+
 def run_package_tests(go_args):
     """Run the exact existing Go arguments once; observe only safe event IDs."""
     print("go-unit-test-out:BEGIN", flush=True)
     with subprocess.Popen(["go", "test", "-json", *go_args], cwd=ROOT,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        # Keep Go-generated JSON stdout authoritative. The raw stderr
+        # channel is drained concurrently and cannot forge a test event.
+        stderr_classes = set()
+        def drain_stderr():
+            stderr_classes.update(stderr_diagnostic_classes(proc.stderr))
+        reader = threading.Thread(target=drain_stderr, daemon=True)
+        reader.start()
         complete = emit_package_evidence(proc.stdout)
         rc = proc.wait()
+        reader.join()
+    if rc and stderr_classes:
+        print("go-unit-test-diagnostic " + json.dumps({"scope": "toolchain", "classes": sorted(stderr_classes)},
+                                                     separators=(",", ":"), sort_keys=True), flush=True)
     # A complete lifecycle ledger is not acceptance, and Go's exit still
     # controls the existing job. An incomplete ledger is explicitly unusable.
     print(f"go-unit-test-out:END complete={'true' if complete else 'false'} exit={rc}", flush=True)
