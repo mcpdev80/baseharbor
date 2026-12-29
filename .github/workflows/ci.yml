@@ -3065,7 +3065,7 @@ jobs:
       runtime: ${{ matrix.runtime }}
       gate: ${{ matrix.gate }}
       trusted_base_sha: ${{ needs.pr_plan.outputs.trusted_base_sha }}
-      candidate_artifact: pr-exact-candidate-${{ github.event.pull_request.head.sha }}
+      candidate_artifact: ${{ matrix.reuse_from == '' && format('pr-exact-candidate-{0}', github.event.pull_request.head.sha) || '' }}
       reuse_from: ${{ matrix.reuse_from || '' }}
 
   pr_selected_integration:
