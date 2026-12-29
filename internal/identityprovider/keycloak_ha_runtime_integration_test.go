@@ -87,25 +87,16 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Verschiebe die Fehlerdiagnostik vor Provision, damit beim Fehler im
-	// Provision-Schritt (z.B. HTTP 500 beim Client-POST) die Serverlogs erfasst
-	// werden können. Die Diagnostik ist begrenzt und gibt keine Zugangsdaten oder
-	// Rohantworten aus.
+	// Die Fehlerdiagnostik bleibt phasenbezogen und begrenzt: Sie gibt beim
+	// Provision-Abbruch ausschließlich feste Status-/Fehlerkategorien aus, nie
+	// Rohlogs, rohe Erfassungsfehler oder den rohen Provision-Fehltext.
 	provisionErr := driver.Provision(ctx, resource, binding)
 	if provisionErr != nil {
-		// Versuche, begrenzte Diagnostik zu erfassen, falls die Instanz angelegt wurde
-		diagnosticCtx, diagnosticCancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer diagnosticCancel()
-
-		// Prüfe, ob die erwarteten Pfade existieren (Instanz wurde angelegt)
+		// Prüfe, ob die erwarteten Pfade existieren (Instanz wurde angelegt),
+		// und erfasse nur eine kategorisierte, begrenzte Diagnose.
 		if _, statErr := os.Stat(expectedCompose); statErr == nil {
 			if _, statErr := os.Stat(expectedEnv); statErr == nil {
-				// Erfasse begrenzte, bereinigte Logs nur für Keycloak- und PostgreSQL-Dienste
-				if logs, logErr := runtimeProvider.LogsProject(diagnosticCtx, expectedProject, expectedCompose, expectedEnv, "keycloak-1", "keycloak-2", "keycloak-3", "keycloak-db-member-1", "keycloak-db-member-2", "keycloak-db-member-3"); logErr == nil {
-					t.Logf("Keycloak HA project logs (diagnostics before cleanup):\n%s", logs)
-				} else {
-					t.Logf("Keycloak HA project log capture failed (diagnostics before cleanup): %v", logErr)
-				}
+				logKeycloakHAProjectDiagnostics(t, runtimeProvider, "provision-diagnostics", expectedProject, expectedCompose, expectedEnv)
 			}
 		}
 
@@ -114,7 +105,7 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 		defer cleanupCancel()
 		_ = runtimeProvider.DestroyProject(cleanupCtx, expectedProject, expectedCompose, expectedEnv)
 
-		t.Fatalf("Provision failed: %v", provisionErr)
+		t.Fatalf("%s", keycloakHAProvisionFailureMessage(provisionErr))
 	}
 
 	files, err := ExistingKeycloakFilesAt(app, root, namespace)
@@ -123,17 +114,11 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	}
 	defer func() {
 		if t.Failed() {
-			diagnosticCtx, diagnosticCancel := context.WithTimeout(context.Background(), 20*time.Second)
-			if logs, logErr := runtimeProvider.LogsProject(diagnosticCtx, files.Project, files.Compose, files.Env, "keycloak-1", "keycloak-2", "keycloak-3", "keycloak-db-member-1", "keycloak-db-member-2", "keycloak-db-member-3"); logErr == nil {
-				t.Logf("Keycloak HA project logs:\n%s", logs)
-			} else {
-				t.Logf("Keycloak HA project log capture failed: %v", logErr)
-			}
-			diagnosticCancel()
+			logKeycloakHAProjectDiagnostics(t, runtimeProvider, "journey-diagnostics", files.Project, files.Compose, files.Env)
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cleanupCancel()
+			_ = runtimeProvider.DestroyProject(cleanupCtx, files.Project, files.Compose, files.Env)
 		}
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
-		defer cleanupCancel()
-		_ = runtimeProvider.DestroyProject(cleanupCtx, files.Project, files.Compose, files.Env)
 	}()
 
 	if err := driver.Bind(ctx, resource, binding); err != nil {
@@ -225,6 +210,92 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	// rejection with wrong password and unauthenticated API read.
 	assertKeycloakAdminBoundaryPositive(t, ctx, driver)
 	assertKeycloakAdminBoundaryRejected(t, ctx, driver)
+}
+
+// Test-local, time- and output-bounded failure diagnostics for the HA
+// acceptance journey. Raw provider output (LogsProject stdout and the capture
+// error) must never reach the CI log: server stdout can embed credentials or
+// raw registration bodies, and capture errors can echo raw runtime stderr.
+// Both HA failure paths therefore emit only fixed literals and fixed status
+// or error categories derived from raw data.
+const (
+	keycloakHAFailureLogBudget = 4 << 10
+)
+
+var keycloakHAProviderServices = []string{
+	"keycloak-1", "keycloak-2", "keycloak-3",
+	"keycloak-db-member-1", "keycloak-db-member-2", "keycloak-db-member-3",
+}
+
+// classifyKeycloakHAFailureError maps a raw error to one fixed category.
+// Raw error text is never returned.
+func classifyKeycloakHAFailureError(err error) string {
+	if err == nil {
+		return "none"
+	}
+	var timeoutError interface{ Timeout() bool }
+	if errors.As(err, &timeoutError) && timeoutError.Timeout() {
+		return "timeout"
+	}
+	var contextDeadline interface{ Deadline() (time.Time, bool) }
+	if errors.As(err, &contextDeadline) {
+		if deadline, ok := contextDeadline.Deadline(); ok && time.Now().After(deadline) {
+			return "timeout"
+		}
+	}
+	lower := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(lower, "no such service") ||
+		strings.Contains(lower, "no such container") ||
+		strings.Contains(lower, "not part of project") ||
+		strings.Contains(lower, "no such network") ||
+		strings.Contains(lower, "service \"") && strings.Contains(lower, "is not running"):
+		return "service_missing"
+	case strings.Contains(lower, "permission denied") ||
+		strings.Contains(lower, "operation not permitted") ||
+		strings.Contains(lower, "unauthorized"):
+		return "permission_denied"
+	case strings.Contains(lower, "connection refused") ||
+		strings.Contains(lower, "connection reset") ||
+		strings.Contains(lower, "no such host") ||
+		strings.Contains(lower, "network is unreachable") ||
+		strings.Contains(lower, "i/o timeout"):
+		return "network_unavailable"
+	case strings.Contains(lower, "http 500") ||
+		strings.Contains(lower, "http 502") ||
+		strings.Contains(lower, "http 503") ||
+		strings.Contains(lower, "internal server error") ||
+		strings.Contains(lower, "bad gateway") ||
+		strings.Contains(lower, "service unavailable"):
+		return "upstream_server_error"
+	}
+	return "unknown"
+}
+
+// keycloakHAProvisionFailureMessage converts a raw Provision error into a
+// fixed, phase-specific message without echoing the raw error text.
+func keycloakHAProvisionFailureMessage(err error) string {
+	return "Provision failed (category: " + classifyKeycloakHAFailureError(err) + ")"
+}
+
+// logKeycloakHAProjectDiagnostics captures a time- and output-bounded
+// best-effort diagnostic signal for the Keycloak/PostgreSQL member logs. Raw
+// provider output is never emitted: it logs only whether the capture answered
+// and, on error, one fixed category. The caller keeps its own cleanup.
+func logKeycloakHAProjectDiagnostics(t *testing.T, runtimeProvider bhruntime.RuntimeProvider, phase string, project, composeFile, envFile string) {
+	t.Helper()
+	diagnosticCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	logs, logErr := runtimeProvider.LogsProject(diagnosticCtx, project, composeFile, envFile, keycloakHAProviderServices...)
+	if logErr != nil {
+		t.Logf("Keycloak HA %s: project log capture failed (category: %s)",
+			phase, classifyKeycloakHAFailureError(logErr))
+		return
+	}
+	if len(logs) > keycloakHAFailureLogBudget {
+		logs = logs[:keycloakHAFailureLogBudget]
+	}
+	t.Logf("Keycloak HA %s: project logs captured (bytes=%d)", phase, len(logs))
 }
 
 // Log enough public certificate metadata to distinguish a stale PostgreSQL
