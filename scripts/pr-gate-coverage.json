@@ -1515,6 +1515,24 @@
       ]
     },
     {
+      "id": "source.internal_logs_lifecycle_go",
+      "path": "internal/logs/lifecycle.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_loki_ha_runtime_integration_test_go",
+      "path": "internal/logs/loki_ha_runtime_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
       "id": "source.internal.logs.render.go",
       "path": "internal/logs/render.go",
       "surfaces": [

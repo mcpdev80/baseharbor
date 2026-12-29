@@ -6022,6 +6022,9 @@ class TrustedFamilyReplayTests(unittest.TestCase):
             'internal/runtime/compose_resources.go': 'package runtime\n',
             'internal/runtime/compose_resources_test.go': 'package runtime\n',
             'internal/runtime/compose_test.go': 'package runtime\n',
+            'internal/logs/lifecycle.go': 'package logs\n',
+            'internal/logs/loki_consumer_assertion_test.go': 'package logs_test\n',
+            'internal/logs/loki_ha_runtime_integration_test.go': 'package logs_test\n',
             'scripts/pr-gate-coverage.json': '{}\n',
             'scripts/pr-native-source-minima.json': '{}\n',
         }
@@ -6065,6 +6068,22 @@ class TrustedFamilyReplayTests(unittest.TestCase):
             head_paths, catalog, REQ_CURRENT,
             trusted_runtime_gates=set(result['selected_gates']))
         return result, native
+
+    def test_pr_2294_loki_access_native_gate_ownership(self):
+        """Card 0430-016: actual admin and HA network regressions select both Loki engines."""
+        with tempfile.TemporaryDirectory() as tmp:
+            result, native = self._replay(Path(tmp), [
+                'internal/logs/lifecycle.go',
+                'internal/logs/loki_consumer_assertion_test.go',
+                'internal/logs/loki_ha_runtime_integration_test.go',
+            ])
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual([], result['trusted_package_fallback_sources'])
+        self.assertIn('atomic/docker/loki-runtime', result['selected_gates'])
+        self.assertIn('atomic/podman/loki-runtime', result['selected_gates'])
+        # The existing atomic gate owns the exact named provider tests: it
+        # does not need a duplicate native job or a new gate family.
+        self.assertEqual({'include': []}, native)
 
     def test_pr_2237_credential_rotation_plan_and_selector_replay(self):
         """Card 0429-069: exact #2237 (056) replay through planner + selector.
