@@ -13,9 +13,10 @@ import (
 // cleanup's ExistingControlPlaneRuntimeInventory rejects them.
 //
 // The canonical renderer produces tag-only images. After a verified upgrade
-// transaction, RewriteOwnedComposeImages writes tag@digest images. The
-// controlPlaneComposeMatchesCanonical must accept both forms when all other
-// content matches exactly.
+// transaction, RewriteOwnedComposeImages writes tag@digest images. This test
+// uses the actual renderer to generate the canonical Compose, then simulates
+// the post-upgrade state with digest pins, proving the transaction output is
+// accepted when all other content matches the canonical shape exactly.
 func TestDigestPinnedComposeAfterSuccessfulRetry(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "runtime")
 	project := "upgrade-retry-fixture"
@@ -25,33 +26,13 @@ func TestDigestPinnedComposeAfterSuccessfulRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create the canonical Compose (tag-only, what the renderer produces).
+	// Use the actual renderer to generate the canonical Compose.
 	// This is the baseline before the upgrade transaction.
-	canonicalCompose := `name: ` + project + `
-services:
-  openbao-member-1:
-    image: docker.io/openbao/openbao:2.7.3
-    restart: unless-stopped
-    read_only: true
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
-    command: ["server", "-config=/run/baseharbor/openbao/openbao.hcl"]
-    environment:
-      BAO_ADDR: https://127.0.0.1:8200
-    networks:
-      - default
-      - secrets
-  postgres-member-1:
-    image: docker.io/library/postgres:18-alpine
-    restart: unless-stopped
-    networks:
-      - default
-networks:
-  default:
-    name: ` + project + `-default
-  secrets:
-    name: ` + project + `-secrets
-`
+	files := Files{
+		ResourceProject: project,
+		HA:              false, // single-node topology
+	}
+	canonicalCompose := renderControlPlaneForFiles(files)
 
 	// Create the actual Compose after the upgrade retry (digest-pinned).
 	// This is what RewriteOwnedComposeImages produces after a successful upgrade.
