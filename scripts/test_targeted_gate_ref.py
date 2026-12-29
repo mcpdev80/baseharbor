@@ -363,14 +363,26 @@ class WorkflowWiring(unittest.TestCase):
             git.chmod(0o755)
             go = bindir / 'go'
             go.write_text('#!/bin/sh\nprintf "%s %s %s %s\\n" "$BASEHARBOR_OBSERVABILITY_ACCEPTANCE" "$BASEHARBOR_PROVIDER_POSTGRESQL_SCOPE" "$BASEHARBOR_PROVIDER_VALKEY_SCOPE" "$BASEHARBOR_TEST_RUNTIME" > "$RUNNER_TEMP/test-env"\n'
-                          'case "$FAKE_RESULT" in\n'
-                          '  pass) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 4 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
-                          '  zero) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 0 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
-                          '  missing) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
-                          '  skip) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n--- SKIP: TestObservabilityFullStackAcceptanceInCI (0s)\\n";;\n'
-                          '  empty) printf "testing: warning: no tests to run\\n";;\n'
-                          '  fail) exit 1;;\n'
-                          'esac\n')
+                          'if [ "$BASEHARBOR_OTLP_INTEGRATION" = "1" ]; then\n'
+                          '  case "$FAKE_RESULT" in\n'
+                          '    pass) printf "=== RUN   TestManagedCollectorRealOTLPExport\\n--- PASS: TestManagedCollectorRealOTLPExport (1s)\\n";;\n'
+                          '    *) exit 1;;\n'
+                          '  esac\n'
+                          'elif [ "$BASEHARBOR_OTEL_HA_ACCEPTANCE" = "1" ]; then\n'
+                          '  case "$FAKE_RESULT" in\n'
+                          '    pass) printf "=== RUN   TestOTelHARuntimeFailoverAcceptanceInCI\\n--- PASS: TestOTelHARuntimeFailoverAcceptanceInCI (1s)\\n";;\n'
+                          '    *) exit 1;;\n'
+                          '  esac\n'
+                          'else\n'
+                          '  case "$FAKE_RESULT" in\n'
+                          '    pass) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 4 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
+                          '    zero) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 0 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
+                          '    missing) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
+                          '    skip) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n--- SKIP: TestObservabilityFullStackAcceptanceInCI (0s)\\n";;\n'
+                          '    empty) printf "testing: warning: no tests to run\\n";;\n'
+                          '    fail) exit 1;;\n'
+                          '  esac\n'
+                          'fi\n')
             go.chmod(0o755)
             env = dict(os.environ, PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}',
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA='a' * 40,
