@@ -125,6 +125,19 @@
           "target": "candidate_installation_destroy_podman"
         }
       ]
+    },
+    {
+      "id": "targetsession/connector-runtime-transport",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/targetsession/connector_runtime_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_connector_transport_test"
+        }
+      ]
     }
   ]
 }
