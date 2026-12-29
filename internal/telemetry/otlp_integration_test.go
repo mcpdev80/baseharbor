@@ -2,6 +2,10 @@ package telemetry
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -109,23 +113,18 @@ func TestManagedCollectorRealOTLPExport(t *testing.T) {
 	// This verifies that the Collector's mTLS enforcement actually rejects connections
 	// with an untrusted CA, not just accepts any connection.
 	t.Run("rejects_wrong_CA", func(t *testing.T) {
-		// Create a temporary wrong CA certificate.
+		// Create a valid but unrelated CA certificate (not the one the Collector uses).
+		// This tests that the client rejects a server certificate signed by an unknown CA.
+		wrongIssuer := serviceissuer.New(t)
 		wrongCAPath := filepath.Join(t.TempDir(), "wrong-ca.pem")
-		wrongCA := []byte(`-----BEGIN CERTIFICATE-----
-MIIBkTCB+wIJAKD3W6Vf5HH+MA0GCSqGSIb3DQEBCwUAMBQxEjAQBgNVBAMTCWZh
-a2UtY2EtY2EwHhcNMjQwMTAxMDAwMDAwWhcNMzQwMTAxMDAwMDAwWjAUMRIwEAYD
-VQQDEwpmYWtlLWNhLWNhMFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBALr1Zm6QhXHs
-8LJEvGs+s7k2y0Mn/tcV7c4VhJgv+Z7J4dVn4Z4c3X2v8L0o5R3z9Y0B3X4Z0v5Z
-7d6H5X3v9Z0CAwEAATANBgkqhkiG9w0BAQsFAAOBgQCAPX5l3R5Y3v6Z8d4Z0v9Z
-7d6H5X3v9Z0CAwEAATANBgkqhkiG9w0BAQsFAAOBgQCAPX5l3R5Y3v6Z8d4Z0v9Z
-7d6H5X3v9Z0CAwEAATANBgkqhkiG9w0BAQsFAAOBgQCAPX5l3R5Y3v6Z8d4Z0v9Z
-7d6H5X3v9Z0CAwEAATANBgkqhkiG9w0BAQsFAAOBgQCAPX5l3R5Y3v6Z8d4Z0v9Z
-7d6H5X3v9Z0CAwEAATANBgkqhkiG9w0BAQsFAAOBgQCAPX5l3R5Y3v6Z8d4Z0v9Z
-7d6H5X3v9Z0CAwEAATANBgkqhkiG9w0BAQsFAAOBgQCAPX5l3R5Y3v6Z8d4Z0v9Z
-7d6H5X3v9Z0CAwEAATANBgkqhkiG9w0BAQsFAAOBgQCAPX5l3R5Y3v6Z8d4Z0v9Z
-7d6H5X3v9Z0CAw==
------END CERTIFICATE-----`)
-		if err := os.WriteFile(wrongCAPath, wrongCA, 0o600); err != nil {
+
+		// Export the test CA's certificate as PEM.
+		wrongIssuerCert := wrongIssuer.CertificateFor(t, "wrong-issuer", []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")})
+		wrongCAPEM := pem.EncodeToMemory(&pem.Block{
+			Type:  "CERTIFICATE",
+			Bytes: wrongIssuerCert.Certificate[0],
+		})
+		if err := os.WriteFile(wrongCAPath, wrongCAPEM, 0o600); err != nil {
 			t.Fatal(err)
 		}
 
@@ -165,6 +164,10 @@ VQQDEwpmYWtlLWNhLWNhMFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBALr1Zm6QhXHs
 			t.Fatal("connection with wrong CA should be rejected")
 		}
 		// Expected: TLS handshake failure due to untrusted CA.
+		if !strings.Contains(err.Error(), "x509: certificate signed by unknown authority") &&
+			!strings.Contains(err.Error(), "certificate signed by unknown authority") {
+			t.Fatalf("expected x509.UnknownAuthorityError, got: %v", err)
+		}
 	})
 
 	// Negative test: reject missing client certificate.
@@ -176,23 +179,46 @@ VQQDEwpmYWtlLWNhLWNhMFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBALr1Zm6QhXHs
 			t.Fatal(err)
 		}
 
-		accessPolicy, err := serviceaccess.Resolve("test", "opentelemetry-collector", serviceaccess.AuthenticationMTLS)
+		// Parse the endpoint to extract host and port.
+		u := strings.TrimPrefix(endpoint, "https://")
+		host, port, err := net.SplitHostPort(u)
 		if err != nil {
 			t.Fatal(err)
 		}
-		accessPolicy.ServerName = ManagedOTLSServerName
 
-		// Create material with only CA, no client certificate.
+		// Build a TLS client that has valid server trust (the real CA) but NO client identity.
+		// This tests that the Collector rejects the connection at the TLS handshake
+		// because the client did not present a certificate.
 		runtimeDir := managedOTLPServiceAccessDir(providerFiles.Dir) + "/runtime"
-		material := serviceaccess.TLSMaterial{
-			CA:                filepath.Join(runtimeDir, "ca.pem"),
-			ClientCertificate: "", // Missing client certificate.
-			ClientKey:         "",
-		}
-
-		client, err := serviceaccess.NewHTTPClientForPolicy(material, accessPolicy)
+		caPath := filepath.Join(runtimeDir, "ca.pem")
+		caPEM, err := os.ReadFile(caPath)
 		if err != nil {
 			t.Fatal(err)
+		}
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(caPEM) {
+			t.Fatal("trust bundle contains no certificates")
+		}
+
+		tlsConfig := &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    roots,
+			ServerName: ManagedOTLSServerName,
+			// NO ClientCertificates: this client has no identity.
+		}
+
+		transport := &http.Transport{
+			TLSClientConfig: tlsConfig,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				// Dial the actual endpoint (host:port from the env file).
+				dialer := &net.Dialer{Timeout: 5 * time.Second}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
+			},
+		}
+
+		client := &http.Client{
+			Transport: transport,
+			Timeout:   10 * time.Second,
 		}
 
 		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -209,5 +235,16 @@ VQQDEwpmYWtlLWNhLWNhMFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBALr1Zm6QhXHs
 			t.Fatal("connection without client certificate should be rejected")
 		}
 		// Expected: TLS handshake failure due to missing client certificate.
+		// The server should reject the connection at the handshake level.
+		// We check for TLS-related errors or HTTP 4xx responses indicating authentication failure.
+		if resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			t.Fatal("connection without client certificate was accepted")
+		}
+		// If we got an HTTP response with an error status, that's also acceptable.
+		// The key is that the connection was rejected somehow.
+		if err != nil {
+			// TLS or transport error is expected.
+			t.Logf("connection rejected with error: %v", err)
+		}
 	})
 }

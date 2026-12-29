@@ -74,13 +74,13 @@ func (r *runtimeOTLPRealization) Apply(ctx context.Context) (OTLPInstance, error
 	if err != nil {
 		return OTLPInstance{}, err
 	}
-	
+
 	// Validate the new compose configuration before attempting any cleanup.
 	// This ensures the new layout is valid before we remove the old gateway.
 	if err := r.runtime.ConfigProject(ctx, files.Project, files.Compose, files.Env); err != nil {
 		return OTLPInstance{}, fmt.Errorf("validate OpenTelemetry Collector configuration: %w", err)
 	}
-	
+
 	// Remove the legacy gateway service only for verified single-member transitions.
 	// In HA mode (members > 1), the gateway is still required for failover and must
 	// be preserved. We check the member count from the newly rendered compose.
@@ -88,7 +88,7 @@ func (r *runtimeOTLPRealization) Apply(ctx context.Context) (OTLPInstance, error
 	if err != nil {
 		return OTLPInstance{}, fmt.Errorf("resolve member count for gateway cleanup: %w", err)
 	}
-	
+
 	if members == 1 {
 		// Single-member transition: remove the old gateway service if it exists.
 		if cleaner, ok := r.runtime.(legacyServiceCleaner); ok {
@@ -98,7 +98,7 @@ func (r *runtimeOTLPRealization) Apply(ctx context.Context) (OTLPInstance, error
 		}
 	}
 	// In HA mode (members > 1), the gateway is preserved for failover support.
-	
+
 	if err := r.runtime.UpProject(ctx, files.Project, files.Compose, files.Env); err != nil {
 		return OTLPInstance{}, fmt.Errorf("start OpenTelemetry Collector: %w", err)
 	}
