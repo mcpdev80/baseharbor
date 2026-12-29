@@ -4506,8 +4506,6 @@ class SamePrPackageOwnershipTests(unittest.TestCase):
 
 
 
-if __name__ == '__main__':
-    unittest.main()
 
 
 class DeploymentPackageRoutingTests(unittest.TestCase):
@@ -6257,8 +6255,6 @@ class CandidateCoverageCannotOverrideTrustedBaseTests(unittest.TestCase):
         self.assertTrue(trusted_native_ids <= merged_native_ids)
 
 
-if __name__ == '__main__':
-    unittest.main()
 
 class TrustedValkeyTLSAcceptanceTestFamilyTests(unittest.TestCase):
     def fixture(self):
@@ -6332,3 +6328,54 @@ class TrustedValkeyTLSAcceptanceTestFamilyTests(unittest.TestCase):
             head = subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'], text=True).strip()
             self.assertEqual({'regular.go'}, planner._regular_candidate_paths(
                 tmp, head, {'regular.go', 'symlink.go', 'missing.go'}))
+
+    def test_exact_native_executor_delta_preserves_entire_base(self):
+        anchor = planner.VALKEY_NATIVE_ANCHOR
+        addition = planner.VALKEY_NATIVE_INVOCATION
+        before = b'case native\n' + anchor + b'  next test\n'
+        after = before.replace(anchor, addition + anchor)
+        self.assertTrue(planner.exact_valkey_native_executor_delta(before, after))
+        self.assertTrue(planner.exact_valkey_native_executor_delta(after, after))
+        for bad in (before, after.replace(b'next test', b'exit 0'),
+                    after.replace(anchor, b'# removed original test\n'),
+                    after + addition, addition + before):
+            self.assertFalse(planner.exact_valkey_native_executor_delta(before, bad))
+        self.assertFalse(planner.exact_valkey_native_executor_delta(before + anchor, after))
+
+    def test_exact_execution_proof_rejects_workflow_change_and_missing_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init', '-q', tmp], check=True)
+            executor = root / planner.VALKEY_NATIVE_EXECUTOR
+            workflow = root / planner.VALKEY_NATIVE_WORKFLOW
+            e2e = root / planner.VALKEY_TLS_E2E_TEST
+            for path in (executor, workflow, e2e):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            def commit():
+                subprocess.run(['git', '-C', tmp, 'add', '-A'], check=True)
+                subprocess.run(['git', '-C', tmp, '-c', 'user.name=fixture',
+                                '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'], check=True)
+                return subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'], text=True).strip()
+            before = b'case native\n' + planner.VALKEY_NATIVE_ANCHOR
+            executor.write_bytes(before)
+            workflow.write_text('existing runner\n')
+            base = commit()
+            executor.write_bytes(before.replace(planner.VALKEY_NATIVE_ANCHOR,
+                                 planner.VALKEY_NATIVE_INVOCATION + planner.VALKEY_NATIVE_ANCHOR))
+            e2e.write_text('package application\nfunc TestAppLocalValkeyNativeTLSEndToEnd(t *testing.T) {}\n')
+            head = commit()
+            def verify(h):
+                return planner.verified_valkey_native_execution(
+                    {'target_base_sha': base, 'integration_sha': h}, tmp)
+            self.assertTrue(verify(head))
+            workflow.write_text('changed runner\n')
+            self.assertFalse(verify(commit()))
+            workflow.write_text('existing runner\n')
+            e2e.write_text('package application\nfunc TestOther(t *testing.T) {}\n')
+            self.assertFalse(verify(commit()))
+            e2e.write_text('package application\nfunc TestAppLocalValkeyNativeTLSEndToEnd(t *testing.T) {}\n')
+            executor.write_bytes(before)
+            self.assertFalse(verify(commit()))
+
+if __name__ == '__main__':
+    unittest.main()

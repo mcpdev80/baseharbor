@@ -3084,6 +3084,47 @@ def _regular_candidate_paths(repository, head_sha, paths):
     return eligible
 
 
+VALKEY_NATIVE_EXECUTOR = 'scripts/ci-native-pr-gate.sh'
+VALKEY_NATIVE_WORKFLOW = '.github/workflows/ci.yml'
+VALKEY_NATIVE_INVOCATION = (
+    b'    export BASEHARBOR_CI_RUNTIME_INTEGRATION=1\n'
+    b'    run_exact_test TestAppLocalValkeyNativeTLSEndToEnd 15m ./internal/application\n')
+VALKEY_NATIVE_ANCHOR = b'    run_exact_test TestDestroyRealRecoveryVolumes 5m ./cmd/baha \\'+b'\n'
+
+
+def exact_valkey_native_executor_delta(before, after):
+    """Retain the complete existing exact RUN/PASS executor and every old test."""
+    if before.count(VALKEY_NATIVE_ANCHOR) != 1:
+        return False
+    if before.count(VALKEY_NATIVE_INVOCATION) == 1:
+        return before == after
+    return (VALKEY_NATIVE_INVOCATION not in before
+            and before.replace(VALKEY_NATIVE_ANCHOR,
+                               VALKEY_NATIVE_INVOCATION + VALKEY_NATIVE_ANCHOR, 1) == after)
+
+
+def verified_valkey_native_execution(diff, repository):
+    """Bind the named test and unchanged protected workflow to exact integration blobs."""
+    base, integration = diff.get('target_base_sha'), diff.get('integration_sha')
+    paths = {VALKEY_NATIVE_EXECUTOR, VALKEY_NATIVE_WORKFLOW}
+    if (_regular_candidate_paths(repository, base, paths) != paths
+            or _regular_candidate_paths(repository, integration,
+                                        paths | {VALKEY_TLS_E2E_TEST}) != paths | {VALKEY_TLS_E2E_TEST}):
+        return False
+    try:
+        def blob(sha, path):
+            return subprocess.check_output(
+                ['git', '-C', str(repository), 'show', sha + ':' + path],
+                stderr=subprocess.DEVNULL)
+        before, after = blob(base, VALKEY_NATIVE_EXECUTOR), blob(integration, VALKEY_NATIVE_EXECUTOR)
+        source = blob(integration, VALKEY_TLS_E2E_TEST)
+        return (blob(base, VALKEY_NATIVE_WORKFLOW) == blob(integration, VALKEY_NATIVE_WORKFLOW)
+                and exact_valkey_native_executor_delta(before, after)
+                and len(re.findall(rb'^func TestAppLocalValkeyNativeTLSEndToEnd\s*\(', source, re.M)) == 1)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
+
+
 def trusted_valkey_tls_test_reasons(coverage, changed_statuses, present, inherited,
                                      selected):
     """Retire only the exact application test catch-all after full native binding."""
@@ -3763,7 +3804,8 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             valkey_test_paths = set(VALKEY_TLS_TEST_COMPANIONS) | set(VALKEY_TLS_TEST_COMPANIONS.values())
             if (valkey_test_paths & changed_statuses.keys()
                     and context_repository == 'mcpdev80/baseharbor'
-                    and supported_pr_target_branch(context_target_branch)):
+                    and supported_pr_target_branch(context_target_branch)
+                    and verified_valkey_native_execution(diff, repository)):
                 legacy_path_reasons.update(trusted_valkey_tls_test_reasons(
                     coverage, changed_statuses,
                     _regular_candidate_paths(repository, diff.get('head_sha'),
