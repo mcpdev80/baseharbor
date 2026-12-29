@@ -141,6 +141,13 @@ func TestLokiHAIsolatesObjectStorageNetwork(t *testing.T) {
 	}
 }
 
+func TestLokiCollectorURLAndSNIUseTheSameVerifiedGatewayHost(t *testing.T) {
+	config := lokiAlloyConfigWithAccess(alloyConfig(nil))
+	if !strings.Contains(config, `url = "https://`+lokiGatewayHost+`:8443/loki/api/v1/push"`) || !strings.Contains(config, `server_name = "`+lokiGatewayHost+`"`) || strings.Contains(config, "http://loki:3100") {
+		t.Fatal("Loki collector URL/SNI mismatch or plaintext member fallback")
+	}
+}
+
 func TestLokiMemberTrustIsSeparateFromPublicConsumerAndRotation(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

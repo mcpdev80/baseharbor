@@ -2,6 +2,8 @@ package logs
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -127,7 +129,7 @@ func UnregisterApplicationAt(ctx context.Context, runtime Runtime, issuer servic
 	if err != nil {
 		return err
 	}
-	alloy := lokiAlloyConfigWithAccess(alloyConfigForModeSources(registrations, providerSources, mode, platformSyslogPort), accessPolicy.ServerName)
+	alloy := lokiAlloyConfigWithAccess(alloyConfigForModeSources(registrations, providerSources, mode, platformSyslogPort))
 	if err := os.WriteFile(files.AlloyConfig, []byte(alloy), 0o644); err != nil {
 		return err
 	}
@@ -236,6 +238,10 @@ func lokiDevelopmentEnvironment(environment string) bool {
 	}
 }
 
+// Match the internal URL host, TLS SNI and certificate SAN. The published
+// consumer keeps its separately configured external hostname.
+const lokiGatewayHost = "loki-gateway"
+
 func lokiAccessSpec() serviceaccess.HTTPGatewaySpec {
 	return serviceaccess.HTTPGatewaySpec{
 		ServiceName:               "loki-access",
@@ -243,8 +249,8 @@ func lokiAccessSpec() serviceaccess.HTTPGatewaySpec {
 		PublishedPortEnv:          "BASEHARBOR_LOKI_PORT",
 		ContainerPort:             8443,
 		Networks:                  []string{"logs-internal", "logs-publish"},
-		NetworkAliases:            []string{"loki-gateway"},
-		CertificateNames:          []string{"loki-gateway"},
+		NetworkAliases:            []string{lokiGatewayHost},
+		CertificateNames:          []string{lokiGatewayHost},
 		UpstreamTrustFile:         "./members/gateway/ca.pem",
 		UpstreamServerName:        "loki-member",
 		UpstreamClientCertificate: "./members/gateway/client-cert.pem",
@@ -338,6 +344,25 @@ func ensureLokiGateway(ctx context.Context, issuer serviceaccess.Issuer, policy 
 	access, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, policy, dir, spec)
 	if err != nil {
 		return serviceaccess.HTTPGatewayFiles{}, err
+	}
+	// Caddy enforces Host/SNI equality when client authentication is enabled.
+	// Verify the actual frontend leaf covers the internal gateway URL; a
+	// static/external certificate without this SAN must not trigger a trust
+	// bypass or leave Alloy silently discarding every log with HTTP 421.
+	data, err := os.ReadFile(access.Material.ServerCertificate)
+	if err != nil {
+		return serviceaccess.HTTPGatewayFiles{}, err
+	}
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return serviceaccess.HTTPGatewayFiles{}, errors.New("Loki gateway server certificate is not PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return serviceaccess.HTTPGatewayFiles{}, err
+	}
+	if err := cert.VerifyHostname(lokiGatewayHost); err != nil {
+		return serviceaccess.HTTPGatewayFiles{}, fmt.Errorf("Loki gateway certificate requires internal SAN %s: %w", lokiGatewayHost, err)
 	}
 	if err := projectLokiAccess(filepath.Join(dir, "collector-access"), map[string]string{"ca.pem": access.Material.CA, "client-cert.pem": access.Material.ClientCertificate, "client-key.pem": access.Material.ClientKey}); err != nil {
 		return serviceaccess.HTTPGatewayFiles{}, err

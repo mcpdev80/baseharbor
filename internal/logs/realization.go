@@ -366,7 +366,7 @@ func (r *runtimeLokiRealization) registerProviderSignals(placement Placement, fi
 		signals["loki-metrics"] = observability.ProviderSignalRuntime{
 			Network:  placement.Network,
 			Target:   "loki-gateway:8443",
-			Security: observability.Security{TLSRequired: true, Authentication: "mtls", TrustFile: material.CA, ClientCertificate: material.ClientCertificate, ClientKey: material.ClientKey, ServerName: policy.ServerName},
+			Security: observability.Security{TLSRequired: true, Authentication: "mtls", TrustFile: material.CA, ClientCertificate: material.ClientCertificate, ClientKey: material.ClientKey, ServerName: lokiGatewayHost},
 		}
 	}
 	return observability.RegisterProviderSignals(observability.ProviderSignalRegistration{

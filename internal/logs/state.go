@@ -235,7 +235,7 @@ func ensureProviderFilesForModeAt(ctx context.Context, issuer serviceaccess.Issu
 	if err != nil {
 		return ProviderFiles{}, err
 	}
-	alloy := lokiAlloyConfigWithAccess(alloyConfigForModeSources(registrations, providerSources, mode, platformSyslogPort), accessPolicy.ServerName)
+	alloy := lokiAlloyConfigWithAccess(alloyConfigForModeSources(registrations, providerSources, mode, platformSyslogPort))
 	if err := os.WriteFile(files.AlloyConfig, []byte(alloy), 0o644); err != nil {
 		return ProviderFiles{}, err
 	}

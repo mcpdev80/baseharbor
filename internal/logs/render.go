@@ -104,15 +104,15 @@ compactor:
 `
 }
 
-func lokiAlloyConfigWithAccess(config, serverName string) string {
+func lokiAlloyConfigWithAccess(config string) string {
 	const old = `    url = "http://loki:3100/loki/api/v1/push"`
 	var replacement strings.Builder
-	replacement.WriteString("    url = \"https://loki-gateway:8443/loki/api/v1/push\"\n")
+	replacement.WriteString("    url = \"https://" + lokiGatewayHost + ":8443/loki/api/v1/push\"\n")
 	replacement.WriteString("    tls_config {\n")
 	replacement.WriteString("      ca_file     = \"/run/baseharbor/loki-access/ca.pem\"\n")
 	replacement.WriteString("      cert_file   = \"/run/baseharbor/loki-access/client-cert.pem\"\n")
 	replacement.WriteString("      key_file    = \"/run/baseharbor/loki-access/client-key.pem\"\n")
-	fmt.Fprintf(&replacement, "      server_name = %s\n", strconv.Quote(serverName))
+	fmt.Fprintf(&replacement, "      server_name = %s\n", strconv.Quote(lokiGatewayHost))
 	replacement.WriteString("    }\n")
 	return strings.Replace(config, old, replacement.String(), 1)
 }
