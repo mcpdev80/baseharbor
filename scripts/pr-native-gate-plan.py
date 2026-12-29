@@ -43,7 +43,9 @@ def trusted_package_fallback_paths(changed_paths: list[str], trusted_plan: dict,
     The native planner must not maintain a second package-source policy. It
     accepts package-only routing only from the same-run trusted plan, bound to
     the target base, PR head and integration commit. Unknown or stale plans
-    fail closed; candidate coverage cannot populate this set.
+    fail closed; candidate coverage cannot populate this set and can never
+    resolve an unresolved trusted plan, replace a missing base classification
+    or manufacture green base evidence (card 0430-019).
     """
     if (not isinstance(trusted_plan, dict) or
             trusted_plan.get('target_base_sha') != target_base_sha or

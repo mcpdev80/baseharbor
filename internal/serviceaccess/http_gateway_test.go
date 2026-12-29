@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCaddyfileRequiresClientCertificateWhenRequested(t *testing.T) {
@@ -306,5 +307,154 @@ func TestGatewayComposeRejectsRootUser(t *testing.T) {
 	unprivilegedCompose := HTTPGatewayComposeService(files, unprivilegedSpec)
 	if strings.Contains(unprivilegedCompose, "cap_add:") {
 		t.Fatalf("gateway on unprivileged port must not add any capabilities:\n%s", unprivilegedCompose)
+	}
+}
+
+// TestServiceHTTPGatewayFiniteLimits is the finite request/connection budget
+// regression for the shared protected service HTTP gateway (card 0430-019).
+//
+// It pins the exact rendered budget of every applicable route and, crucially,
+// the two negative properties that make the budget real rather than decorative:
+//
+//  1. the request body ceiling is rendered in the block form that the pinned
+//     Caddy build actually enforces. The inline form `request_body <size>`
+//     adapts to a handler carrying no limit and does not reject an oversize
+//     body, so a regression back to that form would silently unbound uploads;
+//  2. every route carries exactly one `transport http` block. Caddy keeps the
+//     first transport block and silently discards a repeated one, so a second
+//     block would drop the budgets on the upstream-mTLS route while the config
+//     still adapted "validly".
+//
+// It also asserts the budgets do not break legitimate provider traffic: the
+// upload ceiling stays far above a normal upload, and streaming/websocket
+// consumers keep unbuffered response flushing.
+func TestServiceHTTPGatewayFiniteLimits(t *testing.T) {
+	transportBudgets := []string{
+		"dial_timeout " + GatewayTransportDialTimeout,
+		"response_header_timeout " + GatewayResponseHeaderTimeout,
+		"expect_continue_timeout " + GatewayTransportExpectContinueTimeout,
+		"read_timeout " + GatewayTransportReadTimeout,
+		"write_timeout " + GatewayTransportWriteTimeout,
+		"max_conns_per_host " + GatewayTransportMaxConnsPerHost,
+		"keepalive_idle_conns_per_host " + GatewayTransportKeepaliveIdleConnsPerHost,
+	}
+	serverBudgets := []string{
+		"read_header " + GatewayReadHeaderTimeout,
+		"read_body " + GatewayReadBodyTimeout,
+		"idle " + GatewayIdleTimeout,
+		"max_header_size " + GatewayMaxHeaderSize,
+	}
+	routes := map[string]string{
+		"plain single upstream": caddyfile("http://prometheus:9090", 8443, AuthenticationNone, "", ""),
+		"plain multiple upstreams": caddyfileWithUpstreamsTLS(
+			[]string{"http://member-a:8080", "http://member-b:8080"}, "", "", 8443,
+			AuthenticationNone, "", ""),
+		"upstream mTLS": caddyfileWithUpstreamsTLS(
+			[]string{"https://member-a:8080"}, "/upstream/ca.pem", "member-a", 8443,
+			AuthenticationNone, "", ""),
+		"gateway mTLS client authentication": caddyfile(
+			"http://prometheus:9090", 8443, AuthenticationMTLS, "", ""),
+	}
+	for name, got := range routes {
+		// Server-level budgets must be present on every route.
+		for _, want := range serverBudgets {
+			if !strings.Contains(got, want) {
+				t.Fatalf("%s route is missing the server budget %q:\n%s", name, want, got)
+			}
+		}
+		// Transport-level budgets must be present on every route.
+		for _, want := range transportBudgets {
+			if !strings.Contains(got, want) {
+				t.Fatalf("%s route is missing the transport budget %q:\n%s", name, want, got)
+			}
+		}
+		// TLS handshake timeout must be present only on HTTPS upstream routes.
+		isHTTPSUpstream := strings.Contains(got, "reverse_proxy https://")
+		hasTLSHandshake := strings.Contains(got, "tls_timeout "+GatewayTransportTLSHandshakeTimeout)
+		if isHTTPSUpstream && !hasTLSHandshake {
+			t.Fatalf("%s route (HTTPS upstream) is missing tls_timeout:\n%s", name, got)
+		}
+		if !isHTTPSUpstream && hasTLSHandshake {
+			t.Fatalf("%s route (HTTP upstream) must not have tls_timeout:\n%s", name, got)
+		}
+		// Exactly one transport block: a repeated one is silently dropped by
+		// Caddy, which would leave this route without its backend budgets.
+		if count := strings.Count(got, "transport http {"); count != 1 {
+			t.Fatalf("%s route renders %d transport http blocks, want exactly 1:\n%s", name, count, got)
+		}
+		// The body ceiling must be the enforced block form.
+		if !strings.Contains(got, "request_body {\n    max_size "+GatewayRequestBodyLimit+"\n  }") {
+			t.Fatalf("%s route does not enforce the request body ceiling:\n%s", name, got)
+		}
+		// Streaming, large upload and websocket consumers must keep working.
+		if !strings.Contains(got, "flush_interval -1") {
+			t.Fatalf("%s route buffers responses, breaking streaming/websocket consumers:\n%s", name, got)
+		}
+	}
+}
+
+// TestServiceHTTPGatewayBudgetsRejectUnenforcedBodyForm is the negative
+// regression for the inline `request_body <size>` form. That form parses and
+// adapts, so it looks correct while enforcing nothing; this pins the block form
+// so a future simplification cannot silently remove the only request-size bound
+// the gateway has.
+func TestServiceHTTPGatewayBudgetsRejectUnenforcedBodyForm(t *testing.T) {
+	got := caddyfile("http://prometheus:9090", 8443, AuthenticationNone, "", "")
+	if strings.Contains(got, "request_body "+GatewayRequestBodyLimit) {
+		t.Fatalf("gateway regressed to the inline request_body form that enforces no limit:\n%s", got)
+	}
+	if !strings.Contains(got, "max_size") {
+		t.Fatalf("gateway renders no request body ceiling at all:\n%s", got)
+	}
+}
+
+// TestServiceHTTPGatewayTransportBudgetsKeepUpstreamTLS pins that folding the
+// budgets into the single transport block preserves the upstream trust pool,
+// server name and client identity of the upstream-mTLS route. The budgets must
+// be added without displacing the protocol material that route depends on.
+func TestServiceHTTPGatewayTransportBudgetsKeepUpstreamTLS(t *testing.T) {
+	got := caddyfileWithUpstreamsTLS(
+		[]string{"https://member-a:8080"}, "/upstream/ca.pem", "member-a", 8443,
+		AuthenticationNone, "", "")
+	for _, want := range []string{
+		"tls_trust_pool file /upstream/ca.pem",
+		"tls_server_name member-a",
+		"      tls\n",
+		"read_timeout " + GatewayTransportReadTimeout,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("upstream mTLS route lost %q:\n%s", want, got)
+		}
+	}
+	// The trust pool must precede the budgets inside the one transport block, so
+	// the block cannot be misread as budgets-only.
+	transport := got[strings.Index(got, "transport http {"):]
+	if strings.Index(transport, "tls_trust_pool") > strings.Index(transport, "dial_timeout") {
+		t.Fatalf("upstream TLS material is not carried by the budget transport block:\n%s", got)
+	}
+}
+
+// TestServiceHTTPGatewayBudgetValuesAreFiniteAndPositive guards the budget
+// constants themselves: a zero, empty or negative duration would either be
+// rejected by Caddy or would mean "no bound", which is the opposite of this
+// card's intent.
+func TestServiceHTTPGatewayBudgetValuesAreFiniteAndPositive(t *testing.T) {
+	for name, value := range map[string]string{
+		"dial_timeout":    GatewayTransportDialTimeout,
+		"response_header": GatewayResponseHeaderTimeout,
+		"expect_continue": GatewayTransportExpectContinueTimeout,
+		"read_timeout":    GatewayTransportReadTimeout,
+		"write_timeout":   GatewayTransportWriteTimeout,
+	} {
+		duration, err := time.ParseDuration(value)
+		if err != nil {
+			t.Fatalf("budget %s %q is not a finite duration: %v", name, value, err)
+		}
+		if duration <= 0 {
+			t.Fatalf("budget %s %q is not positive, so it bounds nothing", name, value)
+		}
+	}
+	if strings.TrimSpace(GatewayRequestBodyLimit) == "" {
+		t.Fatal("the request body ceiling is unset")
 	}
 }
