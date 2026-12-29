@@ -166,10 +166,9 @@ func EnsureHTTPGateway(ctx context.Context, issuer Issuer, policy Policy, provid
 		return HTTPGatewayFiles{}, fmt.Errorf("set service access runtime config permissions: %w", err)
 	}
 	files := HTTPGatewayFiles{
-		Dir:         dir,
-		ProviderDir: providerDir,
-		Caddyfile:   filepath.Join(configDir, "Caddyfile"),
-		Material:    gatewayMaterial,
+		Dir:       dir,
+		Caddyfile: filepath.Join(configDir, "Caddyfile"),
+		Material:  gatewayMaterial,
 	}
 	authentication, err := reconcileGatewayAuthentication(dir, policy)
 	if err != nil {
