@@ -712,6 +712,16 @@ class NativeGatePlanTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "absent from the trusted planner selected_gates"):
                 planner.plan_native_impact(paths, coverage, requirements, trusted_runtime_gates=gates-{missing})
 
+    def test_native_backend_otlp_family_requires_all_protected_routes(self):
+        requirements=json.loads((ROOT / "release-requirements.json").read_text())
+        pairs=[(["internal/application/backend_tls.go","internal/application/runtime_lifecycle.go","internal/application/valkey_credential_rotation.go"], ("lifecycle","connectivity","data-capabilities","observability","policy","control-plane-recovery"), [{"id":f"native/{e}/data-capabilities","runtime":e} for e in ("docker","podman")]),(["internal/telemetry/otlp_identity.go","internal/telemetry/runtime_retirement.go"], ("observability","tempo-runtime"), [])]
+        for paths, names, expected in pairs:
+            gates={f"atomic/{e}/{g}" for e in ("docker","podman") for g in names}
+            self.assertEqual({"include":expected},planner.plan_native_impact(paths,coverage,requirements,trusted_runtime_gates=gates))
+            for missing in gates:
+                with self.assertRaisesRegex(ValueError,"absent from the trusted planner selected_gates"):
+                    planner.plan_native_impact(paths,coverage,requirements,trusted_runtime_gates=gates-{missing})
+
 
 if __name__ == '__main__':
     unittest.main()

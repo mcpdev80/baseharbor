@@ -4505,6 +4505,7 @@ class SamePrPackageOwnershipTests(unittest.TestCase):
             self.assertFalse(eligible(sensitive, candidate))
 
 
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -6023,6 +6024,8 @@ class TrustedFamilyReplayTests(unittest.TestCase):
             'scripts/pr-gate-coverage.json': '{}\n',
             'scripts/pr-native-source-minima.json': '{}\n',
         }
+        base_files.update({"internal/application/"+x+".go": "package application\n" for x in ("backend_tls","runtime_backend_probe","provider_pki_rotation_runtime","runtime_lifecycle","valkey_ha","valkey_credential_rotation","valkey_credential_rotation_helpers","valkey_credential_rotation_runtime","runtime_postgres")})
+        base_files.update({"internal/telemetry/"+x+".go": "package telemetry\n" for x in ("otlp","realization","runtime_retirement")})
         for path, content in base_files.items():
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -6106,6 +6109,21 @@ class TrustedFamilyReplayTests(unittest.TestCase):
             {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
             {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
         ]}, native)
+
+
+    def test_native_backend_and_otlp_production_projection(self):
+        sources=["internal/application/"+x+".go" for x in ("backend_tls","runtime_backend_probe","provider_pki_rotation_runtime","runtime_lifecycle","valkey_ha","valkey_credential_rotation","valkey_credential_rotation_helpers","valkey_credential_rotation_runtime","runtime_postgres")]
+        otlp=["internal/telemetry/"+x+".go" for x in ("otlp","otlp_identity","realization","runtime_retirement")]
+        with tempfile.TemporaryDirectory() as tmp:
+            plan,native=self._replay(Path(tmp),sources)
+        self.assertEqual("resolved",plan["coverage_status"])
+        self.assertEqual(sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("data-capabilities","lifecycle","connectivity","observability","policy","control-plane-recovery")),plan["selected_gates"])
+        self.assertEqual({"include":[{"id":"native/docker/data-capabilities","runtime":"docker"},{"id":"native/docker/perses-runtime-smoke","runtime":"docker"},{"id":"native/podman/data-capabilities","runtime":"podman"}]},native)
+        with tempfile.TemporaryDirectory() as tmp:
+            plan,native=self._replay(Path(tmp),otlp,added_paths={otlp[1]})
+        self.assertEqual("resolved",plan["coverage_status"])
+        self.assertEqual(sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("observability","tempo-runtime")),plan["selected_gates"])
+        self.assertEqual({"include":[]},native)
 
 
     def test_compose_resource_inventory_modified_and_added_plan_replay(self):

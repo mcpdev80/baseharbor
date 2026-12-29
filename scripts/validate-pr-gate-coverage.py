@@ -150,6 +150,23 @@ _TRUSTED_NATIVE_FAMILIES = (
       "atomic/docker/connectivity", "atomic/podman/connectivity",
       "atomic/docker/data-capabilities", "atomic/podman/data-capabilities"),
      ("native/docker/data-capabilities", "native/podman/data-capabilities")),
+    # Prototype: exact reviewed native backend and telemetry seams, not generic application authority.
+    (re.compile('internal/application/valkey_(?:ha|credential_rotation(?:_helpers|_runtime)?)(?:_(?:linux|darwin|windows))?\\.go'),
+     ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities', 'atomic/docker/lifecycle', 'atomic/podman/lifecycle', 'native/docker/data-capabilities', 'native/podman/data-capabilities'),
+     ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities', 'atomic/docker/lifecycle', 'atomic/podman/lifecycle'),
+     ('native/docker/data-capabilities', 'native/podman/data-capabilities')),
+    (re.compile('internal/application/(?:backend_tls|runtime_backend_probe|provider_pki_rotation_runtime)(?:_(?:linux|darwin|windows))?\\.go'),
+     ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities', 'atomic/docker/observability', 'atomic/podman/observability', 'atomic/docker/policy', 'atomic/podman/policy', 'atomic/docker/control-plane-recovery', 'atomic/podman/control-plane-recovery', 'native/docker/data-capabilities', 'native/podman/data-capabilities'),
+     ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities', 'atomic/docker/observability', 'atomic/podman/observability', 'atomic/docker/policy', 'atomic/podman/policy', 'atomic/docker/control-plane-recovery', 'atomic/podman/control-plane-recovery'),
+     ('native/docker/data-capabilities', 'native/podman/data-capabilities')),
+    (re.compile('internal/application/runtime_lifecycle(?:_(?:linux|darwin|windows))?\\.go'),
+     ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities', 'atomic/docker/lifecycle', 'atomic/podman/lifecycle', 'atomic/docker/connectivity', 'atomic/podman/connectivity', 'atomic/docker/observability', 'atomic/podman/observability', 'atomic/docker/policy', 'atomic/podman/policy', 'native/docker/data-capabilities', 'native/podman/data-capabilities'),
+     ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities', 'atomic/docker/lifecycle', 'atomic/podman/lifecycle', 'atomic/docker/connectivity', 'atomic/podman/connectivity', 'atomic/docker/observability', 'atomic/podman/observability', 'atomic/docker/policy', 'atomic/podman/policy'),
+     ('native/docker/data-capabilities', 'native/podman/data-capabilities')),
+    (re.compile('internal/telemetry/(?:otlp(?:_identity)?|realization|runtime_retirement)(?:_(?:linux|darwin|windows))?\\.go'),
+     ('atomic/docker/observability', 'atomic/podman/observability', 'atomic/docker/tempo-runtime', 'atomic/podman/tempo-runtime'),
+     ('atomic/docker/observability', 'atomic/podman/observability', 'atomic/docker/tempo-runtime', 'atomic/podman/tempo-runtime'),
+     ()),
     # Application update and guarded doctor repair both cross repository
     # candidate consent, runtime reconciliation and durable recovery. Keep
     # their production lifecycle seams on both engines, including the native
@@ -177,6 +194,10 @@ _TRUSTED_NATIVE_FAMILIES = (
 # surface plus capability.* surfaces, so a prefix filter would silently inherit
 # zero surfaces for them and drop the loki-runtime route.
 _FAMILY_PROTECTED_SURFACES = {
+    'atomic/docker/policy': ('source.gate.atomic.docker.policy',),
+    'atomic/podman/policy': ('source.gate.atomic.podman.policy',),
+    'atomic/docker/tempo-runtime': ('gate.tempo-runtime',),
+    'atomic/podman/tempo-runtime': ('gate.tempo-runtime',),
     "atomic/docker/connectivity": ("source.gate.atomic.docker.connectivity",),
     "atomic/podman/connectivity": ("source.gate.atomic.podman.connectivity",),
     'atomic/docker/lifecycle': ('source.gate.atomic.docker.lifecycle',),

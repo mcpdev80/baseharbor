@@ -2186,6 +2186,33 @@ class TrustedNativeFamilyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 coverage_module.inherit_native_source_families([path], broken)
 
+    def test_native_backend_and_otlp_family_prototype(self):
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        valkey = ["internal/application/"+x+".go" for x in ("backend_tls","runtime_backend_probe","provider_pki_rotation_runtime","runtime_lifecycle","valkey_ha","valkey_credential_rotation","valkey_credential_rotation_helpers","valkey_credential_rotation_runtime")]
+        otlp = ["internal/telemetry/"+x+".go" for x in ("otlp","otlp_identity","realization","runtime_retirement")]
+        inherited, admitted = coverage_module.inherit_native_source_families(valkey+otlp, trusted)
+        self.assertEqual(set(valkey+otlp), admitted)
+        self.assertEqual((sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("data-capabilities","lifecycle","connectivity","observability","policy","control-plane-recovery")),[]),coverage_module.resolve_covered_gates(valkey,inherited))
+        self.assertEqual(["native/docker/data-capabilities","native/podman/data-capabilities"],coverage_module.resolve_native_checks(valkey,inherited))
+        self.assertEqual((sorted(f"atomic/{e}/{g}" for e in ("docker","podman") for g in ("observability","tempo-runtime")),[]),coverage_module.resolve_covered_gates(otlp,inherited))
+        unknown=["internal/application/valkey_credential_rotation_bypass.go","internal/application/backend_tls_test.go","internal/application/other_tls.go","internal/telemetry/otlp_identity_test.go","internal/telemetry/otlp_identity_untrusted.go","internal/telemetry/unknown.go","internal/authority/otlp.go"]
+        self.assertEqual(set(),coverage_module.inherit_native_source_families(unknown,trusted)[1])
+        candidate={"schema":trusted["schema"],"release":trusted["release"],"components":[{"id":"candidate.bad","path":valkey[0],"surfaces":["source.gate.atomic.docker.data.capabilities"],"runtime_specific":False}],"native_checks":[]}
+        merged=coverage_module.additive_candidate_coverage(inherited,candidate,[],requirements,valkey+otlp)
+        self.assertEqual(coverage_module.resolve_covered_gates(valkey,inherited),coverage_module.resolve_covered_gates(valkey,merged))
+        with self.assertRaises(ValueError):
+            coverage_module.additive_candidate_coverage(inherited,candidate,[],requirements,valkey+otlp,approved_native_additions={valkey[0]:["source.gate.atomic.docker.data.capabilities"]})
+        import copy
+        for problem in ("duplicate","missing","runtime","surface","scope"):
+            broken=copy.deepcopy(trusted);row=next(r for r in broken["gates"] if r["id"]=="atomic/podman/tempo-runtime")
+            if problem=="duplicate":broken["gates"].append(copy.deepcopy(row))
+            elif problem=="missing":broken["gates"].remove(row)
+            elif problem=="runtime":row["runtime"]="docker"
+            elif problem=="surface":row["covers"].remove("gate.tempo-runtime")
+            else:row["selection_scope"]="release-only"
+            with self.assertRaises(ValueError):coverage_module.inherit_native_source_families(otlp,broken)
+
 
 if __name__ == "__main__":
     unittest.main()
