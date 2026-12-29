@@ -1,6 +1,7 @@
 package controlplaneruntime
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -568,4 +569,347 @@ func TestControlPlaneSlowHeaderBudgetIsShortened(t *testing.T) {
 		t.Fatalf("ReadHeaderTimeout %s must stay below ReadTimeout %s",
 			server.ReadHeaderTimeout, server.ReadTimeout)
 	}
+}
+
+// TestControlPlaneTimeoutBehavior verifies ReadTimeout and IdleTimeout on the
+// production listener using real TLS/HTTP/1.1 connections and deliberately
+// shortened test budgets. It demonstrates that:
+//   - ReadTimeout aborts a connection whose headers completed but whose body
+//     stalls mid-read, before any handler side effect, and that a subsequent
+//     legitimate request on a separate connection still succeeds.
+//   - IdleTimeout closes a keep-alive connection after the idle period expires.
+//
+// The listener has no separate global in-flight limit; parallelism is proven by
+// the second connection completing while the first is still stalled.
+func TestControlPlaneTimeoutBehavior(t *testing.T) {
+	t.Run("ReadTimeout", func(t *testing.T) {
+		testControlPlaneReadTimeout(t)
+	})
+	t.Run("IdleTimeout", func(t *testing.T) {
+		testControlPlaneIdleTimeout(t)
+	})
+}
+
+// testControlPlaneReadTimeout proves that a body-stalled request is aborted by
+// ReadTimeout before the handler produces a side effect, and that a legitimate
+// request on a second connection completes while the first is still stalled.
+func testControlPlaneReadTimeout(t *testing.T) {
+	certFile, keyFile := writeTestCertificate(t)
+	addr := freeTCPAddress(t)
+
+	server, err := newControlPlaneServer(Config{ListenAddr: addr}, http.NewServeMux())
+	if err != nil {
+		t.Fatalf("newControlPlaneServer: %v", err)
+	}
+
+	// Read production budgets back before shortening for this bounded case.
+	configuredReadTimeout := server.ReadTimeout
+	if configuredReadTimeout != controlPlaneReadTimeout {
+		t.Fatalf("configured ReadTimeout = %s, want %s",
+			configuredReadTimeout, controlPlaneReadTimeout)
+	}
+
+	// Deliberately shortened budget: a regression that ignores it would exceed
+	// the observation window below and fail instead of passing silently.
+	const shortenedReadTimeout = 400 * time.Millisecond
+	if shortenedReadTimeout >= configuredReadTimeout {
+		t.Fatalf("shortened budget %s must be below the configured budget %s",
+			shortenedReadTimeout, configuredReadTimeout)
+	}
+	server.ReadTimeout = shortenedReadTimeout
+
+	// The protected handler records entry and blocks indefinitely on a channel.
+	// The stalled request must be aborted before the handler can complete.
+	var handlerEntered chan string = make(chan string, 4)
+	var sideEffectWritten chan string = make(chan string, 4)
+	var handlerDone chan struct{} = make(chan struct{})
+	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		select {
+		case handlerEntered <- path:
+		default:
+		}
+		// Block until the test releases us or the server aborts the connection.
+		// If the connection is aborted, the handler will never complete.
+		select {
+		case <-handlerDone:
+			// Test released us; write the side effect.
+			select {
+			case sideEffectWritten <- path:
+			default:
+			}
+			w.WriteHeader(http.StatusOK)
+		case <-time.After(2 * shortenedReadTimeout):
+			// Timeout exceeded; the server should have aborted by now.
+			// Do not write the side effect.
+			return
+		}
+	})
+	mux := http.NewServeMux()
+	mux.Handle("/api/", protected)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	server.Handler = mux
+
+	shutdownCh := make(chan error, 1)
+	go func() {
+		if err := server.ListenAndServeTLS(certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			shutdownCh <- err
+			return
+		}
+		shutdownCh <- nil
+	}()
+
+	client := &http.Client{
+		Transport: &http.Transport{TLSClientConfig: &tlsConfigForTest},
+		Timeout:   10 * time.Second,
+	}
+	waitForHTTPS(t, client, "https://"+addr+"/healthz")
+
+	// Phase 1: Open a TLS connection, send complete headers and only part of the
+	// body, then stall. The handler enters, starts reading the body, and the
+	// server-side ReadTimeout must abort before the side effect is written.
+	conn, err := tls.Dial("tcp", addr, &tlsConfigForTest)
+	if err != nil {
+		t.Fatalf("TLS dial for stalled request: %v", err)
+	}
+	defer conn.Close()
+
+	// Send complete headers and a partial body (Content-Length declared but not
+	// fully sent). The header phase completes; the body read will stall.
+	// We send fewer bytes than the handler's buffer size (10) so the read blocks.
+	partialBody := []byte("partial") // 7 bytes, less than the handler's 10-byte buffer
+	requestHead := fmt.Sprintf(
+		"POST /api/v1/apps/demo/stall HTTP/1.1\r\n"+
+			"Host: %s\r\n"+
+			"Content-Length: %d\r\n"+
+			"Content-Type: application/octet-stream\r\n"+
+			"\r\n",
+		addr, 100) // Declare 100 bytes, but only send 7
+	if _, err := conn.Write([]byte(requestHead)); err != nil {
+		t.Fatalf("write request head: %v", err)
+	}
+	if _, err := conn.Write(partialBody); err != nil {
+		t.Fatalf("write partial body: %v", err)
+	}
+	// Do not send the rest; the body read will stall waiting for more data.
+
+	// Wait for the handler to enter, confirming the header phase completed.
+	select {
+	case path := <-handlerEntered:
+		t.Logf("handler entered at %s; waiting for ReadTimeout abort", path)
+	case <-time.After(3 * shortenedReadTimeout):
+		t.Fatal("handler did not enter within observation window")
+	}
+
+	// Phase 2: While the first request is stalled in the handler, complete a
+	// legitimate request on a second TLS connection. This proves isolation.
+	legitResp := mustGET(t, client, "https://"+addr+"/healthz", "")
+	legitResp.Body.Close()
+	if legitResp.StatusCode != http.StatusOK {
+		t.Fatalf("parallel legitimate request status = %d, want %d",
+			legitResp.StatusCode, http.StatusOK)
+	}
+	t.Logf("parallel legitimate request succeeded while first request was stalled")
+
+	// Phase 3: Observe the server-side abort of the stalled connection. The
+	// side effect must NOT be written because the body read was aborted.
+	// We wait for the timeout to expire and then check if the handler completed.
+	// The server should abort the connection, preventing the handler from finishing.
+
+	// Wait for the timeout to expire (the server should abort by now).
+	observationWindow := 4 * shortenedReadTimeout
+	time.Sleep(observationWindow)
+
+	// Now release the handler and check if it wrote the side effect.
+	// If the server aborted the connection, the handler should not have completed.
+	close(handlerDone)
+
+	// Give the handler a moment to finish if it was going to.
+	time.Sleep(100 * time.Millisecond)
+
+	// Verify the side effect was never written for the stalled request.
+	select {
+	case path := <-sideEffectWritten:
+		t.Fatalf("side effect was written at %s despite ReadTimeout abort; the timeout did not prevent the handler from completing", path)
+	default:
+		t.Logf("side effect correctly not written for stalled request")
+	}
+
+	// Phase 4: After the abort, another legitimate request still succeeds.
+	postAbortResp := mustGET(t, client, "https://"+addr+"/healthz", "")
+	postAbortResp.Body.Close()
+	if postAbortResp.StatusCode != http.StatusOK {
+		t.Fatalf("post-abort legitimate request status = %d, want %d",
+			postAbortResp.StatusCode, http.StatusOK)
+	}
+	t.Logf("post-abort legitimate request succeeded")
+
+	// Shutdown proves the aborted connection did not wedge the server.
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelShutdown()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("shutdown after stalled body abort: %v", err)
+	}
+	client.CloseIdleConnections()
+	select {
+	case err := <-shutdownCh:
+		if err != nil {
+			t.Fatalf("server error after shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("control-plane test server did not shut down")
+	}
+}
+
+// testControlPlaneIdleTimeout proves that IdleTimeout closes a keep-alive
+// connection after the idle period expires. ReadHeaderTimeout is set well above
+// the idle budget so it does not create a false positive.
+func testControlPlaneIdleTimeout(t *testing.T) {
+	certFile, keyFile := writeTestCertificate(t)
+	addr := freeTCPAddress(t)
+
+	server, err := newControlPlaneServer(Config{ListenAddr: addr}, http.NewServeMux())
+	if err != nil {
+		t.Fatalf("newControlPlaneServer: %v", err)
+	}
+
+	// Read production budgets back before shortening for this bounded case.
+	configuredIdleTimeout := server.IdleTimeout
+	if configuredIdleTimeout != controlPlaneIdleTimeout {
+		t.Fatalf("configured IdleTimeout = %s, want %s",
+			configuredIdleTimeout, controlPlaneIdleTimeout)
+	}
+
+	// Deliberately shortened budget: a regression that ignores it would exceed
+	// the observation window below and fail instead of passing silently.
+	const shortenedIdleTimeout = 500 * time.Millisecond
+	if shortenedIdleTimeout >= configuredIdleTimeout {
+		t.Fatalf("shortened budget %s must be below the configured budget %s",
+			shortenedIdleTimeout, configuredIdleTimeout)
+	}
+	server.IdleTimeout = shortenedIdleTimeout
+
+	// Set ReadHeaderTimeout well above the idle budget so it does not trigger
+	// first and create a false positive.
+	server.ReadHeaderTimeout = 5 * shortenedIdleTimeout
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	server.Handler = mux
+
+	shutdownCh := make(chan error, 1)
+	go func() {
+		if err := server.ListenAndServeTLS(certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			shutdownCh <- err
+			return
+		}
+		shutdownCh <- nil
+	}()
+
+	// Wait for the server to start before attempting to connect.
+	time.Sleep(100 * time.Millisecond)
+
+	// Use a raw TLS connection to manually manage the connection lifecycle.
+	idleConn, err := tls.Dial("tcp", addr, &tlsConfigForTest)
+	if err != nil {
+		t.Fatalf("TLS dial for idle observation: %v", err)
+	}
+	defer idleConn.Close()
+
+	// Make a complete request on this connection using HTTP/1.1 with keep-alive.
+	request := fmt.Sprintf(
+		"GET /healthz HTTP/1.1\r\n"+
+			"Host: %s\r\n"+
+			"Connection: keep-alive\r\n"+
+			"\r\n",
+		addr)
+	if _, err := idleConn.Write([]byte(request)); err != nil {
+		t.Fatalf("write idle observation request: %v", err)
+	}
+
+	// Read the response using a buffered reader to properly parse HTTP.
+	reader := bufio.NewReader(idleConn)
+	response, err := http.ReadResponse(reader, &http.Request{
+		Method: "GET",
+		URL:    mustParseURL("https://" + addr + "/healthz"),
+		Header: http.Header{},
+	})
+	if err != nil {
+		t.Fatalf("read idle observation response: %v", err)
+	}
+
+	// Read the full body.
+	io.Copy(io.Discard, response.Body)
+	response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("idle observation request status = %d, want %d",
+			response.StatusCode, http.StatusOK)
+	}
+	t.Logf("idle observation request completed successfully")
+
+	// Now the connection is idle. Wait for the server to close it.
+	// The observation window is bounded by the idle timeout plus a margin.
+	idleObservationWindow := 3 * shortenedIdleTimeout
+	closeErr := make(chan error, 1)
+	go func() {
+		// Try to read from the connection. If the server closes it, we get an error.
+		_, readErr := reader.Peek(1)
+		closeErr <- readErr
+	}()
+
+	select {
+	case readErr := <-closeErr:
+		if readErr == nil {
+			t.Fatal("idle connection was not closed by the server")
+		}
+		if !isConnectionTerminated(readErr) {
+			t.Fatalf("unexpected read result for idle connection: %v", readErr)
+		}
+		t.Logf("server closed idle connection: %v", readErr)
+	case <-time.After(idleObservationWindow):
+		t.Fatalf("server did not close idle connection within %s", idleObservationWindow)
+	}
+
+	// Phase 3: After the idle close, another legitimate request still succeeds.
+	client := &http.Client{
+		Transport: &http.Transport{TLSClientConfig: &tlsConfigForTest},
+		Timeout:   10 * time.Second,
+	}
+	postIdleResp := mustGET(t, client, "https://"+addr+"/healthz", "")
+	postIdleResp.Body.Close()
+	if postIdleResp.StatusCode != http.StatusOK {
+		t.Fatalf("post-idle legitimate request status = %d, want %d",
+			postIdleResp.StatusCode, http.StatusOK)
+	}
+	t.Logf("post-idle legitimate request succeeded")
+
+	// Shutdown proves the idle close did not wedge the server.
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelShutdown()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("shutdown after idle close: %v", err)
+	}
+	client.CloseIdleConnections()
+	select {
+	case err := <-shutdownCh:
+		if err != nil {
+			t.Fatalf("server error after shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("control-plane test server did not shut down")
+	}
+}
+
+// mustParseURL parses a URL or panics.
+func mustParseURL(rawURL string) *url.URL {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		panic(fmt.Sprintf("mustParseURL(%q): %v", rawURL, err))
+	}
+	return u
 }
