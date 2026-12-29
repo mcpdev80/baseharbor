@@ -634,6 +634,9 @@ func TestManagedPrometheusUnregisterRetainsAdminBoundary(t *testing.T) {
 	if err != nil || len(regs) != 1 || regs[0].Application != beta.Name {
 		t.Fatalf("retained registrations: %v / %v", regs, err)
 	}
+	if regs[0].NetworkKey != stablePrometheusNetworkKey(regs[0].Network) {
+		t.Fatalf("retained network identity key changed: %q", regs[0].NetworkKey)
+	}
 	if len(runtime.execCalls) < 2 || !strings.Contains(runtime.execCalls[0], "promtool check config") || !strings.Contains(runtime.execCalls[len(runtime.execCalls)-1], "kill -HUP 1") {
 		t.Fatalf("internal reload not established: %v", runtime.execCalls)
 	}
@@ -660,5 +663,56 @@ func TestPrometheusInternalReloadValidatesAllMembersBeforeSignal(t *testing.T) {
 	}
 	if len(runtime.execCalls) != 2 {
 		t.Fatalf("signal attempted after failed validation: %v", runtime.execCalls)
+	}
+}
+
+func TestPrometheusLegacyNetworkKeysRetainedWithoutRelabel(t *testing.T) {
+	for _, broken := range []bool{false, true} {
+		t.Run(map[bool]string{false: "exact-legacy", true: "wrong-owner"}[broken], func(t *testing.T) {
+			root := t.TempDir()
+			alpha := application.WithMetricsSource(application.New("alpha", "prod", false, false, false), "application", "api", 8080, "/metrics")
+			beta := application.WithMetricsSource(application.New("beta", "prod", false, false, false), "application", "api", 8080, "/metrics")
+			regs := []sourceRegistration{registrationForAt(alpha, "legacy"), registrationForAt(beta, "legacy")}
+			path := filepath.Join(root, "registrations.json")
+			old, err := json.Marshal(regs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, old, 0600); err != nil {
+				t.Fatal(err)
+			}
+			placement := Placement{Members: 2, Scope: capability.ScopeShared, Project: "legacy", Volume: "legacy-data", Dir: root}
+			compose := providerComposeYAML(placement, regs)
+			if broken {
+				compose = strings.Replace(compose, regs[1].Network, "foreign-network", 1)
+			}
+			if err := os.WriteFile(filepath.Join(root, "compose.yaml"), []byte(compose), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := reconcileSharedRegistrationAt(path, alpha, "legacy", false)
+			if broken {
+				if err == nil {
+					t.Fatal("wrong legacy owner mapping accepted")
+				}
+				data, _ := os.ReadFile(path)
+				if string(data) != string(old) {
+					t.Fatal("failed migration mutated registrations")
+				}
+				return
+			}
+			if err != nil || len(got) != 1 || got[0].Application != beta.Name || got[0].NetworkKey != "metrics-1" {
+				t.Fatalf("legacy retained key not preserved: %v / %v", got, err)
+			}
+			rendered := providerComposeYAML(placement, got)
+			if !strings.Contains(rendered, "  metrics-1:\n    name: "+strconv.Quote(regs[1].Network)) ||
+				strings.Contains(rendered, "  metrics-0:\n    name: "+strconv.Quote(regs[1].Network)) {
+				t.Fatal("retained legacy network was reindexed")
+			}
+			// A newly inserted earlier-sorting identity cannot steal the legacy key.
+			got, err = reconcileSharedRegistrationAt(path, alpha, "legacy", true)
+			if err != nil || len(got) != 2 || got[0].NetworkKey != stablePrometheusNetworkKey(got[0].Network) || got[1].NetworkKey != "metrics-1" {
+				t.Fatalf("new registration changed retained key: %v / %v", got, err)
+			}
+		})
 	}
 }

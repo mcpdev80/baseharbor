@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,9 +11,12 @@ import (
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"syscall"
+
+	"go.yaml.in/yaml/v3"
 )
 
 func StopProvider(ctx context.Context, runtime Runtime, m application.Manifest) error {
@@ -248,7 +252,123 @@ func readRegistrations(path string) ([]sourceRegistration, error) {
 	if err := json.Unmarshal(data, &registrations); err != nil {
 		return nil, errors.New("Prometheus shared registration state is invalid")
 	}
+	if err := validatePrometheusNetworkKeys(registrations); err != nil {
+		return nil, err
+	}
 	return registrations, nil
+}
+
+// Newly registered networks have a stable identity-derived Compose key.
+func stablePrometheusNetworkKey(network string) string {
+	sum := sha256.Sum256([]byte(network))
+	return fmt.Sprintf("metrics-n-%x", sum[:8])
+}
+
+func prometheusNetworkKey(registration sourceRegistration, legacyIndex int) string {
+	if registration.NetworkKey != "" {
+		return registration.NetworkKey
+	}
+	return fmt.Sprintf("metrics-%d", legacyIndex)
+}
+
+var legacyPrometheusNetworkKey = regexp.MustCompile("^metrics-(0|[1-9][0-9]{0,5})$")
+
+func validatePrometheusNetworkKeys(registrations []sourceRegistration) error {
+	keys, names, identities := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	hasLegacy, hasStable := false, false
+	for _, r := range registrations {
+		identity := r.Application + "\x00" + r.Environment
+		if identities[identity] {
+			return errors.New("duplicate Prometheus registration identity")
+		}
+		identities[identity] = true
+		if r.Network == "" {
+			if r.NetworkKey != "" {
+				return errors.New("Prometheus registration has a key without network")
+			}
+			continue
+		}
+		if names[r.Network] {
+			return errors.New("duplicate Prometheus registration network")
+		}
+		names[r.Network] = true
+		if r.NetworkKey == "" {
+			hasLegacy = true
+			continue
+		}
+		hasStable = true
+		if keys[r.NetworkKey] || (!legacyPrometheusNetworkKey.MatchString(r.NetworkKey) && r.NetworkKey != stablePrometheusNetworkKey(r.Network)) {
+			return errors.New("invalid or duplicate Prometheus registration network key")
+		}
+		keys[r.NetworkKey] = true
+	}
+	if hasLegacy && hasStable {
+		return errors.New("mixed legacy and persisted Prometheus network keys")
+	}
+	return nil
+}
+
+// Legacy keys are not inferred from arbitrary Compose. The old canonical
+// renderer sorted registrations and assigned metrics-N by index. Verify the
+// complete previous exact network-name/key projection before persisting those
+// original keys. No relabel, delete, or recreation of a retained network.
+func migrateLegacyPrometheusNetworkKeys(path string, registrations []sourceRegistration) error {
+	if err := validatePrometheusNetworkKeys(registrations); err != nil {
+		return err
+	}
+	sort.Slice(registrations, func(i, j int) bool {
+		if registrations[i].Application != registrations[j].Application {
+			return registrations[i].Application < registrations[j].Application
+		}
+		return registrations[i].Environment < registrations[j].Environment
+	})
+	expected := map[string]string{}
+	for i, r := range registrations {
+		if r.Network != "" && r.NetworkKey == "" {
+			expected[prometheusNetworkKey(r, i)] = r.Network
+		}
+	}
+	if len(expected) == 0 {
+		return nil
+	}
+	var compose struct {
+		Networks map[string]struct {
+			Name     string
+			External bool
+		}
+	}
+	composePath := filepath.Join(filepath.Dir(path), "compose.yaml")
+	info, err := os.Lstat(composePath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return errors.New("legacy Prometheus network owner definition unavailable")
+	}
+	data, err := os.ReadFile(composePath)
+	if err != nil || yaml.Unmarshal(data, &compose) != nil {
+		return errors.New("legacy Prometheus network owner definition unavailable")
+	}
+	actual := map[string]string{}
+	for key, n := range compose.Networks {
+		if strings.HasPrefix(key, "metrics-") {
+			if n.External || n.Name == "" {
+				return errors.New("legacy Prometheus network owner definition invalid")
+			}
+			actual[key] = n.Name
+		}
+	}
+	if len(actual) != len(expected) {
+		return errors.New("legacy Prometheus network keys differ from canonical registrations")
+	}
+	for key, name := range expected {
+		if actual[key] != name {
+			return errors.New("legacy Prometheus network key does not match canonical registration")
+		}
+	}
+	for i := range registrations {
+		if registrations[i].Network != "" {
+			registrations[i].NetworkKey = prometheusNetworkKey(registrations[i], i)
+		}
+	}
+	return validatePrometheusNetworkKeys(registrations)
 }
 
 func reconcileSharedRegistration(path string, m application.Manifest, present bool) ([]sourceRegistration, error) {
@@ -276,16 +396,31 @@ func reconcileSharedRegistrationAt(path string, m application.Manifest, namespac
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	if err := migrateLegacyPrometheusNetworkKeys(path, registrations); err != nil {
+		return nil, err
+	}
+	var previous sourceRegistration
 	filtered := registrations[:0]
 	for _, registration := range registrations {
 		if registration.Application == m.Name && registration.Environment == m.Environment {
+			previous = registration
 			continue
 		}
 		filtered = append(filtered, registration)
 	}
 	registrations = filtered
 	if present {
-		registrations = append(registrations, registrationForAt(m, namespace))
+		next := registrationForAt(m, namespace)
+		if next.Network != "" {
+			next.NetworkKey = stablePrometheusNetworkKey(next.Network)
+			if next.Network == previous.Network {
+				next.NetworkKey = previous.NetworkKey
+			}
+		}
+		registrations = append(registrations, next)
+	}
+	if err := validatePrometheusNetworkKeys(registrations); err != nil {
+		return nil, err
 	}
 	sort.Slice(registrations, func(i, j int) bool {
 		if registrations[i].Application != registrations[j].Application {

@@ -196,7 +196,7 @@ func providerComposeYAMLWithLifecycle(placement Placement, registrations []sourc
 		b.WriteString("    networks:\n      access: {}\n")
 		for i, registration := range registrations {
 			if registration.Network != "" {
-				fmt.Fprintf(&b, "      metrics-%d: {}\n", i)
+				fmt.Fprintf(&b, "      %s: {}\n", prometheusNetworkKey(registration, i))
 			}
 		}
 		for i := range providerNetworks {
@@ -222,7 +222,7 @@ func providerComposeYAMLWithLifecycle(placement Placement, registrations []sourc
 	fmt.Fprintf(&b, "  publish:\n    name: %s\n", strconv.Quote(PublishNetworkName(placement.Project)))
 	for i, registration := range registrations {
 		if registration.Network != "" {
-			fmt.Fprintf(&b, "  metrics-%d:\n    name: %s\n", i, strconv.Quote(registration.Network))
+			fmt.Fprintf(&b, "  %s:\n    name: %s\n", prometheusNetworkKey(registration, i), strconv.Quote(registration.Network))
 		}
 	}
 	for i, network := range providerNetworks {

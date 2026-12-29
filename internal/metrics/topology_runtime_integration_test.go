@@ -537,6 +537,11 @@ func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 		app = application.WithAvailabilityOverride(app, "metrics", &single, 0)
 		app.Services.SQL = false
 		app.Services.ObservabilityManagementUI = false
+		// Give the fixture a real ownership/registration contract; without a
+		// declared metrics source the registry may legitimately omit the
+		// provider and unregister would return without any reconciliation.
+		app = application.WithWorkloadComponents(app, "api")
+		app = application.WithMetricsSource(app, "application", "api", 8080, "/metrics")
 		driver := NewDriverAt(runtime, app, issuer, dataDir, namespace, runtimeCAPath)
 
 		resource := capability.Resource{Application: app.Name, Kind: capability.Metrics, Name: "application", Provider: capability.ProviderPrometheus}
@@ -650,6 +655,10 @@ func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 		if err := application.ReconcileReferenceProviderRegistryAt(dataDir, app); err != nil {
 			t.Fatal(err)
 		}
+		registered, found, err := application.RegisteredProviderPlacementAt(dataDir, app, capability.ProviderPrometheus)
+		if err != nil || !found || registered.Scope != capability.ScopeShared {
+			t.Fatalf("managed fixture missing exact shared provider ownership: found=%v err=%v", found, err)
+		}
 		betaResource := resource
 		betaResource.Application = beta.Name
 		betaBinding := binding
@@ -666,6 +675,19 @@ func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 		filesBefore, err := ExistingProviderFilesAt(dataDir, namespace, beta)
 		if err != nil {
 			t.Fatal(err)
+		}
+		previousRegistrations, err := readRegistrations(filesBefore.Registrations)
+		if err != nil || len(previousRegistrations) != 2 {
+			t.Fatalf("shared fixture registration: %v / %v", previousRegistrations, err)
+		}
+		var retainedNetworkKey, retainedNetworkName string
+		for _, registration := range previousRegistrations {
+			if registration.Application == beta.Name {
+				retainedNetworkKey, retainedNetworkName = registration.NetworkKey, registration.Network
+			}
+		}
+		if retainedNetworkKey == "" || retainedNetworkName == "" {
+			t.Fatal("fixture did not establish retained network identity")
 		}
 		config, err := os.ReadFile(filesBefore.Config)
 		if err != nil {
@@ -698,10 +720,19 @@ func TestPrometheusTLSAccessBoundaryAdminRequest(t *testing.T) {
 		}
 		// The provider itself reports a later successful configuration
 		// reload when ordinary unregister restores the managed config.
-		waitPrometheusReloadAfter(t, ctx, consumer, endpoint, beforeReload)
+		retainedRegistrations, err := readRegistrations(filesBefore.Registrations)
+		if err != nil || len(retainedRegistrations) != 1 || retainedRegistrations[0].Application != beta.Name {
+			t.Fatalf("ordinary unregister failed to retain only the sibling: %v / %v", retainedRegistrations, err)
+		}
+		if retainedRegistrations[0].NetworkKey != retainedNetworkKey || retainedRegistrations[0].Network != retainedNetworkName {
+			t.Fatal("ordinary unregister reindexed the retained consumer network")
+		}
+		t.Logf("retained consumer network preserved Compose key %s", retainedNetworkKey)
+
 		if restored, err := os.ReadFile(filesBefore.Config); err != nil || strings.Contains(string(restored), "  scrape_interval: 7s\n") {
 			t.Fatal("ordinary unregister did not restore the managed config")
 		}
+		waitPrometheusReloadAfter(t, ctx, consumer, endpoint, beforeReload)
 
 		retained, err := consumer.Get(endpoint + "/api/v1/query?query=up")
 		if err != nil {
