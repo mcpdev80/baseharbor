@@ -154,10 +154,13 @@ func TestOTelHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	if err := driver.Verify(ctx, resource, binding); err != nil {
 		t.Fatalf("post-rotation authenticated export failed: %v", err)
 	}
-	endpoint, err := ProviderEndpoint(files)
+	// For the retired material rejection test, we need to use the same endpoint
+	// that the driver uses. Get the endpoint from the driver's instance.
+	instance, err := driver.realization.Existing(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	endpoint := instance.HostEndpoint
 	assertOTelRetiredMaterialRejected(t, ctx, accessPolicy, endpoint, newMaterial, oldCA, nil, nil, "retired CA")
 	assertOTelRetiredMaterialRejected(t, ctx, accessPolicy, endpoint, newMaterial, nil, oldClientCert, oldClientKey, "retired client certificate")
 }
