@@ -31,6 +31,38 @@ BASEHARBOR_API_LISTEN_ADDR
 
 Geheime Datenbank-URLs müssen durch die Laufzeitumgebung oder eine andere vertrauenswürdige Prozessgrenze injiziert werden und dürfen nicht zur Quellkontrolle verpflichtet werden.
 
+### Server-interne HTTP-Budgets
+
+Der zugrunde liegende `http.Server` wendet diese festen Zeitlimits auf alle Verbindungen an (sowohl den Haupt-Control-Plane-Listener als auch den Runtime-Dokumentations-Listener):
+
+- `ReadHeaderTimeout`: 5 Sekunden – Zeit zum Lesen der anforderungsheader
+- `ReadTimeout`: 30 Sekunden – Zeit zum Lesen der gesamten anforderung (einschließlich text)
+- `WriteTimeout`: 30 Sekunden – Zeit zum Schreiben der antwort
+- `IdleTimeout`: 60 Sekunden – Zeit zum Warten auf die nächste anfrage auf einer keep-alive-verbindung
+
+Diese serverinternen Budgets gelten für alle Anfragen, bevor die Sicherheitskette läuft:
+
+- **Header-Lese-Phase:** `ReadHeaderTimeout: 5 seconds` gilt für jede eingehende Anfrage. Eine Anfrage, die dieses Zeitlimit überschreitet, wird vom HTTP-Server selbst beendet, bevor die Authentifizierung startet.
+- **Body-Lese- und Antwort-Schreib-Phasen:** Während der Handler-Ausführung gelten die serverinternen `ReadTimeout` (30 Sekunden) und `WriteTimeout` (30 Sekunden) direkt für den geschützten Handler. Diese Server-Timeouts greifen während der Handler-Ausführung.
+- **Idle-Verbindungs-Timeout:** `IdleTimeout: 60 seconds` gilt für Keep-Alive-Verbindungen zwischen Anfragen.
+
+MCP (model context protocol)-transport bleibt nur stdio; er unterliegt weder diesen HTTP-server-budgets.
+
+### Endpunktspezifische Body-Limits
+
+Einzelne API-Handler wendet `http.MaxBytesReader` an, um endpunktspezifische Anforderungs-Größenlimits durchzusetzen. Beispielsweise verwendet die Applikations-Secret-API `(1<<20)+(64<<10)` (1 MiB + 64 KiB) für dynamische Secret-Operationen und `64<<10` (64 KiB) für statische Secret-Operationen. Diese Limits werden durchgesetzt, wenn der Handler den Anforderungstext liest, nach Abschluss der Authentifizierung.
+
+Handler-spezifische Limits bleiben für ihre eigenen Endpunkte maßgeblich; sie werden durch server-interne Budgets niemals geschwächt. Die beiden Grenzen wirken unabhängig und werden nie gegeneinander verglichen: Das server-interne `ReadTimeout` (30 Sekunden) ist ein Zeitbudget für die gesamte anforderung, während das endpunktspezifische `http.MaxBytesReader`-Limit eine Größengrenze für den anforderungstext ist. Ein Endpunkt wird von derjenigen Grenze begrenzt, die für die jeweilige anfrage zuerst eintrifft, nicht von der strengeren der beiden. `ReadHeaderTimeout` begrenzt ausschließlich die Header-Lese-Phase und endet damit, dass der Server die Verbindung schließt, bevor der Handler läuft; es ist ein eigenes Budget getrennt von der endpunktspezifischen Byte-Grenze.
+
+### Probe-Endpunkte
+
+`GET /healthz` und `GET /readyz` sind Prozesslebendigkeits- und Abhängigkeitsbereitschafts-Probes, die auf demselben Control-Plane-Mux registriert sind:
+
+- `GET /healthz` gibt `{"status":"ok"}` zurück und legt keine Konfigurations- oder Abhängigkeitsdetails offen.
+- `GET /readyz` prüft Abhängigkeiten (Datenbank, OpenBao, Runtime-Executor) und gibt bei Fehlschlag HTTP 503 mit dem Namen der betroffenen Abhängigkeit zurück (z. B. `"dependency": "database"`) und, wenn konfiguriert, optionale Build-Metadaten (`"version"` und `"commit"`).
+
+Diese Probes durchlaufen die Bearer-Token- oder OIDC-Middleware nicht, die `/api/...`-Endpunkte schützt. In gebundener Runtime werden sie weiterhin über die TLS-Konfiguration des Haupt-Listeners erreicht; dadurch gilt Client-Zertifikatsprüfung an der Transportschicht weiter. Die Probes lassen nur ihre eigene zusätzliche HTTP-Bearer-Prüfung weg. Beide Probes unterliegen weiterhin den serverinternen HTTP-Timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`).
+
 ## HTTP-Grenzen
 
 Die Laufzeit entlarvt:
@@ -40,7 +72,7 @@ GET /healthz
 /api/v1/...
 ```
 
-`/healthz` ist ein nicht authentifizierter Endpunkt für die Prozesslebendigkeit und legt keine Konfigurations- oder Abhängigkeitsdetails offen.
+`/healthz` ist ein Endpunkt für die Prozesslebendigkeit auf dem Control-Plane-Listener und legt keine Konfigurations- oder Abhängigkeitsdetails offen.
 
 Jede `/api/` Anfrage geht durch die obligatorische Sicherheitskette:
 
