@@ -371,14 +371,9 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		},
 	}
 
-	createBody, err := json.Marshal(createUser)
-	if err != nil {
-		t.Fatalf("login abuse recovery proof: failed to marshal test user: %v", err)
-	}
-
 	createPath := "/admin/realms/" + url.PathEscape(realmName) + "/users"
 	admin := getAdminClient(t, ctx, driver)
-	status, body, err := admin.do(ctx, http.MethodPost, createPath, createBody)
+	status, body, err := admin.do(ctx, http.MethodPost, createPath, createUser)
 	if err != nil {
 		t.Fatalf("login abuse recovery proof: failed to create test user: %v", err)
 	}
@@ -586,13 +581,8 @@ func assertKeycloakForeignTenantBoundary(t *testing.T, ctx context.Context, driv
 		},
 	}
 
-	realmBody, err := json.Marshal(foreignRealm)
-	if err != nil {
-		t.Fatalf("foreign tenant boundary proof: failed to marshal foreign realm: %v", err)
-	}
-
 	admin := getAdminClient(t, ctx, driver)
-	status, body, err := admin.do(ctx, http.MethodPost, "/admin/realms", realmBody)
+	status, body, err := admin.do(ctx, http.MethodPost, "/admin/realms", foreignRealm)
 	if err != nil {
 		t.Fatalf("foreign tenant boundary proof: failed to create foreign realm: %v", err)
 	}
@@ -616,12 +606,7 @@ func assertKeycloakForeignTenantBoundary(t *testing.T, ctx context.Context, driv
 		},
 	}
 
-	userBody, err := json.Marshal(foreignUser)
-	if err != nil {
-		t.Fatalf("foreign tenant boundary proof: failed to marshal foreign user: %v", err)
-	}
-
-	status, body, err = admin.do(ctx, http.MethodPost, "/admin/realms/"+url.PathEscape(foreignRealmName)+"/users", userBody)
+	status, body, err = admin.do(ctx, http.MethodPost, "/admin/realms/"+url.PathEscape(foreignRealmName)+"/users", foreignUser)
 	if err != nil {
 		t.Fatalf("foreign tenant boundary proof: failed to create foreign user: %v", err)
 	}
