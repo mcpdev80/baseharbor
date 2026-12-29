@@ -1230,10 +1230,19 @@ func main() {
 			fmt.Fprintf(w, "%d", active.Load())
 		case "/sat-marker":
 			// Persistent arrival marker for the 65th request in the saturation test.
-			// Sets the marker to 1 when this endpoint is reached, proving the request
-			// arrived at upstream even if the connection cap was not enforced.
-			satMarker.Store(int64(1))
-			fmt.Fprint(w, "sat-marker-set")
+			// GET reads the current state; POST is the only write path that sets
+			// the marker to 1, proving the request arrived at upstream.
+			if r.Method == http.MethodPost {
+				satMarker.Store(int64(1))
+				fmt.Fprint(w, "sat-marker-set")
+				return
+			}
+			// GET: read the current state
+			if v := satMarker.Load(); v != nil {
+				fmt.Fprintf(w, "%d", v.(int64))
+			} else {
+				fmt.Fprint(w, "0")
+			}
 		case "/release-one":
 			select {
 			case releaseOne <- struct{}{}:
@@ -1549,12 +1558,19 @@ networks:
 		t.Fatalf("upstream confirmed only %d/%d active holders through the real gateway", active, maxConns)
 	}
 
-	// Launch the 65th request using /sat-marker which sets a persistent marker
-	// when it reaches upstream. This proves arrival even if the connection cap
-	// was not enforced.
+	// Launch the 65th request using POST /sat-marker which is the only write path.
+	// This sets a persistent marker when it reaches upstream, proving arrival even
+	// if the connection cap was not enforced. Use a bounded request context.
 	extraDone := make(chan error, 1)
 	go func() {
-		resp, err := satClient.Get(gatewayURL + "sat-marker")
+		extraCtx, extraCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer extraCancel()
+		req, err := http.NewRequestWithContext(extraCtx, http.MethodPost, gatewayURL+"sat-marker", http.NoBody)
+		if err != nil {
+			extraDone <- fmt.Errorf("build 65th request: %w", err)
+			return
+		}
+		resp, err := satClient.Do(req)
 		if err != nil {
 			extraDone <- err
 			return
@@ -1589,16 +1605,22 @@ networks:
 		// The endpoint should be reachable, so a transport error indicates a problem.
 		t.Fatalf("failed to check saturation marker state: %v", markerErr)
 	}
-	_ = markerOutput // We only care that the request succeeded, not the response body
+	// GET /sat-marker now returns the current state as "0" (unset) or "1" (arrived).
+	// Before releasing any holder, the marker must still be 0.
+	if strings.TrimSpace(string(markerOutput)) != "0" {
+		t.Fatalf("capacity proof failed: marker = %q, want 0 before release", strings.TrimSpace(string(markerOutput)))
+	}
 
-	// Verify the extraDone channel is still pending (request has not completed).
+	// Wait for a bounded observation window to ensure the 65th request has not
+	// completed prematurely. This is a blocking select without default: we wait
+	// until either the request completes (failure) or the observation window ends
+	// (success, meaning the request is still blocked at the gateway).
+	observationWindow := 200 * time.Millisecond
 	select {
 	case err := <-extraDone:
-		t.Fatalf("65th request completed before slot release: %v", err)
-	case <-time.After(100 * time.Millisecond):
-		// Expected: request is still blocked
-	default:
-		// Also expected: channel is empty
+		t.Fatalf("capacity proof failed: 65th request completed before slot release: %v", err)
+	case <-time.After(observationWindow):
+		// Expected: request is still blocked at the gateway after the window
 	}
 
 	releaseCtx, releaseCancel := context.WithTimeout(fixtureCtx, 5*time.Second)
@@ -1617,14 +1639,15 @@ networks:
 	//  3. This proves the connection cap was enforced: the request waited until a slot was released
 	postReleaseMarkerCtx, postReleaseMarkerCancel := context.WithTimeout(fixtureCtx, 3*time.Second)
 	defer postReleaseMarkerCancel()
-	_, postReleaseMarkerErr := cli.run(postReleaseMarkerCtx, "exec", upstreamContainer, "wget", "-q", "-O", "-", "http://127.0.0.1:9443/sat-marker")
+	postReleaseMarkerOutput, postReleaseMarkerErr := cli.run(postReleaseMarkerCtx, "exec", upstreamContainer, "wget", "-q", "-O", "-", "http://127.0.0.1:9443/sat-marker")
 	postReleaseMarkerCancel()
 	if postReleaseMarkerErr != nil {
 		t.Fatalf("failed to check saturation marker after release: %v", postReleaseMarkerErr)
 	}
-	// Note: We can't directly inspect the atomic.Value from the test, but the fact that
-	// the 65th request completed (extraDone succeeded) after release, combined with the
-	// pre-release marker check showing it was blocked, proves the cap was enforced.
+	// After the 65th request completed, marker must be 1.
+	if strings.TrimSpace(string(postReleaseMarkerOutput)) != "1" {
+		t.Fatalf("capacity proof failed: marker = %q after release, want 1", strings.TrimSpace(string(postReleaseMarkerOutput)))
+	}
 
 	holderWG.Wait()
 	close(holderErrors)
