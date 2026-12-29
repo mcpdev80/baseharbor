@@ -225,63 +225,214 @@ func (d *Driver) RotatePKI(ctx context.Context) error {
 	if d.runtime == nil || d.issuer == nil {
 		return errors.New("managed OTLP PKI rotation requires runtime and issuer")
 	}
-	reconcile := func() (ProviderFiles, error) {
-		files, err := d.ensureProviderFiles(ctx)
-		if err != nil {
-			return ProviderFiles{}, err
-		}
-		if err := d.runtime.ConfigProject(ctx, files.Project, files.Compose, files.Env); err != nil {
-			return ProviderFiles{}, err
-		}
-		// Bring down existing containers so the next UpProject starts fresh
-		// containers with the updated PKI material. Without this, running
-		// containers keep their old server certificates and the TLS handshake
-		// fails after the CA rotates.
-		if err := d.runtime.DownProject(ctx, files.Project, files.Compose, files.Env); err != nil {
-			return ProviderFiles{}, err
-		}
-		if err := d.runtime.UpProject(ctx, files.Project, files.Compose, files.Env); err != nil {
-			return ProviderFiles{}, err
-		}
-		endpoint, err := providerEndpoint(files)
-		if err != nil {
-			return ProviderFiles{}, err
-		}
-		client, err := managedOTLPHTTPClient(d.app.Environment, files)
-		if err != nil {
-			return ProviderFiles{}, err
-		}
-		verifyCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-		defer cancel()
-		if err := waitOTLP(verifyCtx, client, endpoint); err != nil {
-			return ProviderFiles{}, fmt.Errorf("verify OTLP after PKI reconcile: %w", err)
-		}
-		d.client = client
-		return files, nil
+
+	// Resolve the member count to decide the rotation strategy.
+	files, err := d.existingProviderFiles()
+	if err != nil {
+		return fmt.Errorf("resolve current OTLP provider files: %w", err)
+	}
+	members, err := providertopology.ResolveMembers(files.Compose, ProviderService, 2)
+	if err != nil {
+		return fmt.Errorf("resolve member count for rotation strategy: %w", err)
 	}
 
-	files, err := reconcile()
+	// Phase 1: Ensure the new PKI material exists on disk (without restarting
+	// containers). This is the overlap phase where the new CA is prepared.
+	newFiles, err := d.ensureProviderFiles(ctx)
 	if err != nil {
-		return fmt.Errorf("reconcile replacement OTLP PKI with overlap: %w", err)
+		return fmt.Errorf("ensure replacement OTLP PKI material: %w", err)
 	}
-	// HA mode creates two managed identities: the member tree and the gateway
-	// tree. Both must retire after successful verification to complete rotation.
+
+	// Validate the new compose configuration.
+	if err := d.runtime.ConfigProject(ctx, newFiles.Project, newFiles.Compose, newFiles.Env); err != nil {
+		return fmt.Errorf("validate rotated OTLP configuration: %w", err)
+	}
+
+	if members > 1 {
+		// HA mode: restart members and gateway in a staggered fashion to preserve
+		// ingress. The gateway stays up and routes to surviving members while each
+		// member is restarted one at a time with the new PKI material.
+		if err := d.rotateHAPKI(ctx, newFiles, members); err != nil {
+			return fmt.Errorf("rotate HA OTLP PKI: %w", err)
+		}
+	} else {
+		// Single-member: the collector has reload_interval: 30s for client CA
+		// trust, but the server certificate/key are loaded at startup. A single
+		// restart is acceptable since there is no HA ingress to preserve.
+		if err := d.runtime.ConfigProject(ctx, newFiles.Project, newFiles.Compose, newFiles.Env); err != nil {
+			return fmt.Errorf("validate single-member OTLP configuration: %w", err)
+		}
+		if err := d.runtime.DownProject(ctx, newFiles.Project, newFiles.Compose, newFiles.Env); err != nil {
+			return fmt.Errorf("stop single-member OTLP collector: %w", err)
+		}
+		if err := d.runtime.UpProject(ctx, newFiles.Project, newFiles.Compose, newFiles.Env); err != nil {
+			return fmt.Errorf("restart single-member OTLP collector: %w", err)
+		}
+	}
+
+	// Verify the new identity works before retiring the old CA.
+	verifyEndpoint, err := providerEndpoint(newFiles)
+	if err != nil {
+		return fmt.Errorf("resolve OTLP endpoint after rotation: %w", err)
+	}
+	client, err := managedOTLPHTTPClient(d.app.Environment, newFiles)
+	if err != nil {
+		return fmt.Errorf("build client for rotated identity: %w", err)
+	}
+	verifyCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	if err := waitOTLP(verifyCtx, client, verifyEndpoint); err != nil {
+		return fmt.Errorf("verify OTLP with new identity before retirement: %w", err)
+	}
+	d.client = client
+
+	// Phase 2: Retire the old CAs now that the new identity is verified.
 	memberPolicy, err := managedOTLSPolicy(d.app.Environment)
 	if err != nil {
 		return err
 	}
-	if err := serviceaccess.RetireTLSOverlap(ctx, d.issuer, memberPolicy, managedOTLPPKIDir(files.Dir)); err != nil {
+	if err := serviceaccess.RetireTLSOverlap(ctx, d.issuer, memberPolicy, managedOTLPPKIDir(newFiles.Dir)); err != nil {
 		return fmt.Errorf("retire previous OTLP members CA: %w", err)
 	}
-	// The gateway reconciles under its own state tree with the same policy but
-	// different server name. Retire it as well so both old CAs are removed.
 	gatewayPolicy := memberPolicy
 	gatewayPolicy.ServerName = ManagedOTLSServerName
-	if err := serviceaccess.RetireTLSOverlap(ctx, d.issuer, gatewayPolicy, managedOTLPGatewayPKIDir(files.Dir)); err != nil {
+	if err := serviceaccess.RetireTLSOverlap(ctx, d.issuer, gatewayPolicy, managedOTLPGatewayPKIDir(newFiles.Dir)); err != nil {
 		return fmt.Errorf("retire previous OTLP gateway CA: %w", err)
 	}
-	if _, err := reconcile(); err != nil {
-		return fmt.Errorf("reconcile OTLP after CA retirement: %w", err)
+
+	// Phase 3: After retirement, ensure containers pick up the retired state.
+	// For HA, restart members again (gateway stays up). For single-member,
+	// the collector's reload_interval handles the CA trust update.
+	if members > 1 {
+		if err := d.finalizeHARotation(ctx, newFiles); err != nil {
+			return fmt.Errorf("finalize HA OTLP rotation: %w", err)
+		}
+	}
+
+	// Final verification after retirement.
+	finalCtx, finalCancel := context.WithTimeout(ctx, 45*time.Second)
+	defer finalCancel()
+	if err := waitOTLP(finalCtx, client, verifyEndpoint); err != nil {
+		return fmt.Errorf("verify OTLP after CA retirement: %w", err)
+	}
+
+	return nil
+}
+
+// rotateHAPKI restarts HA members in a staggered fashion while keeping the
+// gateway and at least one member available. Each member is stopped, its PKI
+// material is already on disk from ensureProviderFiles, and it is restarted.
+// The gateway continues routing to surviving members throughout.
+func (d *Driver) rotateHAPKI(ctx context.Context, files ProviderFiles, members int) error {
+	memberNames := providertopology.Names(ProviderService, members)
+	environment := map[string]string{}
+	if data, err := os.ReadFile(files.Env); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+				environment[strings.TrimSpace(key)] = strings.TrimSpace(value)
+			}
+		}
+	}
+
+	// Stop and restart each member individually. The gateway stays up and
+	// routes to whichever members are still running.
+	for _, name := range memberNames {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		// Stop this member.
+		if err := d.stopProjectService(ctx, files, environment, name); err != nil {
+			return fmt.Errorf("stop member %s during rotation: %w", name, err)
+		}
+		// Start this member with the new PKI material.
+		if err := d.startProjectService(ctx, files, environment, name); err != nil {
+			return fmt.Errorf("start member %s during rotation: %w", name, err)
+		}
+		// Brief pause to let the member become ready before restarting the next.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+
+	// Restart the gateway to pick up any changes to its upstream trust.
+	if err := d.stopProjectService(ctx, files, environment, "otel-collector-access"); err != nil {
+		return fmt.Errorf("stop gateway during rotation: %w", err)
+	}
+	if err := d.startProjectService(ctx, files, environment, "otel-collector-access"); err != nil {
+		return fmt.Errorf("start gateway during rotation: %w", err)
+	}
+
+	return nil
+}
+
+// finalizeHARotation restarts members after CA retirement to ensure they
+// pick up the updated trust state. The gateway is left running.
+func (d *Driver) finalizeHARotation(ctx context.Context, files ProviderFiles) error {
+	members, err := providertopology.ResolveMembers(files.Compose, ProviderService, 2)
+	if err != nil {
+		return err
+	}
+	if members <= 1 {
+		return nil // No HA to finalize.
+	}
+
+	memberNames := providertopology.Names(ProviderService, members)
+	environment := map[string]string{}
+	if data, err := os.ReadFile(files.Env); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+				environment[strings.TrimSpace(key)] = strings.TrimSpace(value)
+			}
+		}
+	}
+
+	for _, name := range memberNames {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		if err := d.stopProjectService(ctx, files, environment, name); err != nil {
+			return fmt.Errorf("stop member %s after retirement: %w", name, err)
+		}
+		if err := d.startProjectService(ctx, files, environment, name); err != nil {
+			return fmt.Errorf("start member %s after retirement: %w", name, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
 	}
 	return nil
+}
+
+// stopProjectService stops a single Compose service within the project.
+// It requires the runtime to support selected service operations.
+type selectedServiceStopper interface {
+	StopProjectFilesSelected(ctx context.Context, project, workdir string, environment map[string]string, services []string, composeFiles ...string) error
+}
+
+type selectedServiceStarter interface {
+	UpProjectFilesSelected(ctx context.Context, project, workdir string, environment map[string]string, services []string, composeFiles ...string) error
+}
+
+func (d *Driver) stopProjectService(ctx context.Context, files ProviderFiles, environment map[string]string, service string) error {
+	if stopper, ok := d.runtime.(selectedServiceStopper); ok {
+		return stopper.StopProjectFilesSelected(ctx, files.Project, files.Dir, environment, []string{service}, files.Compose)
+	}
+	// Fallback: if the runtime does not support selected operations, we cannot
+	// do a staggered rotation. This should not happen in production.
+	return fmt.Errorf("runtime does not support selected service stop for staggered rotation")
+}
+
+func (d *Driver) startProjectService(ctx context.Context, files ProviderFiles, environment map[string]string, service string) error {
+	if starter, ok := d.runtime.(selectedServiceStarter); ok {
+		return starter.UpProjectFilesSelected(ctx, files.Project, files.Dir, environment, []string{service}, files.Compose)
+	}
+	return fmt.Errorf("runtime does not support selected service start for staggered rotation")
 }

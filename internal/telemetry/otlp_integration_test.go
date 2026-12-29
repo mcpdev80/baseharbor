@@ -115,17 +115,6 @@ func TestManagedCollectorRealOTLPExport(t *testing.T) {
 		// Create a valid but unrelated CA certificate (not the one the Collector uses).
 		// This tests that the client rejects a server certificate signed by an unknown CA.
 		wrongIssuer := serviceissuer.New(t)
-		wrongCAPath := filepath.Join(t.TempDir(), "wrong-ca.pem")
-
-		// Export the test CA's certificate as PEM.
-		wrongIssuerCert := wrongIssuer.CertificateFor(t, "wrong-issuer", []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")})
-		wrongCAPEM := pem.EncodeToMemory(&pem.Block{
-			Type:  "CERTIFICATE",
-			Bytes: wrongIssuerCert.Certificate[0],
-		})
-		if err := os.WriteFile(wrongCAPath, wrongCAPEM, 0o600); err != nil {
-			t.Fatal(err)
-		}
 
 		// Attempt to connect with the wrong CA but WITH valid client identity.
 		// The server should reject because the client presents a certificate signed
@@ -147,11 +136,12 @@ func TestManagedCollectorRealOTLPExport(t *testing.T) {
 			t.Fatal("trust bundle contains no certificates")
 		}
 
-		// Create a client certificate signed by the WRONG CA.
+		// Create a client certificate signed by the WRONG CA with proper clientAuth usage.
+		// Use empty DNSNames and empty IPs to get ClientAuth (not ServerAuth).
 		clientCertPath := filepath.Join(t.TempDir(), "client.pem")
 		clientKeyPath := filepath.Join(t.TempDir(), "client-key.pem")
 
-		clientCert := wrongIssuer.CertificateFor(t, "wrong-client", []string{}, []net.IP{})
+		clientCert := wrongIssuer.CertificateFor(t, "wrong-client", []string{}, nil)
 		clientCertPEM := pem.EncodeToMemory(&pem.Block{
 			Type:  "CERTIFICATE",
 			Bytes: clientCert.Certificate[0],
@@ -215,6 +205,170 @@ func TestManagedCollectorRealOTLPExport(t *testing.T) {
 		}
 		// Expected: TLS handshake failure due to untrusted client certificate.
 		t.Logf("connection rejected with error: %v", err)
+	})
+
+	// Negative test: reject wrong server CA (client trusts wrong CA, server presents real CA).
+	// This verifies the client side rejects a server whose identity is not trusted.
+	t.Run("rejects_wrong_server_CA", func(t *testing.T) {
+		wrongIssuer := serviceissuer.New(t)
+
+		endpoint, err := ProviderEndpoint(providerFiles)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Build a client that trusts the WRONG CA but has valid client identity from the real issuer.
+		runtimeDir := managedOTLPServiceAccessDir(providerFiles.Dir) + "/runtime"
+
+		// The client trusts the WRONG CA (not the real one the server uses).
+		wrongRoots := x509.NewCertPool()
+		// Get the wrong CA's certificate bytes.
+		wrongIssuerCert := wrongIssuer.CertificateFor(t, "wrong-ca", []string{}, nil)
+		if !wrongRoots.AppendCertsFromPEM(wrongIssuerCert.Certificate[0]) {
+			t.Fatal("could not add wrong CA to trust pool")
+		}
+
+		// Use the REAL client certificate (from the real issuer) - this is valid for the server.
+		clientCertPath := filepath.Join(runtimeDir, "client-cert.pem")
+		clientKeyPath := filepath.Join(runtimeDir, "client-key.pem")
+
+		tlsConfig := &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    wrongRoots, // Trusts WRONG CA, not the real one.
+			ServerName: ManagedOTLSServerName,
+		}
+
+		cert, err := tls.LoadX509KeyPair(clientCertPath, clientKeyPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tlsConfig.Certificates = []tls.Certificate{cert}
+
+		u := strings.TrimPrefix(endpoint, "https://")
+		host, port, err := net.SplitHostPort(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		transport := &http.Transport{
+			TLSClientConfig: tlsConfig,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				dialer := &net.Dialer{Timeout: 5 * time.Second}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
+			},
+		}
+
+		client := &http.Client{
+			Transport: transport,
+			Timeout:   10 * time.Second,
+		}
+
+		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/v1/traces", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-protobuf")
+
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			t.Fatal("connection with wrong server CA should be rejected")
+		}
+		t.Logf("connection rejected with error: %v", err)
+	})
+
+	// Negative test: reject unauthorized producer with valid client identity from foreign issuer.
+	// The client has proper ClientAuth identity but from a different issuer than the server trusts.
+	// The server has correct trust (real CA), so server-side verification would pass,
+	// but the client's certificate is not authorized by the server's CA.
+	t.Run("rejects_unauthorized_producer", func(t *testing.T) {
+		foreignIssuer := serviceissuer.New(t)
+
+		endpoint, err := ProviderEndpoint(providerFiles)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// The client trusts the REAL CA (so server verification passes).
+		runtimeDir := managedOTLPServiceAccessDir(providerFiles.Dir) + "/runtime"
+		realCAPath := filepath.Join(runtimeDir, "ca.pem")
+		realCAPEM, err := os.ReadFile(realCAPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		realRoots := x509.NewCertPool()
+		if !realRoots.AppendCertsFromPEM(realCAPEM) {
+			t.Fatal("could not add real CA to trust pool")
+		}
+
+		// But the client presents a certificate from a FOREIGN issuer (not authorized by server's CA).
+		// Use empty DNSNames/IPs to get ClientAuth usage.
+		foreignClientCert := foreignIssuer.CertificateFor(t, "foreign-producer", []string{}, nil)
+		clientCertPath := filepath.Join(t.TempDir(), "foreign-client.pem")
+		clientKeyPath := filepath.Join(t.TempDir(), "foreign-client-key.pem")
+
+		clientCertPEM := pem.EncodeToMemory(&pem.Block{
+			Type:  "CERTIFICATE",
+			Bytes: foreignClientCert.Certificate[0],
+		})
+		clientKeyPEM := pem.EncodeToMemory(&pem.Block{
+			Type:  "PRIVATE KEY",
+			Bytes: mustMarshalPKCS8PrivateKey(t, foreignClientCert.PrivateKey),
+		})
+		if err := os.WriteFile(clientCertPath, clientCertPEM, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(clientKeyPath, clientKeyPEM, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		tlsConfig := &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    realRoots, // Trusts real CA - server verification will pass.
+			ServerName: ManagedOTLSServerName,
+		}
+
+		cert, err := tls.LoadX509KeyPair(clientCertPath, clientKeyPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tlsConfig.Certificates = []tls.Certificate{cert}
+
+		u := strings.TrimPrefix(endpoint, "https://")
+		host, port, err := net.SplitHostPort(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		transport := &http.Transport{
+			TLSClientConfig: tlsConfig,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				dialer := &net.Dialer{Timeout: 5 * time.Second}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
+			},
+		}
+
+		client := &http.Client{
+			Transport: transport,
+			Timeout:   10 * time.Second,
+		}
+
+		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/v1/traces", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-protobuf")
+
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			t.Fatal("unauthorized producer with foreign issuer should be rejected")
+		}
+		t.Logf("unauthorized producer rejected with error: %v", err)
 	})
 
 	// This verifies that the Collector's mTLS enforcement requires a client certificate,

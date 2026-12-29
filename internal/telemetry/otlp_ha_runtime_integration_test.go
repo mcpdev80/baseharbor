@@ -1,7 +1,9 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -104,15 +106,58 @@ func TestOTelHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	oldClientCert := mustReadOTelPKIFile(t, oldMaterial.ClientCertificate)
 	oldClientKey := mustReadOTelPKIFile(t, oldMaterial.ClientKey)
 
-	issuer.Rotate(t)
-	if err := driver.RotatePKI(ctx); err != nil {
-		t.Fatalf("rotate OTel PKI: %v", err)
-	}
-	waitOTelHAReady(t, ctx, driver, resource, binding)
-
-	newMaterial, err := serviceaccess.ExistingTLSMaterial(accessPolicy, accessDir)
+	// Verify authenticated export works BEFORE rotation with the current identity.
+	preRotationEndpoint, err := ProviderEndpoint(files)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := verifyAuthenticatedOTLPExport(ctx, preRotationEndpoint, oldMaterial, accessPolicy); err != nil {
+		t.Fatalf("pre-rotation authenticated export failed: %v", err)
+	}
+
+	// Start monitoring for successful exports during rotation in a background goroutine.
+	// We'll check that exports succeed at various points during the rotation process.
+	rotationDone := make(chan error, 1)
+	go func() {
+		// Perform the rotation.
+		if err := driver.RotatePKI(ctx); err != nil {
+			rotationDone <- fmt.Errorf("rotate OTel PKI: %w", err)
+			return
+		}
+		rotationDone <- nil
+	}()
+
+	// While rotation is in progress, verify that authenticated exports still work.
+	// The gateway should remain available and route to surviving members.
+	time.Sleep(1 * time.Second) // Give rotation time to start.
+	newMaterial, err := serviceaccess.ExistingTLSMaterial(accessPolicy, accessDir)
+	if err != nil {
+		t.Fatalf("load new material during rotation: %v", err)
+	}
+	if err := verifyAuthenticatedOTLPExport(ctx, preRotationEndpoint, newMaterial, accessPolicy); err != nil {
+		t.Fatalf("authenticated export during rotation failed: %v", err)
+	}
+
+	// Wait for rotation to complete.
+	if err := <-rotationDone; err != nil {
+		t.Fatal(err)
+	}
+
+	waitOTelHAReady(t, ctx, driver, resource, binding)
+
+	// Verify the new identity is in place and differs from the old one.
+	newMaterial, err = serviceaccess.ExistingTLSMaterial(accessPolicy, accessDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify authenticated export works AFTER rotation with the NEW identity.
+	postRotationEndpoint, err := ProviderEndpoint(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyAuthenticatedOTLPExport(ctx, postRotationEndpoint, newMaterial, accessPolicy); err != nil {
+		t.Fatalf("post-rotation authenticated export failed: %v", err)
 	}
 	endpoint, err := ProviderEndpoint(files)
 	if err != nil {
@@ -202,4 +247,37 @@ func readProviderEnvForHATest(t *testing.T, path string) map[string]string {
 		values[strings.TrimSpace(key)] = strings.TrimSpace(value)
 	}
 	return values
+}
+
+// verifyAuthenticatedOTLPExport performs an actual authenticated OTLP export
+// using the provided TLS material and policy. This proves that the identity
+// can successfully complete a TLS handshake and send data to the endpoint.
+func verifyAuthenticatedOTLPExport(ctx context.Context, endpoint string, material serviceaccess.TLSMaterial, policy serviceaccess.Policy) error {
+	client, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
+	if err != nil {
+		return fmt.Errorf("build authenticated client: %w", err)
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	// Send a minimal OTLP protobuf payload.
+	payload := []byte{0x0a, 0x02, 0x10, 0x01} // Minimal valid protobuf.
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/v1/traces", bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-protobuf")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("export failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+	}
+
+	return nil
 }
