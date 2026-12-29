@@ -4,10 +4,18 @@
     {
       "id": "ci/minimal-runtime-smoke-executor",
       "runtime": "workflow_job",
-      "paths": ["scripts/ci-pr-runtime-smoke.sh"],
+      "paths": [
+        "scripts/ci-pr-runtime-smoke.sh"
+      ],
       "checks": [
-        {"kind": "workflow_job", "target": "candidate_docker_runtime_smoke"},
-        {"kind": "workflow_job", "target": "candidate_podman_runtime_smoke"}
+        {
+          "kind": "workflow_job",
+          "target": "candidate_docker_runtime_smoke"
+        },
+        {
+          "kind": "workflow_job",
+          "target": "candidate_podman_runtime_smoke"
+        }
       ]
     },
     {
@@ -136,6 +144,38 @@
         {
           "kind": "workflow_job",
           "target": "candidate_connector_transport_test"
+        }
+      ]
+    },
+    {
+      "id": "identity/keycloak-single-postgres-entrypoint",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/identityprovider/keycloak_single_security_test.go",
+        "internal/identityprovider/keycloak_lifecycle_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_keycloak_native_docker"
+        }
+      ]
+    },
+    {
+      "id": "identity/keycloak-native-tls-acceptance",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/identityprovider/keycloak_single_native_ci_test.go",
+        "internal/identityprovider/keycloak_ha_runtime_integration_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_keycloak_native_docker"
+        },
+        {
+          "kind": "workflow_job",
+          "target": "candidate_keycloak_native_podman"
         }
       ]
     }
