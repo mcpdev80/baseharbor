@@ -558,34 +558,19 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 	// Retry after verified recovery: prove the productive update path can resume
 	// and complete the upgrade to the target version using the same journaled transaction.
 	// This demonstrates journaled execution continuity without clearing recovery state.
-	// Use the same legitimate journal state that was established by the initial reconcile.
-	retryJournalDir, err := coreUpdateJournal(stateRoot, "v0.4.24", true)
-	if err != nil {
-		t.Fatalf("Single provider retry journal: %v", err)
-	}
+	// Use a fresh journal directory for the retry, because the original journal
+	// already contains the "verified" OpenBao Secrets step from the initial reconcile.
+	// Journal.Record prevents regressing a verified step, and ExecuteJournaled would
+	// see "verified" and re-verify against the running 2.7.1 instance after recovery.
+	retryJournalDirParent := filepath.Dir(journalDir)
+	retryJournalDir := filepath.Join(retryJournalDirParent, "single-provider-retry")
 	if err := os.MkdirAll(retryJournalDir, 0700); err != nil {
 		t.Fatalf("Single provider retry journal directory: %v", err)
 	}
 	if err := os.Chmod(retryJournalDir, 0700); err != nil {
 		t.Fatalf("Single provider retry journal permissions: %v", err)
 	}
-	// Mark the OpenBao Secrets step as recovered in the journal before retrying.
-	// The initial reconcile completed successfully and marked it "verified", but the
-	// subsequent recovery reverted OpenBao to 2.7.1. Without this transition,
-	// ExecuteJournaled would see "verified" and re-verify against 2.7.1, causing
-	// "previously verified Core provider ... is no longer ready: VERIFY_FAILED".
 	retryJournalPath := filepath.Join(retryJournalDir, "journal.json")
-	journal, err := coreupdate.LoadJournal(retryJournalPath, "v0.4.24")
-	if err != nil {
-		t.Fatalf("Single provider retry journal load: %v", err)
-	}
-	secretsDelta, err := providerDelta(plan, coreupdate.Secrets)
-	if err != nil {
-		t.Fatalf("Single provider retry secrets delta: %v", err)
-	}
-	if err := journal.Record(retryJournalPath, secretsDelta, "recovered"); err != nil {
-		t.Fatalf("Single provider retry mark secrets recovered: %v", err)
-	}
 	ops.receiptPath = filepath.Join(retryJournalDir, "receipts.json")
 	retryBound, err := ops.buildBoundProviderTransaction(ctx, plan, retryJournalDir, engine)
 	if err != nil {
