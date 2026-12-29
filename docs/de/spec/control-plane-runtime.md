@@ -52,7 +52,7 @@ MCP (model context protocol)-transport bleibt nur stdio; er unterliegt weder die
 
 Einzelne API-Handler wendet `http.MaxBytesReader` an, um endpunktspezifische Anforderungs-Größenlimits durchzusetzen. Beispielsweise verwendet die Applikations-Secret-API `(1<<20)+(64<<10)` (1 MiB + 64 KiB) für dynamische Secret-Operationen und `64<<10` (64 KiB) für statische Secret-Operationen. Diese Limits werden durchgesetzt, wenn der Handler den Anforderungstext liest, nach Abschluss der Authentifizierung.
 
-Handler-spezifische Limits bleiben für ihre eigenen Endpunkte maßgeblich; sie werden durch server-interne Budgets niemals geschwächt. Das wirksame Limit auf einem Endpunkt ist das strengere aus dem serverinternen `ReadTimeout` (30 Sekunden) und dem endpunktspezifischen `http.MaxBytesReader`-Limit.
+Handler-spezifische Limits bleiben für ihre eigenen Endpunkte maßgeblich; sie werden durch server-interne Budgets niemals geschwächt. Die beiden Grenzen wirken unabhängig und werden nie gegeneinander verglichen: Das server-interne `ReadTimeout` (30 Sekunden) ist ein Zeitbudget für die gesamte anforderung, während das endpunktspezifische `http.MaxBytesReader`-Limit eine Größengrenze für den anforderungstext ist. Ein Endpunkt wird von derjenigen Grenze begrenzt, die für die jeweilige anfrage zuerst eintrifft, nicht von der strengeren der beiden. `ReadHeaderTimeout` begrenzt ausschließlich die Header-Lese-Phase und endet damit, dass der Server die Verbindung schließt, bevor der Handler läuft; es ist ein eigenes Budget getrennt von der endpunktspezifischen Byte-Grenze.
 
 ### Probe-Endpunkte
 

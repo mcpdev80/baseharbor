@@ -52,7 +52,7 @@ MCP (Model Context Protocol) transport remains stdio-only; it is not subject to 
 
 Individual API handlers apply `http.MaxBytesReader` to enforce per-endpoint request body size limits. For example, the application-secret API uses `(1<<20)+(64<<10)` (1 MiB + 64 KiB) for dynamic secret operations and `64<<10` (64 KiB) for static secret operations. These limits are enforced when the handler reads the request body, after authentication has completed.
 
-Handler-specific limits remain authoritative for their own endpoints; they are never weakened by server-level budgets. The effective bound on an endpoint is the stricter of the server-level `ReadTimeout` (30 seconds) and the endpoint's own `http.MaxBytesReader` limit.
+Handler-specific limits remain authoritative for their own endpoints; they are never weakened by server-level budgets. The two bounds act independently and are never compared: the server-level `ReadTimeout` (30 seconds) is a whole-request time budget, while the endpoint's own `http.MaxBytesReader` limit is a request-size bound. An endpoint is bounded by whichever applies first for that request, not by a stricter of the two. `ReadHeaderTimeout` bounds only the header read phase and ends with the server closing the connection before the handler runs; it is a separate budget from the endpoint byte limit.
 
 ### Probe endpoints
 

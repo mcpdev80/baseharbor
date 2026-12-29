@@ -10,7 +10,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -19,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -328,10 +331,11 @@ func TestControlPlaneResourceBounds(t *testing.T) {
 	}
 	oversized.Body.Close()
 
-	// Phase 3: A small valid request would succeed if authenticated.
-	// This phase is skipped because the OIDC test server does not issue real tokens.
-	// The acceptance evidence is that unauthenticated requests receive 401 regardless
-	// of body size, proving that the security chain remains authoritative.
+	// Phase 3: no authenticated request is attempted here, because the test OIDC
+	// server does not issue real tokens. The authenticated small write, the
+	// size-probing oversized write without a side effect and the following
+	// successful write are proven by TestBodyLimitEnforcement in
+	// internal/applicationsecretapi.
 
 	client.CloseIdleConnections()
 	cancel()
@@ -342,5 +346,226 @@ func TestControlPlaneResourceBounds(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("control-plane server did not shut down")
+	}
+}
+
+// TestControlPlaneServerBudgetsAreConfigured reads the budgets back from the
+// production server constructor instead of restating the literals in the test,
+// so a change to the constructor is caught by the same assertion the
+// documentation makes. No environment variable or listener can change them.
+func TestControlPlaneServerBudgetsAreConfigured(t *testing.T) {
+	server, err := newControlPlaneServer(Config{ListenAddr: "127.0.0.1:0"}, http.NewServeMux())
+	if err != nil {
+		t.Fatalf("newControlPlaneServer: %v", err)
+	}
+	actual := map[string]time.Duration{
+		"ReadHeaderTimeout": server.ReadHeaderTimeout,
+		"ReadTimeout":       server.ReadTimeout,
+		"WriteTimeout":      server.WriteTimeout,
+		"IdleTimeout":       server.IdleTimeout,
+	}
+	want := map[string]time.Duration{
+		"ReadHeaderTimeout": controlPlaneReadHeaderTimeout,
+		"ReadTimeout":       controlPlaneReadTimeout,
+		"WriteTimeout":      controlPlaneWriteTimeout,
+		"IdleTimeout":       controlPlaneIdleTimeout,
+	}
+	for name, expected := range want {
+		if actual[name] != expected {
+			t.Fatalf("%s = %s, want %s", name, actual[name], expected)
+		}
+	}
+	if controlPlaneReadHeaderTimeout != 5*time.Second || controlPlaneReadTimeout != 30*time.Second ||
+		controlPlaneWriteTimeout != 30*time.Second || controlPlaneIdleTimeout != 60*time.Second {
+		t.Fatalf("server budget constants changed: %s/%s/%s/%s",
+			controlPlaneReadHeaderTimeout, controlPlaneReadTimeout,
+			controlPlaneWriteTimeout, controlPlaneIdleTimeout)
+	}
+	// The header budget is a separate, shorter budget than the whole-request
+	// budget. Neither the time budgets nor the endpoint-level byte limit are
+	// derived from or compared against each other.
+	if server.ReadHeaderTimeout >= server.ReadTimeout {
+		t.Fatalf("ReadHeaderTimeout %s must stay below ReadTimeout %s",
+			server.ReadHeaderTimeout, server.ReadTimeout)
+	}
+}
+
+// TestControlPlaneSlowHeaderRequestIsRejectedBeforeHandler proves that the
+// configured ReadHeaderTimeout aborts a TLS connection whose request headers
+// are never completed, before any handler runs, and that a regular request on a
+// subsequent connection still succeeds.
+//
+// It observes the server-side abort rather than a client deadline: the stalled
+// connection is read without a client-side deadline, so the returned error is
+// the server's reaction and not the test's own cutoff.
+//
+// The server is built by the production constructor, so the configured budget is
+// read back from it. The test then applies a deliberately shortened header
+// budget to that same server, keeping the case time-bounded instead of waiting
+// for the production 5s. Shortening applies to the test-side server only; no
+// product budget, environment variable or listener is changed.
+func TestControlPlaneSlowHeaderRequestIsRejectedBeforeHandler(t *testing.T) {
+	certFile, keyFile := writeTestCertificate(t)
+	addr := freeTCPAddress(t)
+
+	// The production constructor supplies the budgets; read the configured value
+	// back from it before shortening it for this bounded case.
+	server, err := newControlPlaneServer(Config{ListenAddr: addr}, http.NewServeMux())
+	if err != nil {
+		t.Fatalf("newControlPlaneServer: %v", err)
+	}
+	configuredHeaderBudget := server.ReadHeaderTimeout
+	if configuredHeaderBudget != controlPlaneReadHeaderTimeout {
+		t.Fatalf("configured ReadHeaderTimeout = %s, want %s",
+			configuredHeaderBudget, controlPlaneReadHeaderTimeout)
+	}
+
+	// A strictly shortened budget: a regression that ignores it would exceed the
+	// observation window below and fail instead of passing silently.
+	const shortenedReadHeaderTimeout = 300 * time.Millisecond
+	if shortenedReadHeaderTimeout >= configuredHeaderBudget {
+		t.Fatalf("shortened budget %s must be below the configured budget %s",
+			shortenedReadHeaderTimeout, configuredHeaderBudget)
+	}
+	server.ReadHeaderTimeout = shortenedReadHeaderTimeout
+
+	// The protected handler records whether a request ever reaches it. The
+	// stalled request targets a protected path and must never arrive here.
+	slowHandlerReached := make(chan string, 4)
+	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case slowHandlerReached <- r.URL.Path:
+		default:
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	mux := http.NewServeMux()
+	mux.Handle("/api/", protected)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	server.Handler = mux
+
+	shutdownCh := make(chan error, 1)
+	go func() {
+		if err := server.ListenAndServeTLS(certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			shutdownCh <- err
+			return
+		}
+		shutdownCh <- nil
+	}()
+
+	client := &http.Client{
+		Transport: &http.Transport{TLSClientConfig: &tlsConfigForTest},
+		Timeout:   10 * time.Second,
+	}
+	waitForHTTPS(t, client, "https://"+addr+"/healthz")
+
+	// Send an incomplete request head: the request line and one header are
+	// announced, but the terminating blank line never follows.
+	conn, err := tls.Dial("tcp", addr, &tlsConfigForTest)
+	if err != nil {
+		t.Fatalf("TLS dial: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte("GET /api/v1/apps/demo/secrets HTTP/1.1\r\nHost: " + addr + "\r\n")); err != nil {
+		t.Fatalf("write incomplete header: %v", err)
+	}
+
+	// Observe the server's abort with no client-side deadline for this verdict.
+	abortErr := make(chan error, 1)
+	go func() {
+		_, readErr := conn.Read(make([]byte, 1))
+		abortErr <- readErr
+	}()
+
+	// The observation window is bounded by the shortened budget, not by the
+	// production budget.
+	observationWindow := 3 * shortenedReadHeaderTimeout
+	select {
+	case readErr := <-abortErr:
+		if readErr == nil {
+			t.Fatal("incomplete header request was accepted; the server did not abort the stalled connection")
+		}
+		if !isConnectionTerminated(readErr) {
+			t.Fatalf("unexpected read result for the incomplete header request: %v", readErr)
+		}
+	case <-time.After(observationWindow):
+		t.Fatalf("the server did not abort the incomplete header request within %s", observationWindow)
+	}
+
+	// The stalled request never reached the protected handler: the abort happened
+	// before handler execution, not inside it.
+	select {
+	case path := <-slowHandlerReached:
+		t.Fatalf("the incomplete header request reached the handler at %s; ReadHeaderTimeout did not stop it before the handler", path)
+	default:
+	}
+
+	// A regular request on a new connection still succeeds, proving the abort did
+	// not disable the server.
+	resp := mustGET(t, client, "https://"+addr+"/healthz", "")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("regular request status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+
+	// Shutdown proves the aborted connection did not wedge the server.
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelShutdown()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("shutdown after the aborted request: %v", err)
+	}
+	client.CloseIdleConnections()
+	select {
+	case err := <-shutdownCh:
+		if err != nil {
+			t.Fatalf("server error after shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("control-plane test server did not shut down")
+	}
+}
+
+// isConnectionTerminated reports whether err is a connection-level termination
+// (peer closed, reset, or a read deadline) rather than a successful read.
+func isConnectionTerminated(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr)
+}
+
+// TestControlPlaneSlowHeaderBudgetIsShortened documents that the header budget
+// used for a bounded slow-request case is deliberately shorter than the
+// production budget, while the production constructor keeps its own value. The
+// shortened budget is a test-side budget for the same code path, never a
+// product setting, environment variable or listener.
+func TestControlPlaneSlowHeaderBudgetIsShortened(t *testing.T) {
+	const shortenedReadHeaderTimeout = 300 * time.Millisecond
+	if shortenedReadHeaderTimeout >= controlPlaneReadHeaderTimeout {
+		t.Fatalf("shortened budget %s must be below the production budget %s",
+			shortenedReadHeaderTimeout, controlPlaneReadHeaderTimeout)
+	}
+	server, err := newControlPlaneServer(Config{ListenAddr: "127.0.0.1:0"}, http.NewServeMux())
+	if err != nil {
+		t.Fatalf("newControlPlaneServer: %v", err)
+	}
+	if server.ReadHeaderTimeout != controlPlaneReadHeaderTimeout {
+		t.Fatalf("production ReadHeaderTimeout = %s, want %s",
+			server.ReadHeaderTimeout, controlPlaneReadHeaderTimeout)
+	}
+	if server.ReadHeaderTimeout >= server.ReadTimeout {
+		t.Fatalf("ReadHeaderTimeout %s must stay below ReadTimeout %s",
+			server.ReadHeaderTimeout, server.ReadTimeout)
 	}
 }
