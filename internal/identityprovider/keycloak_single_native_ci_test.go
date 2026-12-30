@@ -361,10 +361,23 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	}
 	defer resp.Body.Close()
 
-	// The failed login must be rejected (HTTP 401 for wrong credentials).
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("login abuse recovery proof: failed-login burst returned HTTP %d; expected 401", resp.StatusCode)
+	// The failed login must be rejected with HTTP 400 and OAuth error invalid_grant.
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("login abuse recovery proof: failed-login burst returned HTTP %d; expected 400", resp.StatusCode)
 	}
+
+	// Verify the OAuth error is invalid_grant (not a generic HTTP error).
+	var problem struct {
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&problem); err != nil {
+		t.Fatalf("login abuse recovery proof: failed to decode OAuth error response: %v", err)
+	}
+	if problem.Error != "invalid_grant" {
+		t.Fatalf("login abuse recovery proof: expected OAuth error invalid_grant, got %q", problem.Error)
+	}
+	t.Logf("login abuse recovery proof: failed-login burst correctly rejected with invalid_grant")
 
 	// Step 4: Legitimate authentication after the burst recovers. Use the
 	// correct credentials and verify the issuer matches the master realm.
