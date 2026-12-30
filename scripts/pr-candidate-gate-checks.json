@@ -91,7 +91,8 @@
       "paths": [
         "internal/cli/cli.go",
         "internal/cli/help_surface_test.go",
-        "internal/machinehttp/source_transfer_test.go"
+        "internal/machinehttp/source_transfer_test.go",
+        "internal/openbao/bootstrap_lifecycle.go"
       ],
       "checks": [
         {
