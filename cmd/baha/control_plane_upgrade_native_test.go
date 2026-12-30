@@ -126,7 +126,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	if err := legacyBootstrapCmd.Run(); err != nil {
 		t.Fatalf("legacy binary bootstrap failed: %v\n%s", err, legacyBootstrapOut.String())
 	}
-	if !strings.Contains(legacyBootstrapOut.String(), "control-plane runtime started and ready") {
+	if !strings.Contains(legacyBootstrapOut.String(), "BaseHarbor Core READY: SQL + Secrets + Identity.") {
 		t.Fatalf("legacy bootstrap did not report verified readiness: %q", legacyBootstrapOut.String())
 	}
 
@@ -208,7 +208,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	if err := runWithIOAsTestOperator(ctx, []string{"platform", "local", "up", "--yes"}, restartOut, restartOut); err != nil {
 		t.Fatalf("start control plane with new config via production path: %v\n%s", err, restartOut.String())
 	}
-	if !strings.Contains(restartOut.String(), "control-plane runtime started and ready") {
+	if !strings.Contains(restartOut.String(), "BaseHarbor Core READY: SQL + Secrets + Identity.") {
 		t.Fatalf("final start output did not report verified readiness: %q", restartOut.String())
 	}
 
