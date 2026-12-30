@@ -126,6 +126,13 @@
       ]
     },
     {
+      "path": "internal/serviceaccess/pki_source.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "path": "internal/serviceaccess/perses_config_render.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
