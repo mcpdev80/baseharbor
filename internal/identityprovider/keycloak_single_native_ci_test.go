@@ -393,6 +393,16 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	userID := users[0].ID
 	t.Logf("login abuse recovery proof: created user %s with ID %s", testUsername, userID)
 
+	// Explicitly set the password using reset-password endpoint.
+	credential := keycloakUserCredential{Type: "password", Value: testPassword, Temporary: false}
+	status, body, err = admin.do(ctx, http.MethodPut, "/admin/realms/"+url.PathEscape(realmName)+"/users/"+url.PathEscape(userID)+"/reset-password", credential)
+	if err != nil {
+		t.Fatalf("login abuse recovery proof: failed to set user password: %v", err)
+	}
+	if status != http.StatusNoContent {
+		t.Fatalf("login abuse recovery proof: password reset returned HTTP %d; expected 204: %s", status, body)
+	}
+
 	// Brief pause to ensure Keycloak has processed the user creation.
 	time.Sleep(2 * time.Second)
 
