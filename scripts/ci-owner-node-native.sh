@@ -56,3 +56,8 @@ require_pass ./cmd/baha TestSinglePostgresNativeTLSSQLAcceptance 10m
 # Native upgrade acceptance test for card 0430-011: real legacy-to-new endpoint transition
 export BASEHARBOR_SINGLE_UPGRADE_NATIVE_ACCEPTANCE=1
 require_pass ./cmd/baha TestControlPlaneSinglePostgresUpgradeNative 12m
+
+# Fixture upgrade tests for card 0430-011: offline renderer transition verification
+export BASEHARBOR_SINGLE_UPGRADE_FIXTURE_ACCEPTANCE=1
+require_pass ./cmd/baha TestControlPlaneSinglePostgresUpgradeFixture 2m
+require_pass ./cmd/baha TestControlPlaneSinglePostgresUpgradeFixtureNegative 2m
