@@ -277,9 +277,13 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 	}
 	ops := &coreNativeRuntimeOps{runtime: rt, core: files, identity: identity, dataDir: dataDir, target: target.Name, installation: state.ID, issuer: state.IdentityIssuer, release: "v0.4.24"}
 	// A real registered SQL/Secrets application makes semantic checks non-vacuous.
+	// The fixture exercises the Core provider-version transaction, not cache
+	// services, so declare only the capabilities this acceptance actually
+	// consumes. Requesting a shared Valkey cache here would deploy an
+	// unconsumed HA Valkey Sentinel member that this fixture never reads or
+	// writes, adding unrelated failure surface to both upgrade journeys.
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), string(capability.ScopeShared))
-	t.Setenv(application.ProviderScopeEnv(capability.ProviderValkey), string(capability.ScopeShared))
-	manifest := application.WithHA(application.New("provider-upgrade-acceptance", "dev", true, true, true), ha)
+	manifest := application.WithHA(application.New("provider-upgrade-acceptance", "dev", true, false, true), ha)
 	if err := writeInitializedAuthoredManifest(t, application.RepositoryManifestName, manifest, 0600); err != nil {
 		t.Fatal(err)
 	}
