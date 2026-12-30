@@ -172,7 +172,8 @@
       "paths": [
         "internal/devgateway/gateway_test.go",
         "internal/devgateway/gateway_runtime_integration_test.go",
-        "internal/devgateway/gateway_two_owner_test.go"
+        "internal/devgateway/gateway_two_owner_test.go",
+        "internal/devgateway/render.go"
       ],
       "checks": [
         {

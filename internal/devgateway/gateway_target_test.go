@@ -83,20 +83,25 @@ func TestTargetGatewayBoundedRequests(t *testing.T) {
 		t.Errorf("gateway must set request_body max_size to %s, got config:\n%s", gatewayRequestBodyLimit, config)
 	}
 
-	// Verify that maximum header size is enforced (card 0430-020)
+	// Verify that maximum header size is enforced in the global servers
+	// options block (Caddy 2.11.4 syntax, card 0430-020)
 	if !strings.Contains(config, "max_header_size "+gatewayMaxHeaderSize) {
 		t.Errorf("gateway must set max_header_size to %s, got config:\n%s", gatewayMaxHeaderSize, config)
 	}
+	if !strings.Contains(config, "servers {") {
+		t.Errorf("gateway must configure the global servers options block, got config:\n%s", config)
+	}
 
-	// Verify that server timeouts are configured to prevent resource exhaustion (card 0430-020)
-	if !strings.Contains(config, "read_header_timeout "+gatewayReadHeaderTimeout) {
-		t.Errorf("gateway must configure read_header_timeout to %s, got config:\n%s", gatewayReadHeaderTimeout, config)
+	// Verify that server timeouts are configured to prevent resource
+	// exhaustion (Caddy 2.11.4 timeouts sub-block, card 0430-020)
+	if !strings.Contains(config, "read_header "+gatewayReadHeaderTimeout) {
+		t.Errorf("gateway must configure read_header to %s, got config:\n%s", gatewayReadHeaderTimeout, config)
 	}
-	if !strings.Contains(config, "read_body_timeout "+gatewayReadBodyTimeout) {
-		t.Errorf("gateway must configure read_body_timeout to %s, got config:\n%s", gatewayReadBodyTimeout, config)
+	if !strings.Contains(config, "read_body "+gatewayReadBodyTimeout) {
+		t.Errorf("gateway must configure read_body to %s, got config:\n%s", gatewayReadBodyTimeout, config)
 	}
-	if !strings.Contains(config, "idle_timeout "+gatewayIdleTimeout) {
-		t.Errorf("gateway must configure idle_timeout to %s, got config:\n%s", gatewayIdleTimeout, config)
+	if !strings.Contains(config, "idle "+gatewayIdleTimeout) {
+		t.Errorf("gateway must configure idle to %s, got config:\n%s", gatewayIdleTimeout, config)
 	}
 
 	if !strings.Contains(config, "reverse_proxy") {
@@ -175,8 +180,9 @@ func TestTargetGatewayUpstreamTrustBoundary(t *testing.T) {
 	if !strings.Contains(config, "write_timeout "+gatewayTransportWriteTimeout) {
 		t.Errorf("upstream must configure write_timeout to %s, got config:\n%s", gatewayTransportWriteTimeout, config)
 	}
-	if !strings.Contains(config, "tls_handshake_timeout "+gatewayTransportTLSHandshakeTimeout) {
-		t.Errorf("upstream must configure tls_handshake_timeout to %s, got config:\n%s", gatewayTransportTLSHandshakeTimeout, config)
+	// Caddy 2.11.4 names the upstream TLS handshake timeout tls_timeout.
+	if !strings.Contains(config, "tls_timeout "+gatewayTransportTLSHandshakeTimeout) {
+		t.Errorf("upstream must configure tls_timeout to %s, got config:\n%s", gatewayTransportTLSHandshakeTimeout, config)
 	}
 
 	// Verify that the trust pool is explicitly configured (not using system defaults)

@@ -22,13 +22,16 @@ func TestGatewayConfigurationEnforcesRequestBounds(t *testing.T) {
 
 	config := renderCaddyfile(routes, 18443)
 
-	// Verify server-level security bounds are present
+	// Verify server-level security bounds are present. Caddy 2.11.4 places
+	// max_header_size and the timeouts sub-block in the global servers options
+	// block (verified against the pinned version with `caddy adapt`).
 	serverBounds := map[string]string{
-		"request_body_limit":  "max_size " + gatewayRequestBodyLimit,
-		"header_size_limit":   "max_header_size " + gatewayMaxHeaderSize,
-		"read_header_timeout": "read_header_timeout " + gatewayReadHeaderTimeout,
-		"read_body_timeout":   "read_body_timeout " + gatewayReadBodyTimeout,
-		"idle_timeout":        "idle_timeout " + gatewayIdleTimeout,
+		"request_body_limit":   "max_size " + gatewayRequestBodyLimit,
+		"header_size_limit":    "max_header_size " + gatewayMaxHeaderSize,
+		"global_servers_block": "servers {",
+		"read_header_timeout":  "read_header " + gatewayReadHeaderTimeout,
+		"read_body_timeout":    "read_body " + gatewayReadBodyTimeout,
+		"idle_timeout":         "idle " + gatewayIdleTimeout,
 	}
 
 	for bound, expected := range serverBounds {
@@ -108,13 +111,14 @@ func TestGatewayConfigurationEnforcesUpstreamTrust(t *testing.T) {
 		t.Error("gateway must set explicit TLS server name for SNI")
 	}
 
-	// Verify transport timeouts are configured
+	// Verify transport timeouts are configured (Caddy 2.11.4 names the
+	// upstream TLS handshake timeout tls_timeout)
 	timeouts := []string{
 		"dial_timeout",
 		"expect_continue_timeout",
 		"read_timeout",
 		"write_timeout",
-		"tls_handshake_timeout",
+		"tls_timeout",
 	}
 
 	for _, timeout := range timeouts {
