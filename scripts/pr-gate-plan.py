@@ -558,10 +558,6 @@ LOGS_CHECKS = [
 OPENBAO_RETRY_HEAD = '9f715184af7b89ca3011aa4a0636c45138fe2c6b'
 OPENBAO_RETRY_FILES = {'internal/openbao/bootstrap.go': 'modified',
                        'internal/openbao/bootstrap_test.go': 'modified'}
-# Native Connector enrollment SQL test files requiring independent diff review.
-OPENBAO_NATIVE_CONNECTOR_SQL_TESTS = frozenset({
-    'internal/openbao/service_csr_native_connector_sql_test.go',
-})
 HOTFIX_PORT_EVIDENCE_FILES = frozenset({
     'cmd/baha/app_inspect.go',
     'docs/cli/applications.md',
@@ -1966,12 +1962,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)
             unresolved.append('application lifecycle/provider resolution impact needs targeted qualification: ' + path)
-        elif path in OPENBAO_NATIVE_CONNECTOR_SQL_TESTS:
-            # Native Connector SQL test files are covered by the candidate
-            # connector enrollment Docker/Podman gates. Independent diff review
-            # is required for any changes to the SQL verification logic.
-            area = 'openbao-native-connector-sql-test'
-            require(CODE_CHECKS)
         elif path.startswith('internal/openbao/'):
             # Fail-closed OpenBao handling: no blanket path exemption.
             # Only explicitly mapped OpenBao source files receive resolved

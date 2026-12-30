@@ -1759,17 +1759,6 @@
       ]
     },
     {
-      "id": "source.internal_openbao_service_csr_native_connector_sql_test_go",
-      "path": "internal/openbao/service_csr_native_connector_sql_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.control.plane.recovery",
-        "source.gate.atomic.podman.control.plane.recovery"
-      ],
-      "required_test_names": [
-        "TestNativeOpenBaoManagedCoreAndNodeCSRRotation"
-      ]
-    },
-    {
       "id": "source.internal.providers.runtime.podman.command.env.go",
       "path": "internal/providers/runtime/podman/command_env.go",
       "surfaces": [

@@ -17,7 +17,6 @@ expected=(
   ci.yml
   docker-runtime-acceptance.yml
   host-trust-owned-e2e.yml
-  integration-docker-remote-target.yml
   mcp-lifecycle-acceptance.yml
   nextjs-greenfield-e2e.yml
   observability-acceptance.yml
