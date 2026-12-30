@@ -403,6 +403,10 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatalf("login abuse recovery proof: password reset in realm %q returned HTTP %d; expected 204", realmName, status)
 	}
 
+	// Brief pause to ensure Keycloak has processed the user creation and
+	// password reset before attempting authentication.
+	time.Sleep(2 * time.Second)
+
 	// Verify the exact realm created and reconciled by KeycloakDriver.Provision.
 	status, body, err = admin.do(ctx, http.MethodGet, "/admin/realms/"+url.PathEscape(realmName), nil)
 	if err != nil || status != http.StatusOK {
