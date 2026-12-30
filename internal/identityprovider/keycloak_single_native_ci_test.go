@@ -402,6 +402,7 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		form := url.Values{}
 		form.Set("grant_type", "password")
 		form.Set("client_id", testClientID)
+		form.Set("client_secret", testClientSecret)
 		form.Set("username", testUsername)
 		form.Set("password", "wrong-password-attempt-"+string(rune('0'+i)))
 
@@ -442,6 +443,7 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	form2 := url.Values{}
 	form2.Set("grant_type", "password")
 	form2.Set("client_id", testClientID)
+	form2.Set("client_secret", testClientSecret)
 	form2.Set("username", testUsername)
 	form2.Set("password", testPassword)
 
