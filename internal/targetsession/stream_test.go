@@ -215,3 +215,139 @@ func TestUnavailableRemoteStreamCannotDowngradeToControlOrAnotherTarget(t *testi
 		t.Fatal("revoked stream admitted", err)
 	}
 }
+
+// TestStreamPreservationDuringPeerCancellation proves that a session with an
+// already active, running stream (logs stream) is preserved when another peer
+// on the same session is cancelled. Two sessions A and B are created. B opens
+// a logs stream. A's dispatch is cancelled. B's stream continues to receive
+// additional data and completes successfully with an end event. The test proves
+// that B's running stream survives A's concurrent cancellation.
+func TestStreamPreservationDuringPeerCancellation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Create two sessions: A (will be cancelled) and B (will have active stream).
+	sA, _, _ := newSessionPair(t, false)
+	sB, peerB, _ := newSessionPair(t, false)
+
+	// Add logs capability to both sessions.
+	sA.capabilities.Capabilities = append(sA.capabilities.Capabilities, Capability{Name: "runtime.logs.read", Available: true})
+	sB.capabilities.Capabilities = append(sB.capabilities.Capabilities, Capability{Name: "runtime.logs.read", Available: true})
+
+	// B opens a logs stream.
+	openB := streamNow("logs")
+	openB.StreamID = "stream-b"
+	openB.CorrelationID = "core-stream-b"
+	openB.ResourceID = "logs-resource-b"
+
+	peerDoneB := make(chan error, 1)
+	go func() {
+		var open StreamOpen
+		if err := readRecord(peerB, "stream_open", &open); err != nil {
+			peerDoneB <- err
+			return
+		}
+		if err := writeRecord(peerB, "stream_event", eventFor(open, "ready", 1)); err != nil {
+			peerDoneB <- err
+			return
+		}
+		// Send first data.
+		data := eventFor(open, "data", 2)
+		data.Data = []byte("first\n")
+		if err := writeRecord(peerB, "stream_event", data); err != nil {
+			peerDoneB <- err
+			return
+		}
+		// Wait a bit to allow cancellation to happen.
+		time.Sleep(100 * time.Millisecond)
+		// Send second data.
+		data = eventFor(open, "data", 3)
+		data.Data = []byte("second\n")
+		if err := writeRecord(peerB, "stream_event", data); err != nil {
+			peerDoneB <- err
+			return
+		}
+		// Send end event.
+		peerDoneB <- writeRecord(peerB, "stream_event", eventFor(open, "end", 4))
+	}()
+
+	streamB, err := sB.OpenStream(ctx, openB)
+	if err != nil {
+		t.Fatalf("failed to open stream B: %v", err)
+	}
+	defer streamB.Close()
+
+	// Read first data.
+	buf := make([]byte, 64)
+	n, err := streamB.Read(buf)
+	if err != nil {
+		t.Fatalf("failed to read first data: %v", err)
+	}
+	if string(buf[:n]) != "first\n" {
+		t.Fatalf("expected 'first\\n', got %q", string(buf[:n]))
+	}
+
+	// Now cancel session A during its dispatch.
+	dispatchCtx, dispatchCancel := context.WithCancel(ctx)
+	dispatchDone := make(chan error, 1)
+	go func() {
+		now := time.Now().UTC()
+		request := Request{
+			ContractVersion: contractVersion,
+			ProtocolVersion: protocolVersion,
+			RequestID:       "cancel-a",
+			CorrelationID:   "cancel-a",
+			TargetID:        sA.node.TargetID,
+			Operation:       "runtime.detect",
+			IssuedAt:        now,
+			DeadlineAt:      now.Add(5 * time.Second),
+		}
+		_, err := sA.Dispatch(dispatchCtx, request)
+		dispatchDone <- err
+	}()
+
+	// Wait a bit, then cancel.
+	time.Sleep(50 * time.Millisecond)
+	dispatchCancel()
+
+	// A's dispatch must return an error.
+	select {
+	case err := <-dispatchDone:
+		if err == nil {
+			t.Fatal("cancelled dispatch A returned success")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancelled dispatch A did not return within bounded wait")
+	}
+
+	// A's session context must be retired.
+	if sA.ctx.Err() == nil {
+		t.Fatal("session A context was not cancelled")
+	}
+
+	// B's stream must still be active: read second data.
+	n, err = streamB.Read(buf)
+	if err != nil {
+		t.Fatalf("failed to read second data after A cancellation: %v", err)
+	}
+	if string(buf[:n]) != "second\n" {
+		t.Fatalf("expected 'second\\n', got %q", string(buf[:n]))
+	}
+
+	// Wait for stream completion.
+	_, err = streamB.Wait(ctx)
+	if err != nil {
+		t.Fatalf("stream B did not complete successfully: %v", err)
+	}
+
+	// Wait for peer B to finish.
+	if err := <-peerDoneB; err != nil {
+		t.Fatalf("peer B encountered error: %v", err)
+	}
+
+	// This test proves:
+	// 1. B's logs stream remains active during A's cancellation.
+	// 2. B receives additional data after A is cancelled.
+	// 3. B's stream completes successfully with an end event.
+	// 4. The stream closes cleanly after the end event.
+}

@@ -135,6 +135,25 @@
       ]
     },
     {
+      "id": "targetsession/connector-runtime-transport",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/controlplaneruntime/connector_config_test.go",
+        "internal/targetsession/stream_test.go",
+        "internal/targetsession/connector_runtime_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_connector_transport_test"
+        },
+        {
+          "kind": "workflow_job",
+          "target": "candidate_connector_transport_podman"
+        }
+      ]
+    },
+    {
       "id": "identity/keycloak-single-postgres-entrypoint",
       "runtime": "workflow_job",
       "paths": [

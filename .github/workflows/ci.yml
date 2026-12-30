@@ -2343,6 +2343,258 @@ jobs:
         if: always()
         run: bash scripts/ci-runtime-reset.sh podman
 
+  candidate_connector_transport_test:
+    name: Candidate gate · candidate_connector_transport_test
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_connector_transport_test')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: docker
+      BASEHARBOR_CONNECTOR_RUNTIME_ACCEPTANCE: "true"
+      BASEHARBOR_CONNECTOR_RUNTIME_KIND: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Checkout immutable Connector source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mcpdev80/baseharbor-node-connector
+          ref: 0e16bd1adc5035717109ccafe1812700f8d10383
+          path: candidate-connector
+          persist-credentials: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Build pinned Connector and resolve test image
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="$RUNNER_TEMP/baseharbor-node-connector"
+          (cd "$GITHUB_WORKSPACE/candidate-connector" && go build -trimpath -o "$binary" ./cmd/baseharbor-node-connector)
+          test -x "$binary"
+          echo "BASEHARBOR_TEST_CONNECTOR_BIN=$binary" >> "$GITHUB_ENV"
+          # The rootless daemon uses the containerd image store, which may omit
+          # RepoDigests for a tag pulled through a registry mirror. Resolve the
+          # public manifest digest independently, verify its bytes, then pull and
+          # run that immutable reference so the test remains digest-pinned.
+          image="$(python3 - <<'PY'
+          import hashlib
+          import json
+          import urllib.parse
+          import urllib.request
+
+          image = 'docker.io/library/alpine:3.23'
+          reference = '3.23'
+          repository = 'library/alpine'
+          token_url = 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:' + urllib.parse.quote(repository, safe='') + ':pull'
+          with urllib.request.urlopen(token_url, timeout=30) as response:
+              token = json.load(response)['token']
+          manifest_url = 'https://registry-1.docker.io/v2/' + repository + '/manifests/' + reference
+          accept = 'application/vnd.oci.image.index.v1+json'
+          request = urllib.request.Request(manifest_url, headers={'Authorization': 'Bearer ' + token, 'Accept': accept})
+          with urllib.request.urlopen(request, timeout=30) as response:
+              body = response.read()
+              reported = response.headers.get('Docker-Content-Digest')
+          actual = 'sha256:' + hashlib.sha256(body).hexdigest()
+          if reported != actual:
+              raise SystemExit('Docker Hub manifest digest differs from manifest bytes')
+          print(image.split(':', 1)[0] + '@' + actual)
+          PY
+          )"
+          [[ "$image" =~ ^docker\.io/library/alpine@sha256:[0-9a-f]{64}$ ]]
+          docker pull "$image"
+          echo "BASEHARBOR_CONNECTOR_RUNTIME_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "Connector transport test image: $image" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run Connector contract tests
+        shell: bash
+        working-directory: ${{ github.workspace }}/candidate-connector
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/connector-targetaccess-contract-test.jsonl"
+          set +e
+          go test -json -count=1 ./internal/targetaccess > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          tests_seen = set()
+          actions_by_test = {}
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              test_name = event.get("Test")
+              action = event.get("Action")
+              # Top-level tests only: no "." (package prefix) and no "/" (subtest)
+              if test_name and "." not in test_name and "/" not in test_name:
+                  tests_seen.add(test_name)
+                  actions_by_test.setdefault(test_name, set()).add(action)
+          passed = sum(1 for actions in actions_by_test.values() if "pass" in actions)
+          skipped = sum(1 for actions in actions_by_test.values() if "skip" in actions)
+          failed = sum(1 for actions in actions_by_test.values() if "fail" in actions)
+          run_count = sum(1 for actions in actions_by_test.values() if "run" in actions)
+          print(f"Targetaccess contract tests: {run_count} run, {passed} passed, {skipped} skipped, {failed} failed")
+          if failed > 0:
+              raise SystemExit(f"{failed} contract test(s) failed")
+          if skipped > 0:
+              raise SystemExit(f"{skipped} contract test(s) skipped — not allowed")
+          if run_count == 0:
+              raise SystemExit("no contract tests ran")
+          PY
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/connector-transport-test.jsonl"
+          set +e
+          go test -json -count=1 -run '^TestConnectorRuntimeTransport$' ./internal/targetsession > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          actions = set()
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if event.get("Test") == "TestConnectorRuntimeTransport":
+                  actions.add(event.get("Action"))
+          if not {"run", "pass"} <= actions or "skip" in actions or "fail" in actions:
+              raise SystemExit("exact connector transport test did not run and pass without skipping")
+          PY
+      - name: Cleanup Docker runtime
+        if: always()
+        run: bash scripts/ci-runtime-reset.sh docker
+
+  candidate_connector_transport_podman:
+    name: Candidate gate · candidate_connector_transport_podman
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_connector_transport_podman')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: podman
+      BASEHARBOR_CONNECTOR_RUNTIME_ACCEPTANCE: "true"
+      BASEHARBOR_CONNECTOR_RUNTIME_KIND: podman
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact PR head
+        shell: bash
+        run: |
+          set -euo pipefail
+          checkout_head="$(git rev-parse HEAD)"
+          echo "candidate_connector_transport_podman checkout HEAD: $checkout_head"
+          echo "candidate_connector_transport_podman expected PR head: ${{ github.event.pull_request.head.sha }}"
+          test "$checkout_head" = "${{ github.event.pull_request.head.sha }}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Checkout immutable Connector source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mcpdev80/baseharbor-node-connector
+          ref: 0e16bd1adc5035717109ccafe1812700f8d10383
+          path: candidate-connector
+          persist-credentials: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Build pinned Connector and resolve test image
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="$RUNNER_TEMP/baseharbor-node-connector"
+          (cd "$GITHUB_WORKSPACE/candidate-connector" && go build -trimpath -o "$binary" ./cmd/baseharbor-node-connector)
+          test -x "$binary"
+          echo "BASEHARBOR_TEST_CONNECTOR_BIN=$binary" >> "$GITHUB_ENV"
+          # The rootless daemon uses the containerd image store, which may omit
+          # RepoDigests for a tag pulled through a registry mirror. Resolve the
+          # public manifest digest independently, verify its bytes, then pull and
+          # run that immutable reference so the test remains digest-pinned.
+          image="$(python3 - <<'PY'
+          import hashlib
+          import json
+          import urllib.parse
+          import urllib.request
+
+          image = 'docker.io/library/alpine:3.23'
+          reference = '3.23'
+          repository = 'library/alpine'
+          token_url = 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:' + urllib.parse.quote(repository, safe='') + ':pull'
+          with urllib.request.urlopen(token_url, timeout=30) as response:
+              token = json.load(response)['token']
+          manifest_url = 'https://registry-1.docker.io/v2/' + repository + '/manifests/' + reference
+          accept = 'application/vnd.oci.image.index.v1+json'
+          request = urllib.request.Request(manifest_url, headers={'Authorization': 'Bearer ' + token, 'Accept': accept})
+          with urllib.request.urlopen(request, timeout=30) as response:
+              body = response.read()
+              reported = response.headers.get('Docker-Content-Digest')
+          actual = 'sha256:' + hashlib.sha256(body).hexdigest()
+          if reported != actual:
+              raise SystemExit('Docker Hub manifest digest differs from manifest bytes')
+          print(image.split(':', 1)[0] + '@' + actual)
+          PY
+          )"
+          [[ "$image" =~ ^docker\.io/library/alpine@sha256:[0-9a-f]{64}$ ]]
+          podman pull "$image"
+          echo "BASEHARBOR_CONNECTOR_RUNTIME_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "Connector transport test image: $image" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/connector-transport-podman-test.jsonl"
+          set +e
+          go test -json -count=1 -run '^TestConnectorRuntimeTransport$' ./internal/targetsession > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          actions = set()
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if event.get("Test") == "TestConnectorRuntimeTransport":
+                  actions.add(event.get("Action"))
+          if not {"run", "pass"} <= actions or "skip" in actions or "fail" in actions:
+              raise SystemExit("exact connector transport test did not run and pass without skipping")
+          PY
+      - name: Cleanup Podman runtime
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -d "$XDG_RUNTIME_DIR/containers/systemd" ]]; then
+            rmdir --ignore-fail-on-non-empty "$XDG_RUNTIME_DIR/containers/systemd"
+          fi
+          bash scripts/ci-runtime-reset.sh podman
+
   candidate_gateway_continuity_docker:
     name: Candidate gate · candidate_gateway_continuity_docker
     needs: pr_candidate_advisory
@@ -2506,7 +2758,7 @@ jobs:
           import json
           import sys
           required = {
-            "TestKeycloakSingleNativeSQLInCI", 
+            "TestKeycloakSingleNativeSQLInCI",
             "TestKeycloakHARuntimeFailoverAcceptanceInCI"
           }
           actions_by_test = {}
@@ -2621,7 +2873,7 @@ jobs:
           import json
           import sys
           required = {
-            "TestKeycloakSingleNativeSQLInCI", 
+            "TestKeycloakSingleNativeSQLInCI",
             "TestKeycloakHARuntimeFailoverAcceptanceInCI"
           }
           actions_by_test = {}
@@ -2794,6 +3046,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Remove the Microsoft repository for Ubuntu 26.04 (resolute) which does not exist yet
+          # and causes apt-get update to fail on GitHub-hosted ubuntu-latest runners
+          if [ -f /etc/apt/sources.list.d/microsoft-prod.list ]; then
+            sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          fi
           sudo apt-get update
           sudo apt-get install -y zsh fish
       - name: Prepare isolated rootless Docker with public image cache

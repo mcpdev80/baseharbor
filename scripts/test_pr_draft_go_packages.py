@@ -24,6 +24,18 @@ LISTING = "\n".join([
     "external.test|external|github.com/somewhere/else",
 ])
 
+# Card 0430-023: the connector transport path lives in
+# internal/controlplaneruntime and dials the directed relay realized in
+# internal/connectivityrelay. Both packages must be discoverable for the
+# pair rule to qualify the connector transport test route.
+CONNECTOR_LISTING = "\n".join([
+    f"{MODULE}/internal/controlplaneruntime||",
+    f"{MODULE}/internal/connectivityrelay||",
+    f"{MODULE}/cmd/baha||{MODULE}/internal/controlplaneruntime {MODULE}/internal/connectivityrelay",
+    f"{MODULE}/internal/controlplaneruntime.test|{MODULE}/internal/controlplaneruntime|",
+    "external.test|external|github.com/somewhere/else",
+])
+
 
 class DraftPackageSelectionTests(unittest.TestCase):
     def select(self, paths, listing=LISTING):
@@ -51,6 +63,127 @@ class DraftPackageSelectionTests(unittest.TestCase):
 
     def test_unrelated_external_test_variant_does_not_select_package(self):
         self.assertEqual(["./internal/beta"], self.select(["internal/beta/b.go"]))
+
+
+class ConnectorTransportPairSelectionTests(unittest.TestCase):
+    """Card 0430-023: the connector transport test path selects both packages.
+
+    The optional Core Connector transport admission is realized in
+    internal/controlplaneruntime (connector transport admission, TLS
+    identity, session binding) and the directed relay it dials into lives
+    in internal/connectivityrelay. A change in either package's connector
+    transport test inventory must exercise the package-wide tests of the
+    other, so the selector pairs them instead of selecting one owning
+    package. An unrelated Go test must never pull the relay in.
+    """
+
+    def select_main(self, paths):
+        """Run main() against the connector listing and return sorted output."""
+        tmpdir = tempfile.mkdtemp(prefix="baseharbor-connector-test-")
+        previous_cwd = os.getcwd()
+        previous_argv = sys.argv
+        previous_stdout = sys.stdout
+        os.chdir(tmpdir)
+        try:
+            with open(os.path.join(tmpdir, "go.mod"), "w") as handle:
+                handle.write(f"module {MODULE}\n\ngo 1.26\n")
+            mock_result = MagicMock()
+            mock_result.stdout = CONNECTOR_LISTING
+            sys.argv = ["pr-draft-go-packages.py", "--base", "0" * 40, *paths]
+            captured = io.StringIO()
+            sys.stdout = captured
+            try:
+                with patch.object(draft.subprocess, "run", return_value=mock_result):
+                    draft.main()
+            finally:
+                sys.stdout = previous_stdout
+            return sorted(line for line in captured.getvalue().splitlines() if line)
+        finally:
+            sys.argv = previous_argv
+            os.chdir(previous_cwd)
+            import shutil
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def test_connector_transport_test_selects_both_packages(self):
+        # The card's Connector regression inventory is the trigger; the pair
+        # rule must add the relay package next to the owning package.
+        self.assertEqual(
+            ["./internal/connectivityrelay", "./internal/controlplaneruntime"],
+            self.select_main(["internal/controlplaneruntime/connector_config_test.go"]))
+
+    def test_connector_owner_route_test_also_selects_both_packages(self):
+        self.assertEqual(
+            ["./internal/connectivityrelay", "./internal/controlplaneruntime"],
+            self.select_main(["internal/controlplaneruntime/connector_owner_route_test.go"]))
+
+    def test_unrelated_controlplaneruntime_test_does_not_select_relay(self):
+        # A sachfremder Test im selben Paket darf die Relay-Zuordnung nicht
+        # ausloesen; nur der Connector-Transport-Testpfad ist gepaart.
+        self.assertEqual(
+            ["./internal/controlplaneruntime"],
+            self.select_main(["internal/controlplaneruntime/server_test.go"]))
+
+    def test_unrelated_package_test_does_not_select_relay(self):
+        # Ein Go-Test in einem anderen Paket darf die Relay-Paarung nie
+        # ausloesen; die bestehende Auswahl bleibt unveraendert.
+        tmpdir = tempfile.mkdtemp(prefix="baseharbor-connector-test-")
+        previous_cwd = os.getcwd()
+        previous_argv = sys.argv
+        previous_stdout = sys.stdout
+        os.chdir(tmpdir)
+        try:
+            with open(os.path.join(tmpdir, "go.mod"), "w") as handle:
+                handle.write(f"module {MODULE}\n\ngo 1.26\n")
+            mock_result = MagicMock()
+            mock_result.stdout = LISTING
+            sys.argv = ["pr-draft-go-packages.py", "--base", "0" * 40,
+                        "internal/beta/beta_test.go"]
+            captured = io.StringIO()
+            sys.stdout = captured
+            try:
+                with patch.object(draft.subprocess, "run", return_value=mock_result):
+                    draft.main()
+            finally:
+                sys.stdout = previous_stdout
+            self.assertEqual(["./internal/beta"],
+                             sorted(line for line in captured.getvalue().splitlines() if line))
+        finally:
+            sys.argv = previous_argv
+            os.chdir(previous_cwd)
+            import shutil
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def test_missing_pair_package_fails_closed(self):
+        # If the relay package were not discoverable, the pair rule must
+        # fail closed instead of silently selecting a single package.
+        incomplete = "\n".join(
+            line for line in CONNECTOR_LISTING.splitlines()
+            if "connectivityrelay" not in line)
+        tmpdir = tempfile.mkdtemp(prefix="baseharbor-connector-test-")
+        previous_cwd = os.getcwd()
+        previous_argv = sys.argv
+        previous_stdout = sys.stdout
+        os.chdir(tmpdir)
+        try:
+            with open(os.path.join(tmpdir, "go.mod"), "w") as handle:
+                handle.write(f"module {MODULE}\n\ngo 1.26\n")
+            mock_result = MagicMock()
+            mock_result.stdout = incomplete
+            sys.argv = ["pr-draft-go-packages.py", "--base", "0" * 40,
+                        "internal/controlplaneruntime/connector_config_test.go"]
+            sys.stdout = io.StringIO()
+            try:
+                with patch.object(draft.subprocess, "run", return_value=mock_result):
+                    with self.assertRaisesRegex(
+                            ValueError, "connector transport pair package not discoverable"):
+                        draft.main()
+            finally:
+                sys.stdout = previous_stdout
+        finally:
+            sys.argv = previous_argv
+            os.chdir(previous_cwd)
+            import shutil
+            shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 class MainFunctionTests(unittest.TestCase):
