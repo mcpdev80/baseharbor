@@ -39,6 +39,7 @@ jobs:
       BASEHARBOR_NATIVE_CONNECTOR_ENROLLMENT: '1'
       BASEHARBOR_TEST_NATIVE_OPENBAO: '1'
       BASEHARBOR_TEST_OPENBAO_STORAGE_URL: postgres://baseharbor_fixture:fixture-native-pki-only@127.0.0.1:5432/baseharbor_native_pki_fixture?sslmode=disable
+      BASEHARBOR_TEST_RUNTIME: docker
       RELEASE_GATE: integration/docker/remote-target
     services:
       postgres:
