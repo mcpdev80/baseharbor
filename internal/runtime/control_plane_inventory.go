@@ -170,7 +170,6 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 
 	// Second pass: check for digest pins and verify they are variants of expected images.
 	// This accepts legitimate transaction output while rejecting arbitrary modifications.
-	hasDigestPin := false
 	for _, rawService := range services {
 		service, ok := rawService.(map[string]any)
 		if !ok {
@@ -183,7 +182,6 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		// Check if image is a digest-pinned variant of an expected image
 		baseImage, isDigestPinned := splitImageDigest(image)
 		if isDigestPinned {
-			hasDigestPin = true
 			// Must be a known expected image
 			_, supported := legacyControlPlaneUserForImage(baseImage)
 			if !supported {
@@ -194,16 +192,10 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		}
 	}
 
-	// Accept Compose if it has any recognized legacy structure:
-	// - Legacy user overrides (old format)
-	// - Digest pins (after provider upgrade transaction)
-	// - Both (mixed state, e.g. partially upgraded)
-	// Reject only if completely foreign (no recognized images at all).
-	// The strict check ensures we don't accept arbitrary images.
-	if len(legacyUsers) == 0 && !hasDigestPin {
-		// No legacy user overrides and no digest pins - this is foreign
-		return false
-	}
+	// Accept Compose if it matches the expected canonical structure.
+	// The strict ownership check below ensures we don't accept arbitrary images.
+	// Legacy user overrides and digest pins are optional indicators of legitimate
+	// transformation history, but not required if the structure matches exactly.
 
 	var expected map[string]any
 	if yaml.Unmarshal([]byte(canonical), &expected) != nil {
