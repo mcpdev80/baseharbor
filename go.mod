@@ -16,13 +16,11 @@ require (
 	go.mongodb.org/mongo-driver/v2 v2.11.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.61.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.51.0
 )
 
-require (
-	github.com/bits-and-blooms/bitset v1.24.6 // indirect
-	golang.org/x/net v0.64.0 // indirect
-)
+require github.com/bits-and-blooms/bitset v1.24.6 // indirect
 
 require (
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
