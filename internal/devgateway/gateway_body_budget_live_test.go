@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -397,7 +398,9 @@ func TestGatewayReadHeaderBudgetLiveListener(t *testing.T) {
 // handles concurrent requests within defined boundaries and recovers cleanly
 // to serve subsequent legitimate requests. This test launches a burst of
 // concurrent requests, observes their outcomes, and verifies that a follow-up
-// request succeeds after the burst completes.
+// request succeeds after the burst completes. The test does not assert a fixed
+// global concurrency limit; it proves the gateway remains operational under
+// concurrent load and recovers cleanly to serve subsequent requests.
 func TestGatewayParallelHandlingProvesConcurrencyBoundary(t *testing.T) {
 	if os.Getenv("BASEHARBOR_GATEWAY_ACCEPTANCE") != "1" {
 		t.Skip("gateway behavior acceptance requires BASEHARBOR_GATEWAY_ACCEPTANCE=1")
@@ -430,9 +433,10 @@ func TestGatewayParallelHandlingProvesConcurrencyBoundary(t *testing.T) {
 	listener.Close()
 
 	// Start the Go httptest upstream on loopback.
+	// Use atomic increment because parallel handlers may run concurrently.
 	var upstreamArrivals int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		upstreamArrivals++
+		atomic.AddInt64(&upstreamArrivals, 1)
 		body, _ := io.ReadAll(r.Body)
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprintf(w, "upstream received %d bytes", len(body))
@@ -563,7 +567,8 @@ func TestGatewayParallelHandlingProvesConcurrencyBoundary(t *testing.T) {
 
 	// Phase 2: Verify follow-up request succeeds after the burst.
 	// The gateway must recover cleanly and serve the request normally.
-	payload := bytes.NewReader([]byte("follow-up-after-burst"))
+	followUpPayload := "follow-up-after-burst"
+	payload := bytes.NewReader([]byte(followUpPayload))
 	resp, err := client.Post("https://test.baha.localhost:"+fmt.Sprint(listenPort)+"/", "application/octet-stream", payload)
 	if err != nil {
 		t.Fatalf("follow-up request after burst: %v", err)
@@ -573,14 +578,19 @@ func TestGatewayParallelHandlingProvesConcurrencyBoundary(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("follow-up status = %d, want 200; body %q", resp.StatusCode, string(body))
 	}
-	if !strings.Contains(string(body), "upstream received 20 bytes") {
-		t.Fatalf("follow-up did not deliver 20 bytes to upstream: %q", string(body))
+	// Derive expected byte count from the payload itself (21 bytes, not hardcoded).
+	expectedBytes := len(followUpPayload)
+	expectedMsg := fmt.Sprintf("upstream received %d bytes", expectedBytes)
+	if !strings.Contains(string(body), expectedMsg) {
+		t.Fatalf("follow-up did not deliver %d bytes to upstream: %q", expectedBytes, string(body))
 	}
-	t.Logf("Follow-up phase: status=%d, upstream received 20 bytes", resp.StatusCode)
+	t.Logf("Follow-up phase: status=%d, upstream received %d bytes", resp.StatusCode, expectedBytes)
 
 	// Verify the upstream received at least the follow-up request.
-	if upstreamArrivals < 1 {
-		t.Fatalf("upstream received %d requests, want at least 1 (follow-up request)", upstreamArrivals)
+	// The exact count depends on how many burst requests succeeded and reached upstream.
+	finalCount := atomic.LoadInt64(&upstreamArrivals)
+	if finalCount < 1 {
+		t.Fatalf("upstream received %d requests, want at least 1 (follow-up request)", finalCount)
 	}
-	t.Logf("Upstream final verification: received %d requests total", upstreamArrivals)
+	t.Logf("Upstream final verification: received %d requests total (burst + follow-up)", finalCount)
 }
