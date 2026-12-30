@@ -206,9 +206,9 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 
 	// Phase 5: Start with the new configuration using the current binary's production update path.
 	// The legacy bootstrap created a different compose structure (HAProxy-based) that the
-	// current CLI does not accept. We must clear the legacy runtime state before starting
-	// with the new CLI to ensure a fresh installation with the current canonical structure.
-	// This simulates the real upgrade path where the old runtime state is replaced.
+	// current CLI does not accept. We must clear the legacy runtime state and re-register
+	// the target to ensure a fresh installation with the current canonical structure.
+	// This simulates the real upgrade path where the old runtime is completely replaced.
 	legacyRuntimeRoot, err := targetRuntimeStateRootByName(upgradeTarget)
 	if err != nil {
 		t.Fatalf("resolve legacy runtime root: %v", err)
@@ -217,6 +217,13 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("remove legacy runtime state: %v", err)
 	}
 	t.Logf("✓ Phase 5a: Cleared legacy runtime state for fresh installation")
+
+	// Re-register the target to ensure it is properly bound for the fresh installation.
+	var reRegisterOut bytes.Buffer
+	if err := createRuntimeIntegrationBootstrapTarget(t, ctx, upgradeTarget, kind, &reRegisterOut); err != nil {
+		t.Fatalf("re-register upgrade target for fresh installation: %v\n%s", err, reRegisterOut.String())
+	}
+	t.Logf("✓ Phase 5b: Re-registered target for fresh installation")
 
 	restartOut := &bytes.Buffer{}
 	// Use the test operator context to ensure consistent authentication and target selection.
