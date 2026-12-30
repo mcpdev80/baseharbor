@@ -355,11 +355,12 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	t.Cleanup(cleanupUser)
 
 	user := keycloakUser{
-		Username:  testUsername,
-		Enabled:   true,
-		FirstName: "Test",
-		LastName:  "User",
-		Email:     testUsername + "@example.test",
+		Username:      testUsername,
+		Enabled:       true,
+		FirstName:     "Test",
+		LastName:      "User",
+		Email:         testUsername + "@example.test",
+		EmailVerified: true,
 		Credentials: []keycloakUserCredential{
 			{
 				Type:      "password",
