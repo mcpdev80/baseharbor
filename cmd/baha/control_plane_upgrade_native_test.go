@@ -63,13 +63,38 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	defer cancel()
 	ctx = testOperatorContext(ctx)
 
-	// Provision ORAS and trust plane for the test infrastructure.
-	ensureRuntimeIntegrationTrustPlane(t, ctx)
+	// The upgrade test requires the legacy Core to be the SOLE Core on the
+	// dedicated matrix engine. Starting ensureRuntimeIntegrationTrustPlane
+	// first would create a shared Core that conflicts with the legacy Core's
+	// ownership. Instead, we provision ORAS infrastructure without starting
+	// a Core, register a fresh isolated target, and bootstrap the legacy Core
+	// as the only Core on this engine.
+
+	// Provision ORAS infrastructure (without starting a Core).
+	if err := provisionORASForIntegrationCell(ctx); err != nil {
+		t.Fatalf("provision ORAS for upgrade test: %v", err)
+	}
 
 	// Create a fresh isolated target for this upgrade test.
 	// This ensures the test uses its own target with the legacy binary,
-	// not the shared trust plane target that may already have candidate assets.
+	// not any other target that might have candidate assets.
 	upgradeTarget := fmt.Sprintf("w169-ci-upgrade-%d-%s", os.Getpid(), kind)
+
+	// Ensure cleanup of this target even on error paths, BEFORE any
+	// provisioning happens. This is critical to avoid leaving orphaned
+	// resources if the test fails partway through.
+	var targetCreated bool
+	defer func() {
+		if !targetCreated {
+			return
+		}
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cleanupCancel()
+		var cleanupOut bytes.Buffer
+		cleanupCtx = testOperatorContext(cleanupCtx)
+		_ = os.Setenv("BASEHARBOR_TARGET", upgradeTarget)
+		_ = runWithIOAsTestOperator(cleanupCtx, []string{"target", "destroy", upgradeTarget, "--yes"}, &cleanupOut, &cleanupOut)
+	}()
 
 	rt, err := testruntime.Resolve(ctx)
 	if err != nil {
@@ -82,6 +107,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	if err := createRuntimeIntegrationBootstrapTarget(t, ctx, upgradeTarget, kind, &targetOut); err != nil {
 		t.Fatalf("register upgrade test target %s: %v\n%s", upgradeTarget, err, targetOut.String())
 	}
+	targetCreated = true
 	// The target is now registered and selected by the helper; verify it is set.
 	if os.Getenv("BASEHARBOR_TARGET") != upgradeTarget {
 		t.Fatalf("expected BASEHARBOR_TARGET to be %s, got %s", upgradeTarget, os.Getenv("BASEHARBOR_TARGET"))
