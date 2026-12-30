@@ -378,6 +378,21 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatalf("login abuse recovery proof: user creation returned HTTP %d; expected 201: %s", status, body)
 	}
 
+	// Verify the user was created and retrieve the user ID.
+	status, body, err = admin.do(ctx, http.MethodGet, "/admin/realms/"+url.PathEscape(realmName)+"/users?username="+url.QueryEscape(testUsername)+"&exact=true", nil)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("login abuse recovery proof: failed to retrieve created user: status=%d err=%v", status, err)
+	}
+	var users []keycloakUser
+	if err := json.Unmarshal([]byte(body), &users); err != nil {
+		t.Fatalf("login abuse recovery proof: failed to decode user list: %v", err)
+	}
+	if len(users) != 1 {
+		t.Fatalf("login abuse recovery proof: expected 1 user, got %d", len(users))
+	}
+	userID := users[0].ID
+	t.Logf("login abuse recovery proof: created user %s with ID %s", testUsername, userID)
+
 	// Brief pause to ensure Keycloak has processed the user creation.
 	time.Sleep(2 * time.Second)
 
