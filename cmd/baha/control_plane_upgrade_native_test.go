@@ -70,18 +70,29 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	// This ensures the test uses its own target with the legacy binary,
 	// not the shared trust plane target that may already have candidate assets.
 	upgradeTarget := fmt.Sprintf("w169-ci-upgrade-%d-%s", os.Getpid(), kind)
-	t.Setenv("BASEHARBOR_TARGET", upgradeTarget)
 
 	rt, err := testruntime.Resolve(ctx)
 	if err != nil {
 		t.Fatalf("resolve required %s runtime: %v", kind, err)
 	}
 
+	// Register the isolated target explicitly before selection, ensuring it is bound to the matrix provider.
+	// This follows the pattern in createRuntimeIntegrationBootstrapTarget to guarantee a clean, isolated environment.
+	var targetOut bytes.Buffer
+	if err := createRuntimeIntegrationBootstrapTarget(t, ctx, upgradeTarget, kind, &targetOut); err != nil {
+		t.Fatalf("register upgrade test target %s: %v\n%s", upgradeTarget, err, targetOut.String())
+	}
+	// The target is now registered and selected by the helper; verify it is set.
+	if os.Getenv("BASEHARBOR_TARGET") != upgradeTarget {
+		t.Fatalf("expected BASEHARBOR_TARGET to be %s, got %s", upgradeTarget, os.Getenv("BASEHARBOR_TARGET"))
+	}
+
 	// Phase 1: Bootstrap with the legacy binary.
 	// The legacy binary has the old configuration embedded (PGHOST: postgres, depends_on: postgres).
 	// We use the regular bootstrap process but with the legacy binary.
+	// Use the public route 'platform local up --yes' as the internal flag --control-plane-only is not available in the legacy CLI.
 	legacyBootstrapOut := &bytes.Buffer{}
-	legacyBootstrapCmd := exec.Command(legacyBinPath, "platform", "local", "up", "--control-plane-only")
+	legacyBootstrapCmd := exec.Command(legacyBinPath, "platform", "local", "up", "--yes")
 	legacyBootstrapCmd.Env = append(os.Environ(), "BASEHARBOR_TARGET="+upgradeTarget)
 	legacyBootstrapCmd.Stdout = legacyBootstrapOut
 	legacyBootstrapCmd.Stderr = legacyBootstrapOut
@@ -161,11 +172,15 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 
 	t.Logf("✓ Phase 4: Stopped legacy control plane")
 
-	// Phase 5: Start with the new configuration using the current binary.
-	// The current binary has the new configuration (PGHOST: postgres-member-1).
+	// Phase 5: Start with the new configuration using the current binary's production update path.
+	// We use the public 'platform local up --yes' route to ensure the current embedded templates
+	// (PGHOST: postgres-member-1) are materialized and reconciled, rather than just restarting
+	// the existing compose file which would not pick up the new configuration.
 	restartOut := &bytes.Buffer{}
-	if err := runtimeUpExisting(ctx, restartOut, ""); err != nil {
-		t.Fatalf("start control plane with new config: %v\n%s", err, restartOut.String())
+	// Use the test operator context to ensure consistent authentication and target selection.
+	// We pass the current upgrade target explicitly.
+	if err := runWithIOAsTestOperator(ctx, []string{"platform", "local", "up", "--yes"}, restartOut, restartOut); err != nil {
+		t.Fatalf("start control plane with new config via production path: %v\n%s", err, restartOut.String())
 	}
 	if !strings.Contains(restartOut.String(), "control-plane runtime started and ready") {
 		t.Fatalf("final start output did not report verified readiness: %q", restartOut.String())
