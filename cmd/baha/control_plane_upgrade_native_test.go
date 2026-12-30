@@ -206,24 +206,25 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 
 	// Phase 5: Start with the new configuration using the current binary's production update path.
 	// The legacy bootstrap created a different compose structure (HAProxy-based) that the
-	// current CLI does not accept. We must clear the legacy runtime state and re-register
-	// the target to ensure a fresh installation with the current canonical structure.
+	// current CLI does not accept. We must destroy the target completely and create a fresh
+	// one to ensure a fresh installation with the current canonical structure.
 	// This simulates the real upgrade path where the old runtime is completely replaced.
-	legacyRuntimeRoot, err := targetRuntimeStateRootByName(upgradeTarget)
-	if err != nil {
-		t.Fatalf("resolve legacy runtime root: %v", err)
+	var destroyOut bytes.Buffer
+	destroyCtx, destroyCancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer destroyCancel()
+	destroyCtx = testOperatorContext(destroyCtx)
+	_ = os.Setenv("BASEHARBOR_TARGET", upgradeTarget)
+	if err := runWithIOAsTestOperator(destroyCtx, []string{"target", "destroy", upgradeTarget, "--yes"}, &destroyOut, &destroyOut); err != nil {
+		t.Fatalf("destroy upgrade target before fresh installation: %v\n%s", err, destroyOut.String())
 	}
-	if err := os.RemoveAll(legacyRuntimeRoot); err != nil {
-		t.Fatalf("remove legacy runtime state: %v", err)
-	}
-	t.Logf("✓ Phase 5a: Cleared legacy runtime state for fresh installation")
+	t.Logf("✓ Phase 5a: Destroyed legacy target for fresh installation")
 
-	// Re-register the target to ensure it is properly bound for the fresh installation.
-	var reRegisterOut bytes.Buffer
-	if err := createRuntimeIntegrationBootstrapTarget(t, ctx, upgradeTarget, kind, &reRegisterOut); err != nil {
-		t.Fatalf("re-register upgrade target for fresh installation: %v\n%s", err, reRegisterOut.String())
+	// Create a fresh target with the same name for the new installation.
+	var createOut bytes.Buffer
+	if err := createRuntimeIntegrationBootstrapTarget(t, ctx, upgradeTarget, kind, &createOut); err != nil {
+		t.Fatalf("create fresh upgrade target: %v\n%s", err, createOut.String())
 	}
-	t.Logf("✓ Phase 5b: Re-registered target for fresh installation")
+	t.Logf("✓ Phase 5b: Created fresh target for new installation")
 
 	restartOut := &bytes.Buffer{}
 	// Use the test operator context to ensure consistent authentication and target selection.
