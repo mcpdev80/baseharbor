@@ -436,7 +436,8 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatalf("login abuse recovery proof: failed to parse token claims: %v", err)
 	}
 
-	expectedIssuer := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/master"
+	// The JWT issuer uses the public base URL (identity.localhost), not the admin base URL (127.0.0.1).
+	expectedIssuer := strings.TrimRight(driver.instance.PublicBaseURL, "/") + "/realms/master"
 	if claims.Issuer != expectedIssuer {
 		t.Fatalf("login abuse recovery proof: token issuer mismatch: got %q, want %q", claims.Issuer, expectedIssuer)
 	}
