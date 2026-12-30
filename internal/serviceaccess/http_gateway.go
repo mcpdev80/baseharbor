@@ -43,6 +43,7 @@ const (
 
 type HTTPGatewayFiles struct {
 	Dir                    string
+	ProviderDir            string
 	Caddyfile              string
 	Material               TLSMaterial
 	AuthToken              string
@@ -333,6 +334,13 @@ func readAuthToken(path string) (string, error) {
 	return token, nil
 }
 
+// ProjectGatewayMaterial recreates the runtime projection from the current
+// PKI material. This is exported for use during PKI rotation to ensure the
+// containers mount the updated PKI material.
+func ProjectGatewayMaterial(dir string, material TLSMaterial) (TLSMaterial, error) {
+	return projectGatewayMaterial(dir, material)
+}
+
 func projectGatewayMaterial(dir string, material TLSMaterial) (TLSMaterial, error) {
 	runtimeDir := filepath.Join(dir, "runtime")
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
@@ -431,10 +439,22 @@ func HTTPGatewayComposeService(files HTTPGatewayFiles, spec HTTPGatewaySpec) str
 	// unprivileged gateway UID; private service-access state remains owner-only.
 	// Managed files are replaced atomically, so directory mounts make replacement
 	// inodes visible to the running Caddy process and --watch can reload in place.
-	fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composeBindSource(filepath.Dir(files.Caddyfile))+":/etc/caddy:ro"))
-	fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composeBindSource(filepath.Dir(files.Material.ServerCertificate))+":/certs:ro"))
+	// When ProviderDir is set, paths are computed relative to it so the compose
+	// file uses stable relative binds instead of host-specific absolute paths.
+	composePath := func(absolute string) string {
+		if files.ProviderDir == "" {
+			return composeBindSource(absolute)
+		}
+		rel, err := filepath.Rel(files.ProviderDir, absolute)
+		if err != nil {
+			return composeBindSource(absolute)
+		}
+		return "./" + filepath.ToSlash(rel)
+	}
+	fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composePath(filepath.Dir(files.Caddyfile))+":/etc/caddy:ro"))
+	fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composePath(filepath.Dir(files.Material.ServerCertificate))+":/certs:ro"))
 	if files.AuthToken != "" {
-		fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composeBindSource(files.AuthToken)+":/run/secrets/baseharbor-access-token:ro"))
+		fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composePath(files.AuthToken)+":/run/secrets/baseharbor-access-token:ro"))
 	}
 	upstreamMaterialDir := ""
 	for _, candidate := range []string{spec.UpstreamTrustFile, spec.UpstreamClientCertificate, spec.UpstreamClientKey} {
@@ -444,7 +464,7 @@ func HTTPGatewayComposeService(files HTTPGatewayFiles, spec HTTPGatewaySpec) str
 		}
 	}
 	if upstreamMaterialDir != "" {
-		fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composeBindSource(upstreamMaterialDir)+":/upstream:ro"))
+		fmt.Fprintf(&b, "      - %s\n", strconv.Quote(composePath(upstreamMaterialDir)+":/upstream:ro"))
 	}
 	if len(spec.Networks) > 0 {
 		b.WriteString("    networks:\n")
@@ -667,30 +687,6 @@ func WaitHTTPS(ctx context.Context, client *http.Client, endpoint, path string) 
 		case <-ticker.C:
 		}
 	}
-}
-
-func caddyfile(upstream string, port int, authentication AuthenticationMode, basicAuthUsername, basicAuthHash string, denyPaths ...string) string {
-	return caddyfileWithUpstreamTLS(upstream, "", "", port, authentication, basicAuthUsername, basicAuthHash, denyPaths...)
-}
-
-func caddyfileWithUpstreamTLS(upstream, upstreamTrustFile, upstreamServerName string, port int, authentication AuthenticationMode, basicAuthUsername, basicAuthHash string, denyPaths ...string) string {
-	return caddyfileWithUpstreamsTLS([]string{upstream}, upstreamTrustFile, upstreamServerName, port, authentication, basicAuthUsername, basicAuthHash, denyPaths...)
-}
-
-func caddyfileWithUpstreamsTLS(upstreams []string, upstreamTrustFile, upstreamServerName string, port int, authentication AuthenticationMode, basicAuthUsername, basicAuthHash string, denyPaths ...string) string {
-	return caddyfileWithUpstreamsTLSStatus(upstreams, upstreamTrustFile, upstreamServerName, port, authentication, basicAuthUsername, basicAuthHash, 0, denyPaths...)
-}
-
-func caddyfileWithUpstreamsTLSStatus(upstreams []string, upstreamTrustFile, upstreamServerName string, port int, authentication AuthenticationMode, basicAuthUsername, basicAuthHash string, healthStatus int, denyPaths ...string) string {
-	return caddyfileWithUpstreamsTLSHealth(upstreams, upstreamTrustFile, upstreamServerName, port, authentication, basicAuthUsername, basicAuthHash, "", healthStatus, denyPaths...)
-}
-
-func caddyfileWithUpstreamsTLSHealth(upstreams []string, upstreamTrustFile, upstreamServerName string, port int, authentication AuthenticationMode, basicAuthUsername, basicAuthHash, healthURI string, healthStatus int, denyPaths ...string) string {
-	return caddyfileWithUpstreamsTLSHealthClient(upstreams, upstreamTrustFile, upstreamServerName, "", "", port, authentication, basicAuthUsername, basicAuthHash, healthURI, healthStatus, denyPaths...)
-}
-
-func caddyfileWithUpstreamsTLSHealthClient(upstreams []string, upstreamTrustFile, upstreamServerName, upstreamClientCertificate, upstreamClientKey string, port int, authentication AuthenticationMode, basicAuthUsername, basicAuthHash, healthURI string, healthStatus int, denyPaths ...string) string {
-	return caddyfileWithUpstreamsTLSHealthClientAuthorization(upstreams, upstreamTrustFile, upstreamServerName, upstreamClientCertificate, upstreamClientKey, port, authentication, basicAuthUsername, basicAuthHash, healthURI, healthStatus, "", denyPaths...)
 }
 
 func caddyfileWithUpstreamsTLSHealthClientAuthorization(upstreams []string, upstreamTrustFile, upstreamServerName, upstreamClientCertificate, upstreamClientKey string, port int, authentication AuthenticationMode, basicAuthUsername, basicAuthHash, healthURI string, healthStatus int, healthAuthorizationEnv string, denyPaths ...string) string {

@@ -5309,6 +5309,24 @@
         "source.gate.atomic.docker.backup.restore",
         "source.gate.atomic.podman.backup.restore"
       ]
+    },
+    {
+      "id": "source.internal_telemetry_otlp_ha_runtime_integration_test_go",
+      "path": "internal/telemetry/otlp_ha_runtime_integration_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_telemetry_otlp_integration_test_go",
+      "path": "internal/telemetry/otlp_integration_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true
     }
   ],
   "gates": [

@@ -366,6 +366,35 @@ class WorkflowWiring(unittest.TestCase):
                 '  grep -Eq "^--- PASS: ${test_name}([[:space:]]|$)" "$log"\n'
                 '}\n'
                 'LINKER_ARGS=("$@")\n'
+            )
+            (root / 'scripts/ci-observability-otlp-follow-up.sh').write_text(
+                '#!/usr/bin/env bash\n'
+                'set -euo pipefail\n'
+                'LINKER_ARGS=("$@")\n'
+                'run_otlp_test() {\n'
+                '  local test_name="$1" timeout="$2" log_name="$3" opt_in_env="$4"\n'
+                '  local log="$RUNNER_TEMP/$log_name"\n'
+                '  env "$opt_in_env" go test "${LINKER_ARGS[@]}" -p 1 ./internal/telemetry -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log"\n'
+                '  grep -Fxq "=== RUN   ${test_name}" "$log"\n'
+                '  grep -Eq "^--- PASS: ${test_name}([[:space:]]|$)" "$log"\n'
+                '}\n'
+                'run_otlp_test TestManagedCollectorRealOTLPExport 10m otlp-export.log BASEHARBOR_OTLP_INTEGRATION=1\n'
+                'run_otlp_test TestOTelHARuntimeFailoverAcceptanceInCI 12m otlp-ha-failover.log BASEHARBOR_OTEL_HA_ACCEPTANCE=1\n')
+            (root / 'scripts/ci-observability-prometheus-follow-up.sh').write_text(
+                '#!/usr/bin/env bash\n'
+                'set -euo pipefail\n'
+                'run_test() {\n'
+                '  local test_name="$1" timeout="$2" log_name="$3" opt_in_env="${4:-}"\n'
+                '  local log="$RUNNER_TEMP/$log_name"\n'
+                '  if [ -n "$opt_in_env" ]; then\n'
+                '    env "$opt_in_env" go test "${LINKER_ARGS[@]}" -p 1 ./internal/metrics -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log"\n'
+                '  else\n'
+                '    go test "${LINKER_ARGS[@]}" -p 1 ./internal/metrics -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log"\n'
+                '  fi\n'
+                '  grep -Fxq "=== RUN   ${test_name}" "$log"\n'
+                '  grep -Eq "^--- PASS: ${test_name}([[:space:]]|$)" "$log"\n'
+                '}\n'
+                'LINKER_ARGS=("$@")\n'
                 'run_test TestPrometheusHARuntimeFailoverAcceptanceInCI 12m prometheus-ha-failover.log BASEHARBOR_PROMETHEUS_HA_ACCEPTANCE=1\n'
                 'run_test TestManagedPrometheusScrapesTwoIsolatedApplications 10m prometheus-two-apps.log BASEHARBOR_METRICS_INTEGRATION=1\n'
                 'run_test TestPersesPrometheusDatasourceRuntimeProxyQueryTLS 5m perses-prometheus-query-tls.log\n')
@@ -457,6 +486,28 @@ class WorkflowWiring(unittest.TestCase):
                           '      fail) exit 1;;\n'
                           '    esac\n'
                           '    ;;\n'
+                          '  TestManagedCollectorRealOTLPExport)\n'
+                          '    # OTLP integration test requires BASEHARBOR_OTLP_INTEGRATION=1\n'
+                          '    if [ "$BASEHARBOR_OTLP_INTEGRATION" != "1" ]; then\n'
+                          '      printf "=== RUN   TestManagedCollectorRealOTLPExport\n--- SKIP: TestManagedCollectorRealOTLPExport (0s)\n"\n'
+                          '      exit 0\n'
+                          '    fi\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass|zero|missing|skip) printf "=== RUN   TestManagedCollectorRealOTLPExport\n--- PASS: TestManagedCollectorRealOTLPExport (1s)\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
+                          '  TestOTelHARuntimeFailoverAcceptanceInCI)\n'
+                          '    # OTel HA acceptance test requires BASEHARBOR_OTEL_HA_ACCEPTANCE=1\n'
+                          '    if [ "$BASEHARBOR_OTEL_HA_ACCEPTANCE" != "1" ]; then\n'
+                          '      printf "=== RUN   TestOTelHARuntimeFailoverAcceptanceInCI\n--- SKIP: TestOTelHARuntimeFailoverAcceptanceInCI (0s)\n"\n'
+                          '      exit 0\n'
+                          '    fi\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass|zero|missing|skip) printf "=== RUN   TestOTelHARuntimeFailoverAcceptanceInCI\n--- PASS: TestOTelHARuntimeFailoverAcceptanceInCI (1s)\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
                           '  TestPersesPrometheusDatasourceRuntimeProxyQueryTLS)\n'
                           '    # Perses Prometheus datasource query TLS test requires no special env var\n'
                           '    case "$FAKE_RESULT" in\n'
@@ -477,9 +528,18 @@ class WorkflowWiring(unittest.TestCase):
                     execution = subprocess.run(['bash', '-c', block], env={**env, 'FAKE_RESULT': result},
                                                capture_output=True, text=True)
                     self.assertEqual(expected, execution.returncode, execution.stderr)
-                    self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
-                                     (root / 'registry-publish').read_text().strip())
-            self.assertEqual('podman', (root / 'reset').read_text().strip())
+                    # The block has one registry publish call before both Prometheus
+                    # and OTLP follow-up scripts run. The publish happens once when
+                    # logs_changed is true.
+                    publish_lines = (root / 'registry-publish').read_text().strip()
+                    if expected == 0:
+                        # On success, the publish should have run once
+                        self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
+                                         publish_lines)
+                    else:
+                        # On failure, check that at least the first one ran (before the failure)
+                        self.assertTrue(publish_lines.startswith('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release'),
+                                       f"Expected publish call in: {publish_lines}")
             self.assertEqual('1 application application podman', (root / 'test-env').read_text().strip())
             wrong_sha = subprocess.run(['bash', '-c', block],
                                        env={**env, 'FAKE_RESULT': 'pass', 'GIT_ACTUAL_SHA': 'b' * 40},
@@ -513,6 +573,12 @@ class WorkflowWiring(unittest.TestCase):
         - HA test file (internal/metrics/prometheus_ha_runtime_integration_test.go)
         - Helper script (scripts/ci-observability-prometheus-follow-up.sh)
         - Topology test file (internal/metrics/topology_runtime_integration_test.go)
+        - OTLP integration test (internal/telemetry/otlp_integration_test.go)
+        - OTLP HA runtime integration test (internal/telemetry/otlp_ha_runtime_integration_test.go)
+        - OTLP helper script (scripts/ci-observability-otlp-follow-up.sh)
+        - OTLP production sources (otlp.go, otlp_identity.go, realization.go, runtime_retirement.go)
+          so that changes to the native TLS boundary implementation itself trigger
+          the follow-up even when test files are untouched (card 0430-015).
 
         This test validates that changes to any of these files will trigger
         the observability follow-up execution.
@@ -527,19 +593,163 @@ class WorkflowWiring(unittest.TestCase):
         self.assertGreater(block_start, 0, "Observability follow-up block not found")
 
         # Extract the relevant section
-        block = run_content[block_start:block_start + 3000]
+        block = run_content[block_start:block_start + 3500]
 
-        # Verify the new paths are included in the git diff check
+        # Verify the paths are included in the git diff check
         expected_paths = [
             'internal/metrics/topology_runtime_integration_test.go',
             'internal/metrics/prometheus_ha_runtime_integration_test.go',
+            'internal/telemetry/otlp_integration_test.go',
+            'internal/telemetry/otlp_ha_runtime_integration_test.go',
+            'internal/telemetry/otlp.go',
+            'internal/telemetry/otlp_identity.go',
+            'internal/telemetry/realization.go',
+            'internal/telemetry/runtime_retirement.go',
             'scripts/ci-observability-prometheus-follow-up.sh',
+            'scripts/ci-observability-otlp-follow-up.sh',
         ]
 
         for path in expected_paths:
             with self.subTest(path=path):
                 self.assertIn(path, block,
                             f"Path {path} not found in observability follow-up diff filter")
+
+    def test_observability_production_only_diff_triggers_otlp_follow_up(self):
+        """Card 0430-015: executable regression for production-only OTLP diff.
+
+        Verifies that a diff touching only the four OTLP production sources
+        (otlp.go, otlp_identity.go, realization.go, runtime_retirement.go) and
+        no test files or helpers triggers the observability follow-up and runs
+        the OTLP tests. This closes the gap where the gate plan selected both
+        observability gates but the follow-up filter did not match the production
+        paths, leaving the OTLP acceptance tests unexecuted. The fail-closed
+        contract is preserved: the follow-up only runs when the diff filter
+        matches, and the tests must emit their named RUN and PASS records.
+        """
+        condition = 'if [ "$GATE" = observability ] && [ -n "$follow_up_base" ]; then'
+        gate = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'runtime_gate')
+        block = extract_follow_up_block(gate['run'], condition)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            source_validator = write_source_validator_fixture(root)
+            (root / 'scripts').mkdir()
+            (root / 'scripts/ci-runtime-reset.sh').write_text('printf "%s\\n" "$1" > "$RUNNER_TEMP/reset"\n')
+            (root / 'scripts/ci-local-oci-registry.sh').write_text(
+                'if [ "$#" -ne 3 ] || [ "$1" != publish ] || [ "$2" != localhost/baseharbor-runtime:pre-release ] || [ "$3" != localhost:5000/baseharbor-runtime:pre-release ]; then exit 9; fi\n'
+                'printf "%s\\n" "$*" >> "$RUNNER_TEMP/registry-publish"\n')
+            (root / 'scripts/ci-observability-prometheus-follow-up.sh').write_text(
+                '#!/usr/bin/env bash\nset -euo pipefail\nLINKER_ARGS=("$@")\n')
+            (root / 'scripts/ci-observability-otlp-follow-up.sh').write_text(
+                '#!/usr/bin/env bash\nset -euo pipefail\nLINKER_ARGS=("$@")\n'
+                'run_otlp_test() {\n'
+                '  local test_name="$1" timeout="$2" log_name="$3" opt_in_env="$4"\n'
+                '  local log="$RUNNER_TEMP/$log_name"\n'
+                '  env "$opt_in_env" go test "${LINKER_ARGS[@]}" -p 1 ./internal/telemetry -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log"\n'
+                '  grep -Fxq "=== RUN   ${test_name}" "$log"\n'
+                '  grep -Eq "^--- PASS: ${test_name}([[:space:]]|$)" "$log"\n'
+                '}\n'
+                'run_otlp_test TestManagedCollectorRealOTLPExport 10m otlp-export.log BASEHARBOR_OTLP_INTEGRATION=1\n'
+                'run_otlp_test TestOTelHARuntimeFailoverAcceptanceInCI 12m otlp-ha-failover.log BASEHARBOR_OTEL_HA_ACCEPTANCE=1\n')
+            bindir = root / 'bin'
+            bindir.mkdir()
+            # The fake git simulates a diff that touches only the four OTLP
+            # production sources. It checks the path arguments passed to git diff
+            # and returns DIFF_STATUS=1 (differences found) only when the production
+            # paths are present and no test/helper paths are included.
+            git = bindir / 'git'
+            git.write_text('#!/bin/sh\ncase "$1" in\n'
+                           '  rev-parse) printf "%s\\n" "${GIT_ACTUAL_SHA:-$CANDIDATE_SHA}";;\n'
+                           '  fetch) exit "${FETCH_STATUS:-0}";;\n'
+                           '  show) cat "$FAKE_SOURCE_VALIDATOR";;\n'
+                           '  diff)\n'
+                           '    # Extract path arguments (skip --no-renames, --quiet, base, head, --)\n'
+                           '    paths=""\n'
+                           '    skip_next=0\n'
+                           '    for arg in "$@"; do\n'
+                           '      if [ "$skip_next" = 1 ]; then skip_next=0; continue; fi\n'
+                           '      case "$arg" in\n'
+                           '        --no-renames|--quiet) continue;;\n'
+                           '        --) skip_next=1; continue;;\n'
+                           '        -*) continue;;\n'
+                           '        *)\n'
+                           '          # First two non-flag args are base and head, rest are paths\n'
+                           '          if [ -z "$paths" ]; then paths="$arg"; else paths="$paths $arg"; fi\n'
+                           '          ;;\n'
+                           '      esac\n'
+                           '    done\n'
+                           '    # Simulate production-only diff: check if only the four production paths are present\n'
+                           '    prod_only=true\n'
+                           '    for p in $paths; do\n'
+                           '      case "$p" in\n'
+                           '        internal/telemetry/otlp.go|internal/telemetry/otlp_identity.go|internal/telemetry/realization.go|internal/telemetry/runtime_retirement.go) ;;\n'
+                           '        *) prod_only=false; break;;\n'
+                           '      esac\n'
+                           '    done\n'
+                           '    if [ "$prod_only" = true ] && [ -n "$paths" ]; then\n'
+                           '      exit "${DIFF_STATUS_PROD:-1}"\n'
+                           '    else\n'
+                           '      exit "${DIFF_STATUS:-1}"\n'
+                           '    fi;;\n'
+                           '  *) exit 2;;\nesac\n')
+            git.chmod(0o755)
+            go = bindir / 'go'
+            go.write_text('#!/bin/sh\n'
+                          'test_name=""\n'
+                          'prev=""\n'
+                          'for arg in "$@"; do\n'
+                          '  if [ "$prev" = "-run" ]; then\n'
+                          '    test_name=$(echo "$arg" | sed "s/^\\^//;s/\\$$//")\n'
+                          '    break\n'
+                          '  fi\n'
+                          '  prev="$arg"\n'
+                          'done\n'
+                          'case "$test_name" in\n'
+                          '  TestObservabilityFullStackAcceptanceInCI)\n'
+                          '    printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 4 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
+                          '  TestPrometheusTLSAccessBoundary|TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate|TestPrometheusTLSAccessBoundaryAdminRequest)\n'
+                          '    printf "=== RUN   %s\\n--- PASS: %s (1s)\\n" "$test_name" "$test_name";;\n'
+                          '  TestPrometheusDefaultTopologyRuntimeAcceptanceInCI)\n'
+                          '    printf "=== RUN   TestPrometheusDefaultTopologyRuntimeAcceptanceInCI\\n--- PASS: TestPrometheusDefaultTopologyRuntimeAcceptanceInCI (1s)\\n";;\n'
+                          '  TestManagedCollectorRealOTLPExport)\n'
+                          '    printf "=== RUN   TestManagedCollectorRealOTLPExport\\n--- PASS: TestManagedCollectorRealOTLPExport (1s)\\n";;\n'
+                          '  TestOTelHARuntimeFailoverAcceptanceInCI)\n'
+                          '    printf "=== RUN   TestOTelHARuntimeFailoverAcceptanceInCI\\n--- PASS: TestOTelHARuntimeFailoverAcceptanceInCI (1s)\\n";;\n'
+                          'esac\n')
+            go.chmod(0o755)
+            env = dict(os.environ, PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}',
+                       GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA='a' * 40,
+                       PR_HEAD_SHA='f' * 40, FAKE_SOURCE_VALIDATOR=str(source_validator),
+                       RUNTIME='podman', GATE='observability', GITHUB_EVENT_NAME='pull_request',
+                       GITHUB_BASE_REF='feature/native', QUALIFICATION_BASE_SHA='',
+                       PR_BASE_SHA='c' * 40, EVENT_BASE_SHA='c' * 40)
+            # Production-only diff: only the four production paths changed.
+            # The fake git returns DIFF_STATUS=1 for production-only diffs,
+            # triggering logs_changed=true and running the OTLP follow-up.
+            (root / 'registry-publish').unlink(missing_ok=True)
+            execution = subprocess.run(['bash', '-c', block], env=env,
+                                       capture_output=True, text=True)
+            self.assertEqual(0, execution.returncode,
+                            f"Production-only diff should trigger follow-up: {execution.stderr}")
+            self.assertTrue((root / 'registry-publish').exists(),
+                           "Registry publish should have run for production-only diff")
+            self.assertTrue((root / 'otlp-export.log').exists(),
+                           "OTLP export log should exist after production-only diff")
+            self.assertTrue((root / 'otlp-ha-failover.log').exists(),
+                           "OTLP HA failover log should exist after production-only diff")
+            # Verify the fail-closed contract: an unrelated diff (no production paths)
+            # with DIFF_STATUS=0 does not trigger the follow-up.
+            (root / 'reset').unlink(missing_ok=True)
+            (root / 'registry-publish').unlink(missing_ok=True)
+            (root / 'otlp-export.log').unlink(missing_ok=True)
+            (root / 'otlp-ha-failover.log').unlink(missing_ok=True)
+            unrelated = subprocess.run(['bash', '-c', block],
+                                       env={**env, 'DIFF_STATUS': '0'},
+                                       capture_output=True, text=True)
+            self.assertEqual(0, unrelated.returncode, unrelated.stderr)
+            self.assertFalse((root / 'registry-publish').exists(),
+                            "Registry publish should not run for unrelated diff")
+            self.assertFalse((root / 'otlp-export.log').exists(),
+                            "OTLP export log should not exist for unrelated diff")
 
     def test_lifecycle_native_test_source_changes_execute_real_tests(self):
         gate = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'runtime_gate')

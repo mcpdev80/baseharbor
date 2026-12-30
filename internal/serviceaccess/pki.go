@@ -103,13 +103,18 @@ func EnsureTLSMaterial(ctx context.Context, issuer Issuer, policy Policy, dir st
 	}
 }
 
+// SourcePKIMaterial resolves only the protected source tree at dir, never the
+// projection beside it: ExistingTLSMaterial lets a complete projection answer
+// first, so rebuilding through it would keep bytes a retirement already dropped.
+func SourcePKIMaterial(policy Policy, dir string) (TLSMaterial, error) {
+	return existingTLSMaterialAt(policy, dir)
+}
+
 func ExistingTLSMaterial(policy Policy, dir string) (TLSMaterial, error) {
-	// The source-tree resolution is attempted, not demanded: under the
-	// managed-local source the gateway's runtime projection beside it gets
-	// its turn first, and a source error only decides when the projection
-	// cannot answer at all. Every other PKI source fails closed on its own
-	// resolution, unchanged (0428-091: the valkey and Keycloak
-	// redirected-projection CI regressions).
+	// Attempted, not demanded: under the managed-local source the projection
+	// beside it gets its turn first, and a source error only decides when the
+	// projection cannot answer at all. Other sources fail closed unchanged
+	// (0428-091: valkey and Keycloak redirected-projection regressions).
 	material, sourceErr := existingTLSMaterialAt(policy, dir)
 	if sourceErr != nil && policy.PKISource != PKIManagedLocal {
 		return TLSMaterial{}, sourceErr
@@ -120,32 +125,28 @@ func ExistingTLSMaterial(policy Policy, dir string) (TLSMaterial, error) {
 	gatewayDir := filepath.Dir(filepath.Clean(dir))
 	runtimeDir := filepath.Join(gatewayDir, "runtime")
 	// Managed-local reader support: the gateway's container-readable runtime
-	// projection (the layout projectGatewayMaterial writes: ca.pem,
-	// server.pem, server-key.pem and, wherever an identity is enrolled,
-	// client-cert.pem/client-key.pem) is the material the boundary itself
-	// mounts, regenerated from the protected pki/ source on every reconcile.
-	// A consumer that reads service-access/pki therefore resolves the SAME
-	// bytes by preferring the projection sitting beside it, whenever that
-	// projection is complete (an HTTP gateway's runtime/server-key.pem exists
-	// beside runtime/server.pem; a TCP gateway projects only the combined
-	// runtime/server.pem, so its readers keep the source-tree layout) and
-	// valid. The pki/ layout stays the fallback:
-	// a provider whose gateway projection was never reconciled fails closed
-	// exactly as before, and an external/BYOC source is untouched (its
-	// material resolves from the policy paths). Where a complete projection
-	// EXISTS, a client pair it no longer carries is a retired identity: this
-	// reader never resurrects a stale pki/ pair behind the boundary's back.
+	// projection (ca.pem, server.pem, server-key.pem and, wherever an identity
+	// is enrolled, client-cert.pem/client-key.pem) is the material the boundary
+	// itself mounts, regenerated from the protected pki/ source on every
+	// reconcile. A consumer that reads service-access/pki therefore resolves the
+	// SAME bytes by preferring the projection beside it, whenever that projection
+	// is complete (an HTTP gateway's runtime/server-key.pem exists beside
+	// runtime/server.pem; a TCP gateway projects only the combined
+	// runtime/server.pem, so its readers keep the source-tree layout) and valid.
+	// The pki/ layout stays the fallback: a provider whose gateway projection was
+	// never reconciled fails closed exactly as before, and an external/BYOC source
+	// is untouched. Where a complete projection EXISTS, a client pair it no longer
+	// carries is a retired identity: this reader never resurrects a stale pki/
+	// pair behind the boundary's back.
 	projected := managedLocalProjection(policy, runtimeDir)
 	// The layout marker is read with os.Lstat, not os.Stat: an ABSENT key
-	// (ErrNotExist — the TCP/combined layout, projectTCPMaterial, keeps
-	// both pointers on the combined runtime/server.pem) means "no per-file
-	// projection" and the source tree keeps resolving, unchanged. A key
-	// that EXISTS at all — regular file or symlink, dangling or redirected
-	// — IS this gateway's projection and is judged below; os.Stat would
-	// answer through a redirected key's TARGET and reclassify a tampered
-	// projection as "no projection", silently resolving the source tree
-	// behind the boundary's back (0428-091: the valkey and
-	// redirected-projection CI regressions).
+	// (ErrNotExist — the TCP/combined layout keeps both pointers on the
+	// combined runtime/server.pem) means "no per-file projection" and the source
+	// tree keeps resolving, unchanged. A key that EXISTS at all — regular file or
+	// symlink, dangling or redirected — IS this gateway's projection and is judged
+	// below; os.Stat would answer through a redirected key's TARGET and
+	// reclassify a tampered projection as "no projection", silently resolving the
+	// source tree behind the boundary's back (0428-091 regressions).
 	if _, statErr := os.Lstat(projected.ServerKey); statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return TLSMaterial{}, statErr
 	} else if statErr == nil {

@@ -38,6 +38,7 @@ const (
 type Runtime interface {
 	ConfigProject(context.Context, string, string, string) error
 	UpProject(context.Context, string, string, string) error
+	DownProject(context.Context, string, string, string) error
 	DestroyProject(context.Context, string, string, string) error
 }
 
@@ -428,50 +429,35 @@ func EnsureProviderFilesWithTraceBackendForEnvironmentAt(ctx context.Context, is
 	if err := os.WriteFile(files.Env, []byte("BASEHARBOR_OTLP_PORT="+port+"\n"), 0o600); err != nil {
 		return ProviderFiles{}, err
 	}
-	accessPolicy, err := serviceaccess.Resolve(environment, "opentelemetry-collector", serviceaccess.AuthenticationMTLS)
+	memberPolicy, err := managedOTLSPolicy(environment)
 	if err != nil {
 		return ProviderFiles{}, err
 	}
-	requireClientCertificate := accessPolicy.AuthenticationRequired && accessPolicy.Authentication == serviceaccess.AuthenticationMTLS
+	requireClientCertificate := memberPolicy.AuthenticationRequired && memberPolicy.Authentication == serviceaccess.AuthenticationMTLS
 	if err := os.WriteFile(files.Config, []byte(collectorConfigWithTraceBackendAccess(traceEndpoint, requireClientCertificate)), 0o644); err != nil {
 		return ProviderFiles{}, err
 	}
-	// The Collector image runs as a non-root user. This generated configuration
-	// contains no credentials and must be readable through the read-only bind
-	// mount, while the provider directory and runtime.env remain owner-only.
 	if err := os.Chmod(files.Config, 0o644); err != nil {
 		return ProviderFiles{}, err
 	}
-	// Keep the public/workload service identity stable at "otel-collector".
-	// HA members use the same server identity behind the authenticated frontend;
-	// the frontend terminates the client-authenticated mTLS contract and verifies
-	// each member with the provider CA.
-	accessPolicy.ServerName = "otel-collector"
-	memberPolicy := accessPolicy
-	memberPolicy.AuthenticationRequired = true
-	memberPolicy.Authentication = serviceaccess.AuthenticationMTLS
-	memberTLS, err := serviceaccess.EnsureNativeTLS(ctx, issuer, memberPolicy, filepath.Join(files.Dir, "members"), append([]string{"otel-collector"}, providertopology.Names("otel-collector", members)...)...)
+	memberTLS, err := serviceaccess.EnsureNativeTLS(ctx, issuer, memberPolicy, ManagedOTLPMembersDir(files.Dir), managedOTLPCertificateNames(members)...)
 	if err != nil {
 		return ProviderFiles{}, err
 	}
-	accessSpec := serviceaccess.HTTPGatewaySpec{
-		ServiceName:               "otel-collector-access",
-		Upstreams:                 collectorUpstreams(members),
-		UpstreamTrustFile:         memberTLS.Material.CA,
-		UpstreamServerName:        "otel-collector",
-		UpstreamClientCertificate: memberTLS.Material.ClientCertificate,
-		UpstreamClientKey:         memberTLS.Material.ClientKey,
-		PublishedPortEnv:          "BASEHARBOR_OTLP_PORT",
-		ContainerPort:             4318,
-		Networks:                  []string{"telemetry"},
-		NetworkAliases:            []string{"otel-collector"},
-		RequireClient:             requireClientCertificate,
+
+	// For HA mode (members > 1), use gateway for failover; otherwise direct native TLS.
+	// The gateway PKI is reconciled under files.Dir (the provider root), NOT under
+	// the member tree, so the two identities cannot overwrite each other's pki/.
+	var composeContent string
+	if members > 1 {
+		composeContent, err = ensureHAComposeWithGateway(ctx, issuer, memberPolicy, memberTLS, files, traceNetwork, members, requireClientCertificate)
+	} else {
+		composeContent = providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork, memberTLS, files.Network, members, requireClientCertificate)
 	}
-	accessFiles, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, accessPolicy, files.Dir, accessSpec)
 	if err != nil {
 		return ProviderFiles{}, err
 	}
-	if err := os.WriteFile(files.Compose, []byte(providerComposeYAMLWithTraceNetworkAndAccessForNetwork(traceNetwork, accessFiles, files.Network, members)), 0o600); err != nil {
+	if err := os.WriteFile(files.Compose, []byte(composeContent), 0o600); err != nil {
 		return ProviderFiles{}, err
 	}
 	return files, nil
@@ -484,7 +470,6 @@ func ExistingProviderFiles() (ProviderFiles, error) {
 	}
 	return ExistingProviderFilesAt(dataDir, "")
 }
-
 func ExistingProviderFilesAt(dataDir, namespace string) (ProviderFiles, error) {
 	dir := filepath.Join(filepath.Clean(dataDir), "providers", "opentelemetry-collector")
 	files := ProviderFiles{
@@ -599,6 +584,87 @@ func providerComposeYAMLWithTraceNetworkAndAccessForNetwork(traceNetwork string,
 	return b.String()
 }
 
+// providerComposeYAMLWithTraceNetworkAndNativeTLS generates compose configuration
+// for OTel Collector with native TLS termination. No gateway proxy is used.
+func providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork string, memberTLS serviceaccess.NativeTLSFiles, telemetryNetwork string, members int, requireClientCertificate bool) string {
+	// Each member gets a stable alias for DNS verification; first member gets published port.
+	member := func(name string, publishedPort bool, aliases []string, includeTraces bool) string {
+		ports := ""
+		if publishedPort {
+			ports = fmt.Sprintf("    ports:\n      - \"127.0.0.1:${BASEHARBOR_OTLP_PORT}:4318\"\n")
+		}
+		var networkLines strings.Builder
+		networkLines.WriteString("    networks:\n      telemetry:\n        aliases:\n")
+		for _, alias := range aliases {
+			fmt.Fprintf(&networkLines, "          - %s\n", alias)
+		}
+		if includeTraces {
+			networkLines.WriteString("      traces: {}\n")
+		}
+		return fmt.Sprintf(`  %s:
+    image: %s
+    restart: unless-stopped
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+%s    volumes:
+      - ./collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - ./members/service-access/runtime:/run/baseharbor/tls:ro
+%s`, name, ProviderImage, ports, networkLines.String())
+	}
+
+	var traceNetworkDecl string
+	hasTraceNetwork := strings.TrimSpace(traceNetwork) != ""
+	if hasTraceNetwork {
+		traceNetworkDecl = fmt.Sprintf("  traces:\n    external: true\n    name: %q\n", strings.TrimSpace(traceNetwork))
+	}
+
+	var b strings.Builder
+	b.WriteString("services:\n")
+	memberNames := providertopology.Names(ProviderService, members)
+	for i, name := range memberNames {
+		// First member gets the stable alias and the published port; remaining members
+		// only get the metrics alias.
+		aliases := []string{"otel-collector-metrics"}
+		if i == 0 {
+			// The first member is the stable ingress point; add the canonical service name
+			// so workload bindings and the reader verify one DNS identity.
+			aliases = append([]string{ManagedOTLSServerName}, aliases...)
+		}
+		b.WriteString(member(name, i == 0, aliases, hasTraceNetwork))
+	}
+	b.WriteString("networks:\n")
+	fmt.Fprintf(&b, "  telemetry:\n    name: %q\n", telemetryNetwork)
+	b.WriteString(traceNetworkDecl)
+	return b.String()
+}
+
+// providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway generates compose for HA mode with gateway.
+// The spec is the SAME HTTPGatewaySpec used to create the gateway via EnsureHTTPGateway,
+// so the Caddyfile upstream list, TLS projection paths and compose mounts cannot drift.
+func providerComposeYAMLWithTraceNetworkAndNativeTLSAndGateway(traceNetwork string, memberTLS serviceaccess.NativeTLSFiles, gatewayFiles serviceaccess.HTTPGatewayFiles, telemetryNetwork string, members int, spec serviceaccess.HTTPGatewaySpec) string {
+	hasTraceNetwork := strings.TrimSpace(traceNetwork) != ""
+	var b strings.Builder
+	b.WriteString("services:\n")
+	for _, name := range providertopology.Names(ProviderService, members) {
+		netLines := "    networks:\n      telemetry:\n        aliases:\n          - otel-collector-metrics\n"
+		if hasTraceNetwork {
+			netLines += "      traces: {}\n"
+		}
+		b.WriteString(fmt.Sprintf("  %s:\n    image: %s\n    restart: unless-stopped\n    read_only: true\n    cap_drop: [\"ALL\"]\n    security_opt: [\"no-new-privileges:true\"]\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,nodev\n    command: [\"--config=/etc/otelcol-contrib/config.yaml\"]\n%s    volumes:\n      - ./collector.yaml:/etc/otelcol-contrib/config.yaml:ro\n      - ./members/service-access/runtime:/run/baseharbor/tls:ro\n", name, ProviderImage, netLines))
+	}
+	b.WriteString(serviceaccess.HTTPGatewayComposeService(gatewayFiles, spec))
+	b.WriteString("networks:\n")
+	fmt.Fprintf(&b, "  telemetry:\n    name: %q\n", telemetryNetwork)
+	if hasTraceNetwork {
+		fmt.Fprintf(&b, "  traces:\n    external: true\n    name: %q\n", strings.TrimSpace(traceNetwork))
+	}
+	return b.String()
+}
+
 func collectorConfig() string {
 	return collectorConfigWithTraceBackend("")
 }
@@ -677,47 +743,12 @@ func providerEndpoint(files ProviderFiles) (string, error) {
 	return "", errors.New("OpenTelemetry Collector port is not materialized")
 }
 
-func managedOTLPHTTPClient(environment string, files ProviderFiles) (*http.Client, error) {
-	policy, err := serviceaccess.Resolve(environment, "opentelemetry-collector", serviceaccess.AuthenticationMTLS)
-	if err != nil {
-		return nil, err
-	}
-	policy.ServerName = "otel-collector"
-	material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(files.Dir, "service-access", "pki"))
-	if err != nil {
-		return nil, fmt.Errorf("load OpenTelemetry Collector service access identity: %w", err)
-	}
-	client, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
-	if err != nil {
-		return nil, err
-	}
-	return withOTelHostHeader(client, policy.ServerName), nil
-}
-
-type otelHostHeaderTransport struct {
-	base http.RoundTripper
-	host string
-}
-
-func (t otelHostHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
-	clone.Host = t.host
-	return t.base.RoundTrip(clone)
-}
-
-func withOTelHostHeader(client *http.Client, host string) *http.Client {
-	if client == nil || strings.TrimSpace(host) == "" {
-		return client
-	}
-	base := client.Transport
-	if base == nil {
-		base = http.DefaultTransport
-	}
-	copyClient := *client
-	copyClient.Transport = otelHostHeaderTransport{base: base, host: host}
-	return &copyClient
-}
-
+// managedOTLSTLSMaterial resolves the shared member identity from the SAME
+// projection Ensure reconciled. Every reader of the managed OTLP trust goes
+// through this one function so the write path and the read path cannot name
+// different directories again. The environment is the one input the reader must
+// carry, because it is what the shared policy is keyed by; the managed
+// Collector's own posture is fixed inside managedOTLSPolicy, so it cannot drift.
 func waitOTLP(ctx context.Context, client *http.Client, endpoint string) error {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()

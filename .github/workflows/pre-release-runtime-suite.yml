@@ -647,20 +647,25 @@ jobs:
             [ "$diff_status" -eq 1 ] || exit "$diff_status"
             logs_changed=true
           fi
-          # The Prometheus TLS access boundary test and the Prometheus HA follow-up
-          # are part of the observability acceptance proof: a change to their source
-          # must re-run the follow-up. Same fail-closed diff contract as the renderer
-          # check above.
+          # Prometheus/OTLP acceptance: source changes trigger follow-up.
           if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- \
             internal/metrics/topology_runtime_integration_test.go \
             internal/metrics/prometheus_ha_runtime_integration_test.go \
-            scripts/ci-observability-prometheus-follow-up.sh; then
+            internal/telemetry/otlp_integration_test.go \
+            internal/telemetry/otlp_ha_runtime_integration_test.go \
+            internal/telemetry/otlp.go \
+            internal/telemetry/otlp_identity.go \
+            internal/telemetry/realization.go \
+            internal/telemetry/runtime_retirement.go \
+            scripts/ci-observability-prometheus-follow-up.sh \
+            scripts/ci-observability-otlp-follow-up.sh; then
             :
           else
             diff_status=$?
             [ "$diff_status" -eq 1 ] || exit "$diff_status"
             logs_changed=true
           fi
+
           if [ "$logs_changed" = true ]; then
             bash scripts/ci-runtime-reset.sh "$RUNTIME"
             if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
@@ -708,10 +713,8 @@ jobs:
                 | tee "$RUNNER_TEMP/prometheus-default-topology.log"
             grep -Fxq "=== RUN   TestPrometheusDefaultTopologyRuntimeAcceptanceInCI" "$RUNNER_TEMP/prometheus-default-topology.log"
             grep -Eq "^--- PASS: TestPrometheusDefaultTopologyRuntimeAcceptanceInCI([[:space:]]|$)" "$RUNNER_TEMP/prometheus-default-topology.log"
-            # Keep the mandatory Prometheus follow-up below the 21 KB inline-run
-            # limit; the helper preserves the exact test, opt-in, linker, log,
-            # RUN, and PASS contracts for both Docker and rootless Podman.
             bash scripts/ci-observability-prometheus-follow-up.sh "${native_test_linker[@]}"
+            bash scripts/ci-observability-otlp-follow-up.sh "${native_test_linker[@]}"
           fi
         fi
     - name: Preserve demo runtime diagnostics

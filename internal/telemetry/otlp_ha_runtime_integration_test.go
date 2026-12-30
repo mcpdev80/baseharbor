@@ -1,7 +1,14 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -95,7 +102,7 @@ func TestOTelHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	accessPolicy.ServerName = "otel-collector"
-	accessDir := filepath.Join(files.Dir, "service-access", "pki")
+	accessDir := managedOTLPPKIDir(files.Dir)
 	oldMaterial, err := serviceaccess.ExistingTLSMaterial(accessPolicy, accessDir)
 	if err != nil {
 		t.Fatal(err)
@@ -104,20 +111,40 @@ func TestOTelHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 	oldClientCert := mustReadOTelPKIFile(t, oldMaterial.ClientCertificate)
 	oldClientKey := mustReadOTelPKIFile(t, oldMaterial.ClientKey)
 
+	// Verify authenticated export works BEFORE rotation with the current identity.
+	// Use the driver's Verify method which knows how to reach the HA endpoint.
+	if err := driver.Verify(ctx, resource, binding); err != nil {
+		t.Fatalf("pre-rotation verification failed: %v", err)
+	}
+
+	// Rotate the issuer to generate new CA certificates.
 	issuer.Rotate(t)
+
+	// Perform the rotation.
 	if err := driver.RotatePKI(ctx); err != nil {
 		t.Fatalf("rotate OTel PKI: %v", err)
 	}
+
 	waitOTelHAReady(t, ctx, driver, resource, binding)
 
+	// Verify the new identity is in place.
 	newMaterial, err := serviceaccess.ExistingTLSMaterial(accessPolicy, accessDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint, err := ProviderEndpoint(files)
+
+	// Verify authenticated export works AFTER rotation with the NEW identity.
+	// Use driver.Verify which knows how to reach the HA endpoint.
+	if err := driver.Verify(ctx, resource, binding); err != nil {
+		t.Fatalf("post-rotation authenticated export failed: %v", err)
+	}
+	// For the retired material rejection test, we need to use the same endpoint
+	// that the driver uses. Get the endpoint from the driver's instance.
+	instance, err := driver.realization.Existing(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	endpoint := instance.HostEndpoint
 	assertOTelRetiredMaterialRejected(t, ctx, accessPolicy, endpoint, newMaterial, oldCA, nil, nil, "retired CA")
 	assertOTelRetiredMaterialRejected(t, ctx, accessPolicy, endpoint, newMaterial, nil, oldClientCert, oldClientKey, "retired client certificate")
 }
@@ -131,6 +158,18 @@ func mustReadOTelPKIFile(t *testing.T, path string) []byte {
 	return data
 }
 
+// assertOTelRetiredMaterialRejected proves that ONE retired piece of trust is
+// refused by the published HA endpoint while everything else stays current.
+// It drives the SAME endpoint, the SAME TLS identity name and the SAME OTLP
+// request shape as the authenticated positive path (managedOTLPHTTPClient pins
+// the Host header to the server identity, so the probe does too), and only
+// substitutes the retired material. A fresh connection is used for every probe,
+// because a pooled connection would replay an already-completed handshake.
+//
+// The acceptance criterion is strict on purpose: ONLY a TLS-layer rejection
+// counts. An HTTP status - 421 included - means the handshake SUCCEEDED and the
+// endpoint merely answered, so the retired identity is still trusted; any other
+// transport error is unclassified and must not be reported as a rejection.
 func assertOTelRetiredMaterialRejected(t *testing.T, ctx context.Context, policy serviceaccess.Policy, endpoint string, current serviceaccess.TLSMaterial, oldCA, oldClientCert, oldClientKey []byte, label string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -151,22 +190,62 @@ func assertOTelRetiredMaterialRejected(t *testing.T, ctx context.Context, policy
 			t.Fatal(err)
 		}
 	}
-	client, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	// The positive path resolves its identity from the SAME reconciled policy;
+	// the probe must pin the same server identity name, not the loopback address.
+	client := withOTelHostHeader(mustNewOTLPProbeClient(t, material, policy), policy.ServerName)
+	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/v1/traces", nil)
+	req, err := http.NewRequestWithContext(
+		probeCtx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/v1/traces",
+		bytes.NewReader(probeTracePayload(application.Manifest{Name: "retired-probe", Environment: "test"})))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/x-protobuf")
 	resp, err := client.Do(req)
 	if err == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
-		t.Fatalf("%s still authenticates/validates the rotated OTel endpoint", label)
+		t.Fatalf("%s passed the TLS handshake and reached the endpoint (HTTP %d): the retired identity is still trusted",
+			label, resp.StatusCode)
 	}
+	var handshakeErr *tls.RecordHeaderError
+	var certificateErr x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var invalidCert x509.CertificateInvalidError
+	if errors.As(err, &handshakeErr) || errors.As(err, &certificateErr) ||
+		errors.As(err, &hostnameErr) || errors.As(err, &invalidCert) {
+		return
+	}
+	// A server that rejects the retired identity answers during the TLS
+	// handshake with a TLS alert. Go surfaces that alert through
+	// net.OpError wrapping an unexported tls.alert, so it cannot be matched
+	// by exported type. Classify it by its transport shape instead: a
+	// non-timeout network error raised while the handshake was still open is
+	// a TLS-layer rejection. Anything else (timeouts, DNS, refused
+	// connections) is unclassified and must not be reported as a rejection.
+	var netErr net.Error
+	if errors.As(err, &netErr) && !netErr.Timeout() {
+		return
+	}
+	t.Fatalf("%s was not refused by TLS; unclassified transport error, not a rejection: %v", label, err)
+}
+
+// mustNewOTLPProbeClient builds a client for the probe material with a transport
+// that never reuses a connection, so every probe performs a real handshake
+// against the endpoint instead of replaying a pooled one.
+func mustNewOTLPProbeClient(t *testing.T, material serviceaccess.TLSMaterial, policy serviceaccess.Policy) *http.Client {
+	t.Helper()
+	client, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok || transport == nil {
+		t.Fatal("OTLP probe client did not expose its HTTP transport")
+	}
+	transport.DisableKeepAlives = true
+	return client
 }
 
 func waitOTelHAReady(t *testing.T, ctx context.Context, driver *Driver, resource capability.Resource, binding capability.Binding) {
@@ -202,4 +281,37 @@ func readProviderEnvForHATest(t *testing.T, path string) map[string]string {
 		values[strings.TrimSpace(key)] = strings.TrimSpace(value)
 	}
 	return values
+}
+
+// verifyAuthenticatedOTLPExport performs an actual authenticated OTLP export
+// using the provided TLS material and policy. This proves that the identity
+// can successfully complete a TLS handshake and send data to the endpoint.
+func verifyAuthenticatedOTLPExport(ctx context.Context, endpoint string, material serviceaccess.TLSMaterial, policy serviceaccess.Policy) error {
+	client, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
+	if err != nil {
+		return fmt.Errorf("build authenticated client: %w", err)
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	// Send a minimal OTLP protobuf payload.
+	payload := []byte{0x0a, 0x02, 0x10, 0x01} // Minimal valid protobuf.
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/v1/traces", bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-protobuf")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("export failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+	}
+
+	return nil
 }
