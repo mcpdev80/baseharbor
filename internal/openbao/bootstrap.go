@@ -833,28 +833,3 @@ func BootstrapProgress(ctx context.Context, executor Executor, files bhruntime.F
 
 	report("verifying manager access after root-token revocation")
 	if err := CheckManager(ctx, executor, files); err != nil {
-		return fmt.Errorf("verify OpenBao manager after root revocation: %w", err)
-	}
-	return nil
-}
-
-func Unseal(ctx context.Context, executor Executor, files bhruntime.Files, recoveryPath string) error {
-	state, err := Inspect(ctx, executor, files)
-	if err != nil {
-		return err
-	}
-	if !state.Initialized {
-		return ErrNotInitialized
-	}
-	bundle, err := loadRecoveryFile(recoveryPath)
-	if err != nil {
-		return err
-	}
-	if err := unsealAllMembersWithKey(ctx, executor, files, bundle.UnsealKeys[0]); err != nil {
-		return err
-	}
-	if files.HA {
-		return waitForActiveGateway(ctx, executor, files)
-	}
-	return nil
-}
