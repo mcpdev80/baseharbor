@@ -168,8 +168,11 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		delete(service, "user")
 	}
 
-	// Second pass: normalize digest-pinned images to base images.
-	// This accepts legitimate transaction output from provider upgrades.
+	// Second pass: check for digest pins and normalize them.
+	// After a verified provider upgrade transaction, images legitimately carry
+	// digest pins (tag@sha256:...). This pass recognizes such transaction
+	// artifacts and replaces them with their base images for comparison.
+	hasDigestPin := false
 	for _, rawService := range services {
 		service, ok := rawService.(map[string]any)
 		if !ok {
@@ -180,10 +183,10 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 			continue
 		}
 		// Check if image is digest-pinned
-		if _, isDigestPinned := splitImageDigest(image); isDigestPinned {
-			// Extract base image (without digest)
-			baseImage, _ := splitImageDigest(image)
-			// Validate the base image is a known expected image
+		baseImage, isDigestPinned := splitImageDigest(image)
+		if isDigestPinned {
+			hasDigestPin = true
+			// Must be a known expected image
 			_, supported := legacyControlPlaneUserForImage(baseImage)
 			if !supported {
 				return false
@@ -191,6 +194,14 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 			// Replace with base image for comparison with canonical
 			service["image"] = baseImage
 		}
+	}
+
+	// Strict ownership check: if we have no legacy users AND no digest pins,
+	// this is a completely foreign Compose and must be rejected.
+	// This ensures we don't accept arbitrary modifications that happen to match
+	// the expected structure.
+	if len(legacyUsers) == 0 && !hasDigestPin {
+		return false
 	}
 
 	// Compare the structure against the canonical shape.
@@ -202,24 +213,6 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		return false
 	}
 	return reflect.DeepEqual(observed, expected)
-}
-
-// hasDigestPins checks if any service in the map has a digest-pinned image.
-func hasDigestPins(services map[string]any) bool {
-	for _, rawService := range services {
-		service, ok := rawService.(map[string]any)
-		if !ok {
-			continue
-		}
-		image, exists := service["image"].(string)
-		if !exists {
-			continue
-		}
-		if _, hasDigest := splitImageDigest(image); hasDigest {
-			return true
-		}
-	}
-	return false
 }
 
 // splitImageDigest splits an image reference into base and digest components.
