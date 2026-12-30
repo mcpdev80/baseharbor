@@ -2373,6 +2373,7 @@ jobs:
           set -euo pipefail
           output="$RUNNER_TEMP/gateway-docker-test.jsonl"
           export GATEWAY_CADDY_BIN="${RUNNER_TEMP:-/tmp}/caddy-2.11.4"
+          export REQUIRE_GATEWAY_CADDY=1
           set +e
           go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI|TestGatewayRequestBodyBudgetOnAllListeners|TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy)$' > "$output" 2>&1
           status=$?
@@ -2434,6 +2435,7 @@ jobs:
           set -euo pipefail
           output="$RUNNER_TEMP/gateway-podman-test.jsonl"
           export GATEWAY_CADDY_BIN="${RUNNER_TEMP:-/tmp}/caddy-2.11.4"
+          export REQUIRE_GATEWAY_CADDY=1
           set +e
           go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI|TestGatewayRequestBodyBudgetOnAllListeners|TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy)$' > "$output" 2>&1
           status=$?
