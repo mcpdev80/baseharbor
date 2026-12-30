@@ -72,11 +72,11 @@ func (e RuntimeBackendProbeExecutor) ProbeBackend(ctx context.Context, probe Bac
 		return e.execute(ctx, service, "sh", "-ec", command)
 	case BackendProbeCachePing:
 		service := runtimeServiceName("valkey", instance)
-		command := fmt.Sprintf(`VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --tls --cacert /run/baseharbor/tls/ca.pem -h %s -p 6379 ping`, valkeyAccessService(instance))
+		command := fmt.Sprintf(`VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --tls --cacert /run/baseharbor/tls/ca.pem -h %s -p 6379 ping`, service)
 		return e.execute(ctx, service, "sh", "-ec", command)
 	case BackendProbeDurableKeyValueRW:
 		service := runtimeServiceName("valkey", instance)
-		command := fmt.Sprintf(`VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --tls --cacert /run/baseharbor/tls/ca.pem -h %s -p 6379 set __baseharbor_verify__ durable >/dev/null && VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --tls --cacert /run/baseharbor/tls/ca.pem -h %s -p 6379 get __baseharbor_verify__ && VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --tls --cacert /run/baseharbor/tls/ca.pem -h %s -p 6379 del __baseharbor_verify__ >/dev/null`, valkeyAccessService(instance), valkeyAccessService(instance), valkeyAccessService(instance))
+		command := fmt.Sprintf(`VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --tls --cacert /run/baseharbor/tls/ca.pem -h %s -p 6379 set __baseharbor_verify__ durable >/dev/null && VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --tls --cacert /run/baseharbor/tls/ca.pem -h %s -p 6379 get __baseharbor_verify__ && VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --tls --cacert /run/baseharbor/tls/ca.pem -h %s -p 6379 del __baseharbor_verify__ >/dev/null`, service, service, service)
 		return e.execute(ctx, service, "sh", "-ec", command)
 	default:
 		return "", fmt.Errorf("unsupported backend probe %q", probe.Kind)

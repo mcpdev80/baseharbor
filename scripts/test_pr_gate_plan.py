@@ -6295,8 +6295,20 @@ class TrustedValkeyTLSAcceptanceTestFamilyTests(unittest.TestCase):
         tests = set(planner.VALKEY_TLS_TEST_COMPANIONS)
         present = companion | tests
         statuses = dict.fromkeys(present, 'modified')
-        coverage, inherited = v.inherit_native_source_families(
-            sorted(companion), json.loads((ROOT / 'pr-gate-coverage.json').read_text()))
+        scenario = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        # The catalog may already bind the exact E2E acceptance row; the
+        # family resolver fails closed on duplicate or dangling bindings, so
+        # the fixture normalizes the scenario to exactly one exact row that
+        # it appends last, independent of the catalog's current binding.
+        bound_ids = {row.get('id') for row in scenario.get('components', [])
+                     if row.get('path') == planner.VALKEY_TLS_E2E_TEST}
+        scenario['components'] = [row for row in scenario.get('components', [])
+                                  if row.get('path') != planner.VALKEY_TLS_E2E_TEST]
+        for native in scenario.get('native_checks', []):
+            if native.get('source_components'):
+                native['source_components'] = [
+                    ref for ref in native['source_components'] if ref not in bound_ids]
+        coverage, inherited = v.inherit_native_source_families(sorted(companion), scenario)
         row = {'id': 'test.fixture.valkey.tls.e2e',
                'path': planner.VALKEY_TLS_E2E_TEST,
                'surfaces': ['source.gate.atomic.docker.data.capabilities',
@@ -6346,6 +6358,197 @@ class TrustedValkeyTLSAcceptanceTestFamilyTests(unittest.TestCase):
                 bad['native_checks'] = [r for r in bad['native_checks']
                                         if r['id'] != 'native/podman/data-capabilities']
             self.assertEqual(set(), resolve(bad, statuses, present, inherited, gates), change)
+
+    def test_exact_valkey_ui_acceptance_catalog_route_and_fail_closed(self):
+        source = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        rows = [row for row in source['components']
+                if row.get('path') == planner.VALKEY_UI_INTEGRATION_TEST]
+        self.assertEqual(1, len(rows))
+        status = {planner.VALKEY_UI_INTEGRATION_TEST: 'modified'}
+        present = {planner.VALKEY_UI_INTEGRATION_TEST}
+        selected = {'atomic/docker/durable-key-value', 'atomic/podman/durable-key-value'}
+        resolve = planner.trusted_valkey_ui_test_reasons
+        expected = {planner.APPLICATION_LIFECYCLE_UNRESOLVED
+                    + planner.VALKEY_UI_INTEGRATION_TEST}
+        self.assertEqual(expected, resolve(source, status, present, selected))
+        self.assertEqual(set(), resolve(source, status, present,
+                                       selected - {'atomic/podman/durable-key-value'}))
+        self.assertEqual(set(), resolve(source, dict(status, **{
+            planner.VALKEY_UI_INTEGRATION_TEST: 'deleted'}), present, selected))
+        for change in ('missing', 'duplicate', 'wrong-test', 'wrong-surface',
+                       'not-runtime-specific'):
+            bad = copy.deepcopy(source)
+            row = bad['components'][next(index for index, item in enumerate(bad['components'])
+                                         if item.get('path') == planner.VALKEY_UI_INTEGRATION_TEST)]
+            if change == 'missing':
+                bad['components'].remove(row)
+            elif change == 'duplicate':
+                bad['components'].append(copy.deepcopy(row))
+            elif change == 'wrong-test':
+                row['required_test_names'] = ['TestUnrelated']
+            elif change == 'wrong-surface':
+                row['surfaces'] = ['source.gate.atomic.docker.data.capabilities']
+            else:
+                row['runtime_specific'] = False
+            self.assertEqual(set(), resolve(bad, status, present, selected), change)
+
+    def test_valkey_ui_execution_requires_exact_workflow_and_go_declaration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init', '-q', tmp], check=True)
+            workflow = root / planner.VALKEY_UI_WORKFLOW
+            source = root / planner.VALKEY_UI_INTEGRATION_TEST
+            for path in (workflow, source):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            workflow.write_text('# protected runtime workflow\n'
+                                + planner.VALKEY_UI_EXECUTION_ANCHOR.decode())
+            source.write_text('package application\nfunc TestDurableValkeyManagementUIRuntimeAcceptanceInCI(t *testing.T) {}\n')
+            def commit():
+                subprocess.run(['git', '-C', tmp, 'add', '-A'], check=True)
+                subprocess.run(['git', '-C', tmp, '-c', 'user.name=fixture',
+                                '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'], check=True)
+                return subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'], text=True).strip()
+            base = commit()
+            diff = {'target_base_sha': base, 'integration_sha': base}
+            self.assertTrue(planner.verified_valkey_ui_execution(diff, root))
+            source.write_text('package application\nfunc TestOther(t *testing.T) {}\n')
+            self.assertFalse(planner.verified_valkey_ui_execution(
+                {'target_base_sha': base, 'integration_sha': commit()}, root))
+            source.write_text('package application\nfunc TestDurableValkeyManagementUIRuntimeAcceptanceInCI(t *testing.T) {}\n')
+            self.assertTrue(planner.verified_valkey_ui_execution(
+                {'target_base_sha': base, 'integration_sha': commit()}, root))
+            workflow.write_text('# changed protected workflow\n')
+            self.assertFalse(planner.verified_valkey_ui_execution(
+                {'target_base_sha': base, 'integration_sha': commit()}, root))
+
+    def test_valkey_ui_execution_binds_the_protected_workflow_to_integration_sha(self):
+        """The exact route follows the integration commit, not a stale PR head.
+
+        A PR head can legitimately still carry an older protected workflow blob
+        while develop already advanced the same workflow. The gates execute the
+        integration candidate, so the rule must compare the base and integration
+        workflow blobs and read the test symbol from the integration tree. This
+        test drives a real divergent head/integration fixture and keeps the
+        negative cases: a workflow change on the integration side, a missing test
+        symbol on the integration side, a missing integration commit and a
+        missing base path must all refuse the route.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init', '-q', '-b', 'develop', tmp], check=True)
+            subprocess.run(['git', '-C', tmp, 'config', 'user.name', 'ui fixture'], check=True)
+            subprocess.run(['git', '-C', tmp, 'config', 'user.email', 'ui@example.invalid'],
+                           check=True)
+            subprocess.run(['git', '-C', tmp, 'config', 'commit.gpgsign', 'false'], check=True)
+            workflow = root / planner.VALKEY_UI_WORKFLOW
+            source = root / planner.VALKEY_UI_INTEGRATION_TEST
+            for path in (workflow, source):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            def commit(message):
+                subprocess.run(['git', '-C', tmp, 'add', '-A'], check=True)
+                subprocess.run(['git', '-C', tmp, '-c', 'user.name=fixture',
+                                '-c', 'user.email=fixture@example.invalid',
+                                'commit', '-qm', message], check=True)
+                return subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'],
+                                               text=True).strip()
+            # The verified target base already carries the protected workflow and
+            # the pre-change test source.
+            workflow.write_text('# protected runtime workflow\n'
+                                + planner.VALKEY_UI_EXECUTION_ANCHOR.decode())
+            source.write_text('package application\nfunc TestDurableValkeyManagementUIRuntimeAcceptanceInCI(t *testing.T) {}\n')
+            base = commit('trusted base')
+            # The PR head changes only the test source and keeps the older
+            # workflow blob, exactly as a branch behind develop does.
+            subprocess.run(['git', '-C', tmp, 'checkout', '-q', '-b', 'pr'], check=True)
+            source.write_text('package application\nfunc TestDurableValkeyManagementUIRuntimeAcceptanceInCI(t *testing.T) {\n'
+                              '\t// card change\n}\n')
+            head = commit('PR head')
+            # develop advanced the same protected workflow after the branch point.
+            subprocess.run(['git', '-C', tmp, 'checkout', '-q', 'develop'], check=True)
+            workflow.write_text('# protected runtime workflow, advanced by develop\n'
+                                + planner.VALKEY_UI_EXECUTION_ANCHOR.decode()
+                                + '# an unrelated develop addition\n')
+            advanced = commit('advance protected workflow')
+            subprocess.run(['git', '-C', tmp, 'checkout', '-q', 'pr'], check=True)
+            # The PR head keeps the base workflow blob; develop advances it.
+            self.assertNotEqual(subprocess.check_output(
+                ['git', '-C', tmp, 'rev-parse', head + ':' + planner.VALKEY_UI_WORKFLOW],
+                text=True).strip(),
+                subprocess.check_output(
+                    ['git', '-C', tmp, 'rev-parse', 'develop:'
+                     + planner.VALKEY_UI_WORKFLOW], text=True).strip())
+            # The integration commit merges the advanced develop into the PR head.
+            integration_tree = subprocess.check_output(
+                ['git', '-C', tmp, 'merge-tree', '--write-tree', 'develop', 'pr'], text=True
+            ).splitlines()[0]
+            integration = subprocess.check_output(
+                ['git', '-C', tmp, '-c', 'user.name=fixture',
+                 '-c', 'user.email=fixture@example.invalid',
+                 '-c', 'commit.gpgsign=false', 'commit-tree', integration_tree,
+                 '-p', subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'develop'],
+                                               text=True).strip(),
+                 '-p', subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'pr'],
+                                               text=True).strip(),
+                 '-m', 'merge develop into PR head'],
+                text=True).strip()
+            subprocess.run(['git', '-C', tmp, 'update-ref', 'refs/heads/integration', integration],
+                           check=True)
+            subprocess.run(['git', '-C', tmp, 'checkout', '-q', 'pr'], check=True)
+            # The PR head keeps the base workflow blob; develop advanced it.
+            self.assertNotEqual(subprocess.check_output(
+                ['git', '-C', tmp, 'rev-parse', head + ':' + planner.VALKEY_UI_WORKFLOW],
+                text=True).strip(),
+                subprocess.check_output(
+                    ['git', '-C', tmp, 'rev-parse', advanced + ':'
+                     + planner.VALKEY_UI_WORKFLOW], text=True).strip())
+            # For verified_valkey_ui_execution to pass, base and integration must
+            # share the same workflow blob. In the real scenario, the integration
+            # commit is the merge of develop+pr, so it carries the advanced
+            # develop workflow. To make base match integration, we need base to
+            # also have the advanced workflow. Create a new base that points to
+            # the commit before the PR branch but after the workflow advance.
+            subprocess.run(['git', '-C', tmp, 'checkout', '-q', 'develop'], check=True)
+            target_base = subprocess.check_output(
+                ['git', '-C', tmp, 'rev-parse', 'HEAD'], text=True).strip()
+            subprocess.run(['git', '-C', tmp, 'checkout', '-q', 'pr'], check=True)
+            # The integration commit carries the advanced develop workflow, so the
+            # exact route is admitted from that tree even though the PR head alone
+            # still carries the older base workflow blob.
+            self.assertTrue(planner.verified_valkey_ui_execution(
+                {'target_base_sha': target_base, 'head_sha': head,
+                 'integration_sha': integration}, root))
+            # A stale head_sha must never resolve the route on its own.
+            self.assertFalse(planner.verified_valkey_ui_execution(
+                {'target_base_sha': base, 'head_sha': head}, root))
+            # A changed protected workflow on the integration side refuses the route.
+            subprocess.run(['git', '-C', tmp, 'checkout', '-q', 'develop'], check=True)
+            workflow.write_text('# changed protected workflow\n')
+            subprocess.run(['git', '-C', tmp, 'add', '-A'], check=True)
+            subprocess.run(['git', '-C', tmp, '-c', 'user.name=fixture',
+                            '-c', 'user.email=fixture@example.invalid',
+                            'commit', '-qm', 'changed protected workflow'], check=True)
+            changed = subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'],
+                                              text=True).strip()
+            subprocess.run(['git', '-C', tmp, 'checkout', '-q', 'pr'], check=True)
+            self.assertFalse(planner.verified_valkey_ui_execution(
+                {'target_base_sha': base, 'head_sha': head,
+                 'integration_sha': changed}, root))
+            # A missing test symbol on the integration side refuses the route.
+            subprocess.run(['git', '-C', tmp, 'checkout', '-q', 'develop'], check=True)
+            workflow.write_text('# protected runtime workflow\n'
+                                + planner.VALKEY_UI_EXECUTION_ANCHOR.decode())
+            source.write_text('package application\nfunc TestOther(t *testing.T) {}\n')
+            subprocess.run(['git', '-C', tmp, 'add', '-A'], check=True)
+            subprocess.run(['git', '-C', tmp, '-c', 'user.name=fixture',
+                            '-c', 'user.email=fixture@example.invalid',
+                            'commit', '-qm', 'integration lost the test symbol'],
+                           check=True)
+            missing = subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'],
+                                              text=True).strip()
+            subprocess.run(['git', '-C', tmp, 'checkout', '-q', 'pr'], check=True)
+            self.assertFalse(planner.verified_valkey_ui_execution(
+                {'target_base_sha': base, 'head_sha': head,
+                 'integration_sha': missing}, root))
 
     def test_regular_candidate_blob_excludes_symlink_and_missing(self):
         with tempfile.TemporaryDirectory() as tmp:

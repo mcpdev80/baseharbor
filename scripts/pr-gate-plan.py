@@ -3052,6 +3052,95 @@ def trusted_application_provider_reasons(coverage, changed_statuses, present, se
     return resolved
 
 
+# The existing durable Valkey management-UI acceptance route. Keep this as an
+# exact catalog row rather than a generic integration-test rule: the source
+# must own the named Go test, the catalog must select both durable engines,
+# and the protected runtime workflow must still execute that test under its
+# explicit UI acceptance switch.
+VALKEY_UI_INTEGRATION_TEST = 'internal/application/valkey_management_ui_integration_test.go'
+VALKEY_UI_ACCEPTANCE_TEST = 'TestDurableValkeyManagementUIRuntimeAcceptanceInCI'
+VALKEY_UI_GATE = 'gate.durable-key-value'
+VALKEY_UI_WORKFLOW = '.github/workflows/pre-release-runtime-suite.yml'
+VALKEY_UI_EXECUTION_ANCHOR = (
+    b'          durable-key-value)\n'
+    b'            BASEHARBOR_VALKEY_UI_ACCEPTANCE=1 \\\n'
+    b'            BASEHARBOR_VALKEY_HA_ACCEPTANCE=1 \\\n'
+    b'              run_provider_tests ./internal/application '
+    b'TestDurableKeyValueRuntimeUsesPersistentValkeyAndWriteReadVerification \\\n'
+    b'                ' + VALKEY_UI_ACCEPTANCE_TEST.encode() +
+    b' TestValkeyHARuntimeFailoverAcceptanceInCI\n')
+
+
+def _exact_git_blob(repository, revision, path):
+    if (not isinstance(revision, str) or len(revision) != 40
+            or any(char not in '0123456789abcdef' for char in revision)):
+        return None
+    try:
+        return subprocess.check_output(
+            ['git', '-C', str(repository), 'show', revision + ':' + path],
+            stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def verified_valkey_ui_execution(diff, repository):
+    """Verify the exact existing UI acceptance declaration and source symbol.
+
+    The workflow is intentionally required to be byte-identical between the
+    verified target base and integration candidate. The test source may differ
+    only in the PR candidate; this proves that the catalog row names a test
+    actually declared there while both engines retain the same protected
+    acceptance invocation.
+
+    Both protected-workflow blob comparisons use integration_sha, never
+    head_sha. The integration commit is the merge of this head into the
+    verified target base, so it is the exact tree that carries this PR's
+    catalog row and the protected acceptance workflow the gates really run.
+    The PR head alone may still carry an older workflow blob while develop has
+    already advanced it; comparing that stale head blob against the base would
+    reject a route whose actually executed workflow is intact.
+    """
+    base, integration = diff.get('target_base_sha'), diff.get('integration_sha')
+    required = {VALKEY_UI_INTEGRATION_TEST, VALKEY_UI_WORKFLOW}
+    if (_regular_candidate_paths(repository, base, required) != required
+            or _regular_candidate_paths(repository, integration, required) != required):
+        return False
+    before_workflow = _exact_git_blob(repository, base, VALKEY_UI_WORKFLOW)
+    after_workflow = _exact_git_blob(repository, integration, VALKEY_UI_WORKFLOW)
+    source = _exact_git_blob(repository, integration, VALKEY_UI_INTEGRATION_TEST)
+    return (before_workflow is not None and after_workflow is not None
+            and source is not None and before_workflow == after_workflow
+            and after_workflow.count(VALKEY_UI_EXECUTION_ANCHOR) == 1
+            and len(re.findall(rb'^func ' + re.escape(VALKEY_UI_ACCEPTANCE_TEST.encode())
+                               + rb'\s*\(', source, re.M)) == 1)
+
+
+def trusted_valkey_ui_test_reasons(coverage, changed_statuses, present, selected):
+    """Retire only the exact UI acceptance catch-all after complete catalog binding."""
+    validator = _coverage_module()
+    if (VALKEY_UI_INTEGRATION_TEST not in present
+            or changed_statuses.get(VALKEY_UI_INTEGRATION_TEST) not in ('added', 'modified')
+            or not {'atomic/docker/' + VALKEY_UI_GATE.split('.', 1)[1],
+                    'atomic/podman/' + VALKEY_UI_GATE.split('.', 1)[1]} <= set(selected)):
+        return set()
+    rows = [row for row in coverage.get('components', [])
+            if isinstance(row, dict) and row.get('path') == VALKEY_UI_INTEGRATION_TEST]
+    if len(rows) != 1:
+        return set()
+    row = rows[0]
+    if (row.get('runtime_specific') is not True
+            or set(row.get('surfaces', [])) != {VALKEY_UI_GATE}
+            or row.get('required_test_names') != [VALKEY_UI_ACCEPTANCE_TEST]):
+        return set()
+    gates, unowned = validator.resolve_covered_gates(
+        [VALKEY_UI_INTEGRATION_TEST], coverage)
+    if (unowned or set(gates) != {
+            'atomic/docker/' + VALKEY_UI_GATE.split('.', 1)[1],
+            'atomic/podman/' + VALKEY_UI_GATE.split('.', 1)[1]}):
+        return set()
+    return {APPLICATION_LIFECYCLE_UNRESOLVED + VALKEY_UI_INTEGRATION_TEST}
+
+
 # Exact Valkey native TLS acceptance families. Ordinary application tests do
 # not automatically acquire lifecycle authority from a candidate mapping.
 VALKEY_TLS_E2E_TEST = 'internal/application/valkey_native_tls_runtime_test.go'
@@ -3801,6 +3890,19 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 legacy_path_reasons.update(trusted_application_provider_reasons(
                     base_coverage, changed_statuses,
                     _candidate_tree_paths(repository, diff.get('head_sha'), provider_paths), covered))
+            # The advisory replans the candidate against this same target-base
+            # policy, so the exact durable UI route is admitted only when the
+            # candidate catalog declares it and both protected runtime anchors
+            # remain intact. A generic integration suffix never gains authority.
+            if (VALKEY_UI_INTEGRATION_TEST in changed_statuses
+                    and context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)
+                    and VALKEY_UI_INTEGRATION_TEST in _regular_candidate_paths(
+                        repository, diff.get('integration_sha'), {VALKEY_UI_INTEGRATION_TEST})
+                    and verified_valkey_ui_execution(diff, repository)):
+                legacy_path_reasons.update(trusted_valkey_ui_test_reasons(
+                    candidate_coverage if candidate_coverage is not None else coverage,
+                    changed_statuses, {VALKEY_UI_INTEGRATION_TEST}, covered))
             valkey_test_paths = set(VALKEY_TLS_TEST_COMPANIONS) | set(VALKEY_TLS_TEST_COMPANIONS.values())
             if (valkey_test_paths & changed_statuses.keys()
                     and context_repository == 'mcpdev80/baseharbor'

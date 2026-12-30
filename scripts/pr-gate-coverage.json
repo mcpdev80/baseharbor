@@ -5309,6 +5309,29 @@
         "source.gate.atomic.docker.backup.restore",
         "source.gate.atomic.podman.backup.restore"
       ]
+    },
+    {
+      "id": "source.internal_application_valkey_native_tls_runtime_test_go",
+      "path": "internal/application/valkey_native_tls_runtime_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true,
+      "required_test_names": [
+        "TestAppLocalValkeyNativeTLSEndToEnd"
+      ]
+    },
+    {
+      "id": "source.internal_application_valkey_management_ui_integration_test_go",
+      "path": "internal/application/valkey_management_ui_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "gate.durable-key-value"
+      ],
+      "required_test_names": [
+        "TestDurableValkeyManagementUIRuntimeAcceptanceInCI"
+      ]
     }
   ],
   "gates": [
@@ -6857,7 +6880,8 @@
         "source.canonical-cli.cmd.baha.target.definition.native.test",
         "source.internal_application_assets_valkey-image_dockerfile",
         "source.internal_application_management_ui_go",
-        "source.internal_providerui_application_go"
+        "source.internal_providerui_application_go",
+        "source.internal_application_valkey_native_tls_runtime_test_go"
       ],
       "selection_scope": "focused"
     },
@@ -6946,7 +6970,8 @@
         "source.canonical-cli.cmd.baha.target.definition.native.test",
         "source.internal_application_assets_valkey-image_dockerfile",
         "source.internal_application_management_ui_go",
-        "source.internal_providerui_application_go"
+        "source.internal_providerui_application_go",
+        "source.internal_application_valkey_native_tls_runtime_test_go"
       ],
       "selection_scope": "focused"
     },

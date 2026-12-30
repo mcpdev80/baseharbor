@@ -94,7 +94,7 @@ func RotateValkeyCredential(ctx context.Context, runtime bhruntime.RuntimeProvid
 			}
 			for ordinal := 0; ordinal < valkeyMemberCount(m, instance); ordinal++ {
 				service := valkeyMemberServiceName(instance, ordinal)
-				if err := valkeyAddPassword(ctx, runtime, files, service, material.Old, material.New); err != nil {
+				if err := valkeyAddPassword(ctx, runtime, files, m, instance, service, material.Old, material.New); err != nil {
 					return fmt.Errorf("prepare Valkey credential on %s: %w", service, err)
 				}
 			}
@@ -114,7 +114,7 @@ func RotateValkeyCredential(ctx context.Context, runtime bhruntime.RuntimeProvid
 			}
 			for ordinal := 0; ordinal < valkeyMemberCount(m, instance); ordinal++ {
 				service := valkeyMemberServiceName(instance, ordinal)
-				if err := valkeyVerifyPassword(ctx, runtime, files, service, material.New, true); err != nil {
+				if err := valkeyVerifyPassword(ctx, runtime, files, m, instance, service, material.New, true); err != nil {
 					return fmt.Errorf("verify rotated Valkey credential on %s: %w", service, err)
 				}
 			}
@@ -147,13 +147,13 @@ func RotateValkeyCredential(ctx context.Context, runtime bhruntime.RuntimeProvid
 			}
 			for ordinal := 0; ordinal < valkeyMemberCount(m, instance); ordinal++ {
 				service := valkeyMemberServiceName(instance, ordinal)
-				if err := valkeyRemovePassword(ctx, runtime, files, service, material.New, material.Old); err != nil {
+				if err := valkeyRemovePassword(ctx, runtime, files, m, instance, service, material.New, material.Old); err != nil {
 					return fmt.Errorf("retire previous Valkey credential on %s: %w", service, err)
 				}
 			}
 			for ordinal := 0; ordinal < valkeyMemberCount(m, instance); ordinal++ {
 				service := valkeyMemberServiceName(instance, ordinal)
-				if err := valkeyVerifyPassword(ctx, runtime, files, service, material.Old, false); err != nil {
+				if err := valkeyVerifyPassword(ctx, runtime, files, m, instance, service, material.Old, false); err != nil {
 					return fmt.Errorf("verify previous Valkey credential rejection on %s: %w", service, err)
 				}
 			}

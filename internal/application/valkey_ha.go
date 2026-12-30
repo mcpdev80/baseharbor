@@ -166,6 +166,15 @@ func writeValkeyHAComposeServices(b *strings.Builder, m Manifest, instance strin
 		b.WriteString("          printf 'masterauth %s\\n' \"$$VALKEY_PASSWORD\"\n")
 		b.WriteString("          printf 'appendonly yes\\n'\n")
 		b.WriteString("          printf 'dir /data\\n'\n")
+		// Native TLS only for single (count == 1); HA uses plaintext gateway.
+		if count == 1 {
+			b.WriteString("          printf 'tls-port 6379\\n'\n")
+			b.WriteString("          printf 'port 0\\n'\n")
+			b.WriteString("          printf 'tls-ca-cert-file /run/baseharbor/tls/ca.pem\\n'\n")
+			b.WriteString("          printf 'tls-cert-file /run/baseharbor/tls-source/server-cert.pem\\n'\n")
+			b.WriteString("          printf 'tls-key-file /run/baseharbor/tls-source/server-key.pem\\n'\n")
+			b.WriteString("          printf 'tls-auth-clients no\\n'\n")
+		}
 		fmt.Fprintf(b, "          printf 'replica-announce-ip %s\\n'\n", service)
 		if ordinal > 0 {
 			b.WriteString("          printf 'replicaof %s 6379\\n' \"$$primary_ip\"\n")
@@ -175,11 +184,33 @@ func writeValkeyHAComposeServices(b *strings.Builder, m Manifest, instance strin
 		b.WriteString("    volumes:\n")
 		fmt.Fprintf(b, "      - %s:/data\n", valkeyMemberVolumeName(instance, ordinal))
 		fmt.Fprintf(b, "      - ./bindings/valkey/%s/ca.pem:/run/baseharbor/tls/ca.pem:ro\n", instance)
+		// Native TLS material for single (count == 1) only.
+		if count == 1 {
+			tlsRoot := "./" + filepath.ToSlash(filepath.Join("providers", "valkey", instance, "runtime"))
+			fmt.Fprintf(b, "      - %s/server-cert.pem:/run/baseharbor/tls-source/server-cert.pem:ro\n", tlsRoot)
+			fmt.Fprintf(b, "      - %s/server-key.pem:/run/baseharbor/tls-source/server-key.pem:ro\n", tlsRoot)
+			b.WriteString("    ports:\n")
+			fmt.Fprintf(b, "      - \"127.0.0.1:${%s}:6379\"\n", valkeyRuntimeKey(instance, "HOST_PORT"))
+		}
 		if count > 1 {
 			fmt.Fprintf(b, "    networks:\n      default: {}\n      %s: {}\n", haNetwork)
+		} else if valkeySingleUIAccessAlias(m, instance) {
+			// The application management UI connects to the native Valkey member under
+			// its existing internal access name. The native realization has no separate
+			// gateway container, so expose that name as a network alias on the member
+			// itself; otherwise the name does not resolve on the shared backend network
+			// and the UI's backend connection cannot reach Valkey. The matching DNS
+			// subject alternative name is issued in EnsureBackendServiceAccess.
+			fmt.Fprintf(b, "    networks:\n      default:\n        aliases:\n          - %s\n", valkeyAccessService(instance))
 		}
 		b.WriteString("    healthcheck:\n")
-		b.WriteString("      test: [\"CMD-SHELL\", \"valkey-cli ping 2>&1 | grep -Eq '^PONG$|^NOAUTH '\" ]\n")
+		// HA members use plaintext; the gateway handles TLS termination for consumers.
+		// Single instances use native TLS and need TLS healthchecks.
+		if count == 1 {
+			b.WriteString("      test: [\"CMD-SHELL\", \"valkey-cli --tls --cacert /run/baseharbor/tls/ca.pem ping 2>&1 | grep -Eq '^PONG$|^NOAUTH '\" ]\n")
+		} else {
+			b.WriteString("      test: [\"CMD-SHELL\", \"valkey-cli ping 2>&1 | grep -Eq '^PONG$|^NOAUTH '\" ]\n")
+		}
 		b.WriteString("      interval: 5s\n      timeout: 5s\n      retries: 12\n      start_period: 5s\n\n")
 	}
 	if count <= 1 {

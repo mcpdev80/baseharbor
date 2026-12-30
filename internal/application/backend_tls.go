@@ -26,6 +26,28 @@ func valkeyAccessService(instance string) string {
 	return runtimeServiceName("valkey", instance) + "-access"
 }
 
+// valkeySingleUIAccessAlias reports whether an app-local single Valkey
+// realization (count == 1, not shared) must carry its existing internal access
+// name as a Compose network alias and certificate DNS subject alternative name.
+//
+// The application management UI (cache/key-value) configures its backend
+// connection with valkeyAccessService(instance) as both the host and the TLS
+// server name. For an app-local single Valkey the native realization has no
+// separate TCP gateway container: the only running service is the native Valkey
+// member itself. Without an alias that name does not resolve on the shared
+// backend network and is absent from the issued certificate, so the UI's
+// backend connection can never reach Valkey even though the UI's own HTTP
+// readiness passes. Returning true for exactly that realization keeps the
+// existing internal name meaningful as a Compose alias and SAN, and leaves the
+// no-UI and HA realizations untouched (HA already owns a real gateway service
+// with that name; a UI-less single Valkey has no consumer that needs it).
+func valkeySingleUIAccessAlias(m Manifest, instance string) bool {
+	if UsesSharedValkey(m) || valkeyMemberCount(m, instance) != 1 {
+		return false
+	}
+	return m.Services.CacheManagementUI || m.Services.KeyValueManagementUI
+}
+
 func rabbitmqAccessService(instance string) string {
 	return runtimeServiceName("rabbitmq", instance) + "-access"
 }
@@ -110,19 +132,53 @@ func EnsureBackendServiceAccess(ctx context.Context, issuer serviceaccess.Issuer
 				return err
 			}
 			root := backendAccessRoot(files, "valkey", instance)
-			_, err = serviceaccess.EnsureTCPGateway(ctx, issuer, policy, root, valkeyGatewaySpec(m, instance))
-			if err != nil {
-				return fmt.Errorf("prepare Valkey TLS access for %s: %w", instance, err)
+			// Native TLS is only for app-local single Valkey (count == 1).
+			// HA (count > 1) continues using the HAProxy TCP gateway.
+			if valkeyMemberCount(m, instance) == 1 {
+				// The application management UI connects to the native Valkey member
+				// under its existing internal access name. Keep that name a valid
+				// certificate subject alternative name for exactly the realization
+				// that owns a Compose alias for it (valkeySingleUIAccessAlias), so
+				// the UI's TLS backend connection verifies against the issued
+				// certificate instead of failing name verification.
+				dnsNames := []string{runtimeServiceName("valkey", instance), "127.0.0.1"}
+				if valkeySingleUIAccessAlias(m, instance) {
+					dnsNames = append(dnsNames, valkeyAccessService(instance))
+				}
+				material, err := serviceaccess.EnsureTLSMaterial(
+					ctx,
+					issuer,
+					policy,
+					filepath.Join(root, "service-access", "pki"),
+					dnsNames...,
+				)
+				if err != nil {
+					return fmt.Errorf("prepare Valkey native TLS for %s: %w", instance, err)
+				}
+				if err := projectValkeyServerMaterial(root, material); err != nil {
+					return fmt.Errorf("project Valkey native TLS for %s: %w", instance, err)
+				}
+				ca, err := projectBackendCA(files, "valkey", instance, material.CA)
+				if err != nil {
+					return err
+				}
+				values[valkeyTLSCAKey(instance)] = ca
+			} else {
+				// HA: use TCP gateway with upstream health checks.
+				_, err = serviceaccess.EnsureTCPGateway(ctx, issuer, policy, root, valkeyGatewaySpec(m, instance))
+				if err != nil {
+					return fmt.Errorf("prepare Valkey TLS access for %s: %w", instance, err)
+				}
+				material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(root, "service-access", "pki"))
+				if err != nil {
+					return err
+				}
+				ca, err := projectBackendCA(files, "valkey", instance, material.CA)
+				if err != nil {
+					return err
+				}
+				values[valkeyTLSCAKey(instance)] = ca
 			}
-			material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(root, "service-access", "pki"))
-			if err != nil {
-				return err
-			}
-			ca, err := projectBackendCA(files, "valkey", instance, material.CA)
-			if err != nil {
-				return err
-			}
-			values[valkeyTLSCAKey(instance)] = ca
 		}
 	}
 	for _, instance := range RabbitMQInstanceNames(m) {
@@ -253,6 +309,41 @@ func projectMongoDBServerMaterial(root string, material serviceaccess.TLSMateria
 	for path, data := range map[string][]byte{
 		filepath.Join(runtimeDir, "server.pem"): serverPEM,
 		filepath.Join(runtimeDir, "ca.pem"):     ca,
+	} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			return err
+		}
+		if err := os.Chmod(path, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func projectValkeyServerMaterial(root string, material serviceaccess.TLSMaterial) error {
+	runtimeDir := filepath.Join(root, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		return err
+	}
+	cert, err := os.ReadFile(material.ServerCertificate)
+	if err != nil {
+		return err
+	}
+	key, err := os.ReadFile(material.ServerKey)
+	if err != nil {
+		return err
+	}
+	if len(cert) == 0 || len(key) == 0 {
+		return fmt.Errorf("Valkey TLS material is incomplete")
+	}
+	serverPEM := append(append([]byte(nil), cert...), key...)
+	for path, data := range map[string][]byte{
+		filepath.Join(runtimeDir, "server.pem"):      serverPEM,
+		filepath.Join(runtimeDir, "server-cert.pem"): cert,
+		filepath.Join(runtimeDir, "server-key.pem"):  key,
 	} {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			return err

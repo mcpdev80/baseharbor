@@ -10,7 +10,15 @@ import (
 func reloadManagedProviderPKI(ctx context.Context, runtime bhruntime.RuntimeProvider, m Manifest, files RuntimeFiles, kind ManagedProviderPKIKind, instance string) error {
 	switch kind {
 	case ManagedProviderPKIValkey:
-		_, err := runtime.ExecProject(ctx, files.Project, files.Compose, files.Env, valkeyAccessService(instance), "sh", "-ec", "kill -USR2 1")
+		// Single-instance: signal member service directly (no gateway)
+		// HA (count>1): signal access gateway service
+		var service string
+		if valkeyMemberCount(m, instance) == 1 {
+			service = valkeyMemberServiceName(instance, 0)
+		} else {
+			service = valkeyAccessService(instance)
+		}
+		_, err := runtime.ExecProject(ctx, files.Project, files.Compose, files.Env, service, "sh", "-ec", "kill -USR2 1")
 		return err
 	case ManagedProviderPKIRabbitMQ:
 		_, err := runtime.ExecProject(ctx, files.Project, files.Compose, files.Env, rabbitmqAccessService(instance), "sh", "-ec", "kill -USR2 1")

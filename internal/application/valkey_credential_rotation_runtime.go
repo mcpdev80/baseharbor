@@ -56,7 +56,7 @@ func valkeyRollbackCredentialConsumers(ctx context.Context, runtime bhruntime.Ru
 	}
 	for ordinal := 0; ordinal < valkeyMemberCount(m, instance); ordinal++ {
 		service := valkeyMemberServiceName(instance, ordinal)
-		_ = valkeyRemovePassword(ctx, runtime, files, service, oldPassword, newPassword)
+		_ = valkeyRemovePassword(ctx, runtime, files, m, instance, service, oldPassword, newPassword)
 	}
 	return nil
 }
@@ -87,7 +87,14 @@ func recreateValkeyCredentialConsumers(ctx context.Context, runtime bhruntime.Ru
 	if err != nil {
 		return err
 	}
-	services := []string{valkeyAccessService(instance)}
+	var services []string
+	// Single-instance: use member service directly (no gateway)
+	// HA (count>1): use access gateway service
+	if valkeyMemberCount(m, instance) == 1 {
+		services = []string{valkeyMemberServiceName(instance, 0)}
+	} else {
+		services = []string{valkeyAccessService(instance)}
+	}
 	if m.Services.CacheManagementUI || m.Services.KeyValueManagementUI {
 		services = append(services, "cache-ui")
 	}
