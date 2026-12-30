@@ -114,8 +114,10 @@ func verifySharedCoreDeduplicationFixture(t *testing.T, ctx context.Context, rt 
 		if core.HA {
 			members = 3
 		}
-		if sql != members || valkey != members || (scopedProject != "" && scoped != 1) {
-			t.Fatalf("native data member counts SQL=%d Valkey=%d app-scoped=%d; shared expected=%d", sql, valkey, scoped, members)
+		// The upgrade acceptance fixture deliberately declares only SQL and
+		// Secrets. No shared Valkey member is expected for either consumer.
+		if sql != members || valkey != 0 || (scopedProject != "" && scoped != 1) {
+			t.Fatalf("native data member counts SQL=%d Valkey=%d app-scoped=%d; shared SQL expected=%d, Valkey expected=0", sql, valkey, scoped, members)
 		}
 	}
 	assertInventory("two-consumers", "")
