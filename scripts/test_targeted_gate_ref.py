@@ -366,6 +366,35 @@ class WorkflowWiring(unittest.TestCase):
                 '  grep -Eq "^--- PASS: ${test_name}([[:space:]]|$)" "$log"\n'
                 '}\n'
                 'LINKER_ARGS=("$@")\n'
+            )
+            (root / 'scripts/ci-observability-otlp-follow-up.sh').write_text(
+                '#!/usr/bin/env bash\n'
+                'set -euo pipefail\n'
+                'LINKER_ARGS=("$@")\n'
+                'run_otlp_test() {\n'
+                '  local test_name="$1" timeout="$2" log_name="$3" opt_in_env="$4"\n'
+                '  local log="$RUNNER_TEMP/$log_name"\n'
+                '  env "$opt_in_env" go test "${LINKER_ARGS[@]}" -p 1 ./internal/telemetry -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log"\n'
+                '  grep -Fxq "=== RUN   ${test_name}" "$log"\n'
+                '  grep -Eq "^--- PASS: ${test_name}([[:space:]]|$)" "$log"\n'
+                '}\n'
+                'run_otlp_test TestManagedCollectorRealOTLPExport 10m otlp-export.log BASEHARBOR_OTLP_INTEGRATION=1\n'
+                'run_otlp_test TestOTelHARuntimeFailoverAcceptanceInCI 12m otlp-ha-failover.log BASEHARBOR_OTEL_HA_ACCEPTANCE=1\n')
+            (root / 'scripts/ci-observability-prometheus-follow-up.sh').write_text(
+                '#!/usr/bin/env bash\n'
+                'set -euo pipefail\n'
+                'run_test() {\n'
+                '  local test_name="$1" timeout="$2" log_name="$3" opt_in_env="${4:-}"\n'
+                '  local log="$RUNNER_TEMP/$log_name"\n'
+                '  if [ -n "$opt_in_env" ]; then\n'
+                '    env "$opt_in_env" go test "${LINKER_ARGS[@]}" -p 1 ./internal/metrics -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log"\n'
+                '  else\n'
+                '    go test "${LINKER_ARGS[@]}" -p 1 ./internal/metrics -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log"\n'
+                '  fi\n'
+                '  grep -Fxq "=== RUN   ${test_name}" "$log"\n'
+                '  grep -Eq "^--- PASS: ${test_name}([[:space:]]|$)" "$log"\n'
+                '}\n'
+                'LINKER_ARGS=("$@")\n'
                 'run_test TestPrometheusHARuntimeFailoverAcceptanceInCI 12m prometheus-ha-failover.log BASEHARBOR_PROMETHEUS_HA_ACCEPTANCE=1\n'
                 'run_test TestManagedPrometheusScrapesTwoIsolatedApplications 10m prometheus-two-apps.log BASEHARBOR_METRICS_INTEGRATION=1\n'
                 'run_test TestPersesPrometheusDatasourceRuntimeProxyQueryTLS 5m perses-prometheus-query-tls.log\n')
@@ -499,12 +528,13 @@ class WorkflowWiring(unittest.TestCase):
                     execution = subprocess.run(['bash', '-c', block], env={**env, 'FAKE_RESULT': result},
                                                capture_output=True, text=True)
                     self.assertEqual(expected, execution.returncode, execution.stderr)
-                    # The block has two registry publish calls: one for observability,
-                    # one for OTLP. Both run when their respective conditions are met.
+                    # The block has one registry publish call before both Prometheus
+                    # and OTLP follow-up scripts run. The publish happens once when
+                    # logs_changed is true.
                     publish_lines = (root / 'registry-publish').read_text().strip()
                     if expected == 0:
-                        # On success, both should have run
-                        self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release\npublish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
+                        # On success, the publish should have run once
+                        self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
                                          publish_lines)
                     else:
                         # On failure, check that at least the first one ran (before the failure)
@@ -543,6 +573,9 @@ class WorkflowWiring(unittest.TestCase):
         - HA test file (internal/metrics/prometheus_ha_runtime_integration_test.go)
         - Helper script (scripts/ci-observability-prometheus-follow-up.sh)
         - Topology test file (internal/metrics/topology_runtime_integration_test.go)
+        - OTLP integration test (internal/telemetry/otlp_integration_test.go)
+        - OTLP HA runtime integration test (internal/telemetry/otlp_ha_runtime_integration_test.go)
+        - OTLP helper script (scripts/ci-observability-otlp-follow-up.sh)
 
         This test validates that changes to any of these files will trigger
         the observability follow-up execution.
@@ -559,11 +592,14 @@ class WorkflowWiring(unittest.TestCase):
         # Extract the relevant section
         block = run_content[block_start:block_start + 3000]
 
-        # Verify the new paths are included in the git diff check
+        # Verify the paths are included in the git diff check
         expected_paths = [
             'internal/metrics/topology_runtime_integration_test.go',
             'internal/metrics/prometheus_ha_runtime_integration_test.go',
+            'internal/telemetry/otlp_integration_test.go',
+            'internal/telemetry/otlp_ha_runtime_integration_test.go',
             'scripts/ci-observability-prometheus-follow-up.sh',
+            'scripts/ci-observability-otlp-follow-up.sh',
         ]
 
         for path in expected_paths:

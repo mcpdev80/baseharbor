@@ -647,20 +647,24 @@ jobs:
             [ "$diff_status" -eq 1 ] || exit "$diff_status"
             logs_changed=true
           fi
-          # The Prometheus TLS access boundary test and the Prometheus HA follow-up
-          # are part of the observability acceptance proof: a change to their source
-          # must re-run the follow-up. Same fail-closed diff contract as the renderer
-          # check above.
+          # The Prometheus TLS access boundary test, Prometheus HA follow-up, and
+          # OTLP native TLS tests are part of the observability acceptance proof:
+          # a change to their source must re-run the follow-up. Same fail-closed
+          # diff contract as the renderer check above.
           if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- \
             internal/metrics/topology_runtime_integration_test.go \
             internal/metrics/prometheus_ha_runtime_integration_test.go \
-            scripts/ci-observability-prometheus-follow-up.sh; then
+            internal/telemetry/otlp_integration_test.go \
+            internal/telemetry/otlp_ha_runtime_integration_test.go \
+            scripts/ci-observability-prometheus-follow-up.sh \
+            scripts/ci-observability-otlp-follow-up.sh; then
             :
           else
             diff_status=$?
             [ "$diff_status" -eq 1 ] || exit "$diff_status"
             logs_changed=true
           fi
+
           if [ "$logs_changed" = true ]; then
             bash scripts/ci-runtime-reset.sh "$RUNTIME"
             if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
@@ -708,47 +712,8 @@ jobs:
                 | tee "$RUNNER_TEMP/prometheus-default-topology.log"
             grep -Fxq "=== RUN   TestPrometheusDefaultTopologyRuntimeAcceptanceInCI" "$RUNNER_TEMP/prometheus-default-topology.log"
             grep -Eq "^--- PASS: TestPrometheusDefaultTopologyRuntimeAcceptanceInCI([[:space:]]|$)" "$RUNNER_TEMP/prometheus-default-topology.log"
-            # Keep the mandatory Prometheus follow-up below the 21 KB inline-run
-            # limit; the helper preserves the exact test, opt-in, linker, log,
-            # RUN, and PASS contracts for both Docker and rootless Podman.
             bash scripts/ci-observability-prometheus-follow-up.sh "${native_test_linker[@]}"
-          fi
-          # OTLP-specific native TLS acceptance for managed Collector and HA gateway.
-          # These tests prove producer authentication with verified CA/SAN and rotation.
-          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- internal/telemetry/otlp.go internal/telemetry/otlp_identity.go internal/telemetry/realization.go; then
-            :
-          else
-            diff_status=$?
-            [ "$diff_status" -eq 1 ] || exit "$diff_status"
-            bash scripts/ci-runtime-reset.sh "$RUNTIME"
-            if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
-              archive="$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
-              if [ -s "$archive" ]; then
-                if [ "$RUNTIME" = "podman" ]; then
-                  env -u XDG_CONFIG_HOME -u XDG_DATA_HOME podman load -i "$archive"
-                else
-                  docker load -i "$archive"
-                fi
-              fi
-            fi
-            bash scripts/ci-local-oci-registry.sh publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release
-            unset BASEHARBOR_TARGET
-            export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-otlp-xdg/config"
-            export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-otlp-xdg/data"
-            export XDG_CACHE_HOME="$RUNNER_TEMP/baseharbor-otlp-xdg/cache"
-            export BASEHARBOR_TEST_RUNTIME="$RUNTIME"
-            # Single-member Collector with native TLS and producer authentication.
-            env BASEHARBOR_OTLP_INTEGRATION=1 \
-                go test "${native_test_linker[@]}" -p 1 ./internal/telemetry -run '^TestManagedCollectorRealOTLPExport$' -count=1 -timeout 10m -v \
-                | tee "$RUNNER_TEMP/otlp-export.log"
-            grep -Eq '^=== RUN +TestManagedCollectorRealOTLPExport$' "$RUNNER_TEMP/otlp-export.log"
-            grep -Eq '^--- PASS: TestManagedCollectorRealOTLPExport( |$)' "$RUNNER_TEMP/otlp-export.log"
-            # HA gateway with native TLS, two-member failover and verified rotation.
-            env BASEHARBOR_OTEL_HA_ACCEPTANCE=1 \
-                go test "${native_test_linker[@]}" -p 1 ./internal/telemetry -run '^TestOTelHARuntimeFailoverAcceptanceInCI$' -count=1 -timeout 12m -v \
-                | tee "$RUNNER_TEMP/otlp-ha-failover.log"
-            grep -Eq '^=== RUN +TestOTelHARuntimeFailoverAcceptanceInCI$' "$RUNNER_TEMP/otlp-ha-failover.log"
-            grep -Eq '^--- PASS: TestOTelHARuntimeFailoverAcceptanceInCI( |$)' "$RUNNER_TEMP/otlp-ha-failover.log"
+            bash scripts/ci-observability-otlp-follow-up.sh "${native_test_linker[@]}"
           fi
         fi
     - name: Preserve demo runtime diagnostics
