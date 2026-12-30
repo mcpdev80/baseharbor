@@ -236,6 +236,19 @@
           "name": "TestRetiredSharedMetricsWithdrawsOnlyItsAcknowledgedCanonicalGatewayRoute"
         }
       ]
+    },
+    {
+      "id": "openbao/native-csr-integration",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/openbao/service_csr_native_integration_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_connector_enrollment_docker"
+        }
+      ]
     }
   ]
 }
