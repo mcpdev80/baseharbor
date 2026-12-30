@@ -334,8 +334,8 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	}
 
 	// Step 2: Create a disposable test user in the app realm.
-	testUsername := "test-abuse-recovery-user"
-	testPassword := "SecureTestPassword123!"
+	testUsername := "testuser"
+	testPassword := "testpassword"
 
 	// Cleanup: delete the user after the test.
 	cleanupUser := func() {
