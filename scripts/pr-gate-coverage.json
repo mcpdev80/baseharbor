@@ -1506,6 +1506,89 @@
       ]
     },
     {
+      "id": "source.internal_logs_lifecycle_go",
+      "path": "internal/logs/lifecycle.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_credential_rotation_go",
+      "path": "internal/logs/credential_rotation.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_rolling_rotation_go",
+      "path": "internal/logs/rolling_rotation.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_realization_go",
+      "path": "internal/logs/realization.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime",
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ]
+    },
+    {
+      "id": "source.internal_logs_state_go",
+      "path": "internal/logs/state.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_loki_consumer_assertion_test_go",
+      "path": "internal/logs/loki_consumer_assertion_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_loki_ha_runtime_integration_test_go",
+      "path": "internal/logs/loki_ha_runtime_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_rolling_rotation_test_go",
+      "path": "internal/logs/rolling_rotation_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
+      "id": "source.internal_logs_loki_ha_render_test_go",
+      "path": "internal/logs/loki_ha_render_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "capability.loki",
+        "gate.loki-runtime"
+      ]
+    },
+    {
       "id": "source.internal.logs.render.go",
       "path": "internal/logs/render.go",
       "surfaces": [
@@ -2447,6 +2530,33 @@
       "required_test_names": [
         "TestManagedPrometheusScrapesTwoIsolatedApplications",
         "TestMetricsFixtureCommandMatchesPodmanStorageContract"
+      ]
+    },
+    {
+      "id": "source.internal.metrics.prometheus.ha.runtime.integration.test.go",
+      "path": "internal/metrics/prometheus_ha_runtime_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestPrometheusHARuntimeFailoverAcceptanceInCI"
+      ]
+    },
+    {
+      "id": "source.internal.metrics.topology.runtime.integration.test.go",
+      "path": "internal/metrics/topology_runtime_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestPrometheusTLSAccessBoundary",
+        "TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate",
+        "TestPrometheusTLSAccessBoundaryAdminRequest",
+        "TestPrometheusDefaultTopologyRuntimeAcceptanceInCI"
       ]
     },
     {

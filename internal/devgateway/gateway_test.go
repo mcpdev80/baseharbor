@@ -465,3 +465,255 @@ func TestGatewayLANBindingIsExplicitAndFailsClosed(t *testing.T) {
 		t.Fatalf("LAN listener was not bound to the selected interface:\n%s", compose)
 	}
 }
+
+// Card 0430-018: Target gateway ownership boundary tests
+// These tests validate multi-owner isolation where multiple isolated owners
+// can safely share one gateway without affecting each other's routes.
+
+func TestUpsertOwnerRoutesPreservesOtherOwners(t *testing.T) {
+	// This test verifies that UpsertOwnerRoutes for one owner does not
+	// affect routes owned by other owners. This is critical for the shared
+	// gateway ownership boundary where isolated applications can coexist.
+
+	// Setup: Create initial state with owner-a route
+	target := "gateway-owner-isolation-" + strings.ToLower(t.Name())
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	runtime := &testRuntime{}
+	issuer := serviceissuer.New(t)
+
+	ownerARoutes := []Route{
+		{
+			Owner:    "owner-a",
+			Key:      "app-a:api",
+			Host:     "app-a.baseharbor.localhost",
+			Upstream: "http://app-a:8080",
+			Network:  "network-a",
+		},
+	}
+	ownerBRoutes := []Route{
+		{
+			Owner:    "owner-b",
+			Key:      "app-b:api",
+			Host:     "app-b.baseharbor.localhost",
+			Upstream: "http://app-b:8080",
+			Network:  "network-b",
+		},
+	}
+
+	// Add owner-a routes
+	if err := UpsertOwnerRoutes(context.Background(), runtime, issuer, target, "owner-a", ownerARoutes); err != nil {
+		t.Fatalf("failed to add owner-a routes: %v", err)
+	}
+
+	// Verify owner-a routes exist
+	files, err := FilesFor(target)
+	if err != nil {
+		t.Fatalf("failed to get files: %v", err)
+	}
+	state, err := loadState(files.State)
+	if err != nil {
+		t.Fatalf("failed to load state: %v", err)
+	}
+
+	if len(state.Routes) != 1 {
+		t.Fatalf("expected 1 route after owner-a upsert, got %d", len(state.Routes))
+	}
+	if state.Routes[0].Owner != "owner-a" {
+		t.Fatalf("expected owner-a route, got owner %s", state.Routes[0].Owner)
+	}
+
+	// Add owner-b routes (should not affect owner-a)
+	if err := UpsertOwnerRoutes(context.Background(), runtime, issuer, target, "owner-b", ownerBRoutes); err != nil {
+		t.Fatalf("failed to add owner-b routes: %v", err)
+	}
+
+	// Verify both owners have their routes
+	state, err = loadState(files.State)
+	if err != nil {
+		t.Fatalf("failed to reload state: %v", err)
+	}
+
+	if len(state.Routes) != 2 {
+		t.Fatalf("expected 2 routes after owner-b upsert, got %d", len(state.Routes))
+	}
+
+	ownerMap := make(map[string]bool)
+	for _, route := range state.Routes {
+		ownerMap[route.Owner] = true
+	}
+
+	if !ownerMap["owner-a"] {
+		t.Fatal("owner-a routes were lost after owner-b upsert")
+	}
+	if !ownerMap["owner-b"] {
+		t.Fatal("owner-b routes were not added")
+	}
+}
+
+func TestRemoveOwnersPreservesRemainingOwners(t *testing.T) {
+	// This test verifies that RemoveOwners for one owner preserves routes
+	// from other owners. This is critical for safe owner retirement without
+	// affecting other isolated applications sharing the gateway.
+
+	target := "gateway-retirement-" + strings.ToLower(t.Name())
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	runtime := &testRuntime{}
+	issuer := serviceissuer.New(t)
+
+	// Add routes for three owners
+	owners := []string{"owner-a", "owner-b", "owner-c"}
+	for _, owner := range owners {
+		routes := []Route{
+			{
+				Owner:    owner,
+				Key:      owner + ":api",
+				Host:     owner + ".baseharbor.localhost",
+				Upstream: "http://" + owner + ":8080",
+				Network:  "network-" + owner,
+			},
+		}
+		if err := UpsertOwnerRoutes(context.Background(), runtime, issuer, target, owner, routes); err != nil {
+			t.Fatalf("failed to add routes for %s: %v", owner, err)
+		}
+	}
+
+	// Verify all three owners have routes
+	files, err := FilesFor(target)
+	if err != nil {
+		t.Fatalf("failed to get files: %v", err)
+	}
+	state, err := loadState(files.State)
+	if err != nil {
+		t.Fatalf("failed to load state: %v", err)
+	}
+
+	if len(state.Routes) != 3 {
+		t.Fatalf("expected 3 routes initially, got %d", len(state.Routes))
+	}
+
+	// Remove owner-a (should preserve owner-b and owner-c)
+	if err := RemoveOwners(context.Background(), runtime, issuer, target, "owner-a"); err != nil {
+		t.Fatalf("failed to remove owner-a: %v", err)
+	}
+
+	// Verify owner-a is gone, owner-b and owner-c remain
+	state, err = loadState(files.State)
+	if err != nil {
+		t.Fatalf("failed to reload state: %v", err)
+	}
+
+	if len(state.Routes) != 2 {
+		t.Fatalf("expected 2 routes after removing owner-a, got %d", len(state.Routes))
+	}
+
+	ownerMap := make(map[string]bool)
+	for _, route := range state.Routes {
+		ownerMap[route.Owner] = true
+	}
+
+	if ownerMap["owner-a"] {
+		t.Fatal("owner-a routes were not removed")
+	}
+	if !ownerMap["owner-b"] {
+		t.Fatal("owner-b routes were incorrectly removed")
+	}
+	if !ownerMap["owner-c"] {
+		t.Fatal("owner-c routes were incorrectly removed")
+	}
+}
+
+func TestRelatedRedirectURLsDeniesAdminBypass(t *testing.T) {
+	// This test verifies that admin endpoints cannot bypass the gateway's
+	// security boundary through related redirect URLs. The admin endpoint
+	// should only be able to redirect to its paired identity login route,
+	// not to arbitrary routes or other owners' routes.
+
+	// Setup: Create routes with admin endpoints and their paired identity routes
+	routes := []Route{
+		{
+			Owner:    "app/demo",
+			Key:      "app/demo/admin",
+			Host:     "admin.demo.baseharbor.localhost",
+			Upstream: "http://app-admin:8080",
+			Network:  "app-network",
+		},
+		{
+			Owner:    "app/demo",
+			Key:      "app/demo/login",
+			Host:     "login.demo.baseharbor.localhost",
+			Upstream: "http://app-login:8080",
+			Network:  "app-network",
+		},
+		{
+			Owner:    "shared/keycloak",
+			Key:      "shared/keycloak/identity-admin",
+			Host:     "keycloak-admin.baha.localhost",
+			Upstream: "http://keycloak-admin:8080",
+			Network:  "keycloak-network",
+		},
+		{
+			Owner:    "shared/keycloak",
+			Key:      "shared/keycloak/identity",
+			Host:     "keycloak.baha.localhost",
+			Upstream: "http://keycloak:8080",
+			Network:  "keycloak-network",
+		},
+		{
+			Owner:    "other/app",
+			Key:      "other/app/login",
+			Host:     "other-login.baseharbor.localhost",
+			Upstream: "http://other-login:8080",
+			Network:  "other-network",
+		},
+	}
+
+	// Test 1: Admin route with /admin suffix should only redirect to /login of same owner
+	got := relatedRedirectURLs(routes, routes[0], 18443)
+	if len(got) != 1 || got[0] != "https://login.demo.baseharbor.localhost:18443" {
+		t.Fatalf("admin route should redirect only to paired login route of same owner, got %#v", got)
+	}
+
+	// Test 2: Admin route with /identity-admin suffix should only redirect to /identity of same owner
+	got = relatedRedirectURLs(routes, routes[2], 18443)
+	if len(got) != 1 || got[0] != "https://keycloak.baha.localhost:18443" {
+		t.Fatalf("identity-admin route should redirect only to paired identity route of same owner, got %#v", got)
+	}
+
+	// Test 3: Foreign owner routes should not allow redirects (owner isolation)
+	// Create an admin route for a different owner
+	foreignRoutes := append(routes, Route{
+		Owner:    "foreign/owner",
+		Key:      "foreign/owner/admin",
+		Host:     "foreign-admin.baseharbor.localhost",
+		Upstream: "http://foreign-admin:8080",
+		Network:  "foreign-network",
+	})
+	got = relatedRedirectURLs(foreignRoutes, foreignRoutes[5], 18443)
+	// Should not find the foreign owner's login route
+	for _, url := range got {
+		if strings.Contains(url, "other-login") {
+			t.Fatalf("admin route leaked redirect to different owner's login route: %s", url)
+		}
+	}
+
+	// Test 4: Public route without /admin or /identity-admin suffix should have no redirects
+	got = relatedRedirectURLs(routes, routes[1], 18443)
+	if len(got) != 0 {
+		t.Fatalf("non-admin route should not have related redirect URLs, got %#v", got)
+	}
+
+	// Test 5: Admin route with no matching identity/login route should return empty
+	routesWithoutPair := []Route{
+		{
+			Owner:    "lonely/admin",
+			Key:      "lonely/admin/admin",
+			Host:     "lonely-admin.baseharbor.localhost",
+			Upstream: "http://lonely-admin:8080",
+			Network:  "lonely-network",
+		},
+	}
+	got = relatedRedirectURLs(routesWithoutPair, routesWithoutPair[0], 18443)
+	if len(got) != 0 {
+		t.Fatalf("admin route without paired login should return empty redirects, got %#v", got)
+	}
+}

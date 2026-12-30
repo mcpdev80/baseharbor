@@ -4,10 +4,18 @@
     {
       "id": "ci/minimal-runtime-smoke-executor",
       "runtime": "workflow_job",
-      "paths": ["scripts/ci-pr-runtime-smoke.sh"],
+      "paths": [
+        "scripts/ci-pr-runtime-smoke.sh"
+      ],
       "checks": [
-        {"kind": "workflow_job", "target": "candidate_docker_runtime_smoke"},
-        {"kind": "workflow_job", "target": "candidate_podman_runtime_smoke"}
+        {
+          "kind": "workflow_job",
+          "target": "candidate_docker_runtime_smoke"
+        },
+        {
+          "kind": "workflow_job",
+          "target": "candidate_podman_runtime_smoke"
+        }
       ]
     },
     {
@@ -123,6 +131,92 @@
         {
           "kind": "workflow_job",
           "target": "candidate_installation_destroy_podman"
+        }
+      ]
+    },
+    {
+      "id": "identity/keycloak-single-postgres-entrypoint",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/identityprovider/keycloak_single_security_test.go",
+        "internal/identityprovider/keycloak_lifecycle_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_keycloak_native_docker"
+        }
+      ]
+    },
+    {
+      "id": "identity/keycloak-native-tls-acceptance",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/identityprovider/keycloak_single_native_ci_test.go",
+        "internal/identityprovider/keycloak_ha_runtime_integration_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_keycloak_native_docker"
+        },
+        {
+          "kind": "workflow_job",
+          "target": "candidate_keycloak_native_podman"
+        }
+      ]
+    },
+    {
+      "id": "gateway/runtime-continuity",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/devgateway/gateway_test.go",
+        "internal/devgateway/gateway_runtime_integration_test.go",
+        "internal/devgateway/gateway_two_owner_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_gateway_continuity_docker"
+        },
+        {
+          "kind": "workflow_job",
+          "target": "candidate_gateway_continuity_podman"
+        }
+      ]
+    },
+    {
+      "id": "gateway/cmd-baha-retirement",
+      "runtime": "go_test",
+      "paths": [
+        "cmd/baha/application_gateway_retirement.go",
+        "cmd/baha/application_backend_gateway_retirement.go",
+        "cmd/baha/application_backend_gateway_retirement_test.go",
+        "cmd/baha/application_identity_gateway_retirement.go",
+        "cmd/baha/application_identity_gateway_retirement_test.go",
+        "cmd/baha/application_metrics_gateway_retirement.go",
+        "cmd/baha/application_metrics_gateway_retirement_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestSharedBackendGatewayRetirementPreservesActiveSiblingAndUnrelatedRoutes"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestSharedBackendGatewayRetirementRejectsMissingOrSymlinkedOwner"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestIdentityRetirementKeepsVerifiedDestinationAndWorkloadRoutes"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRetiredSharedMetricsWithdrawsOnlyItsAcknowledgedCanonicalGatewayRoute"
         }
       ]
     }

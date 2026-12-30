@@ -196,7 +196,15 @@ func ensureProviderFilesForModeAt(ctx context.Context, issuer serviceaccess.Issu
 	config := lokiConfig()
 	storageNetwork := ""
 	if storage != nil {
-		fmt.Fprintf(&env, "BASEHARBOR_LOKI_S3_ENDPOINT=%s\n", strings.TrimPrefix(storage.Endpoint, "https://"))
+		// Loki HA members join the provider's internal network only, so they
+		// resolve the S3 gateway by its Compose service name there. The shared
+		// object-storage network is deliberately not joined (see render.go):
+		// the gateway certificate covers this service name through
+		// serviceaccess.HTTPGatewaySpec.ServiceName, so the TLS identity and
+		// trust bundle are unchanged.
+		endpoint := strings.TrimPrefix(storage.Endpoint, "https://")
+		endpoint = strings.Replace(endpoint, "seaweedfs:", "seaweedfs-access:", 1)
+		fmt.Fprintf(&env, "BASEHARBOR_LOKI_S3_ENDPOINT=%s\n", endpoint)
 		fmt.Fprintf(&env, "BASEHARBOR_LOKI_S3_BUCKET=%s\n", storage.Name)
 		fmt.Fprintf(&env, "BASEHARBOR_LOKI_S3_ACCESS_KEY_ID=%s\n", storage.AccessKeyID)
 		fmt.Fprintf(&env, "BASEHARBOR_LOKI_S3_SECRET_ACCESS_KEY=%s\n", storage.SecretAccessKey)
@@ -219,37 +227,20 @@ func ensureProviderFilesForModeAt(ctx context.Context, issuer serviceaccess.Issu
 	if err := os.Chmod(files.LokiConfig, 0o644); err != nil {
 		return ProviderFiles{}, err
 	}
-	alloy := alloyConfigForModeSources(registrations, providerSources, mode, platformSyslogPort)
+	accessPolicy, err := serviceaccess.Resolve(lokiAccessEnvironment(m, registrations), "loki", serviceaccess.AuthenticationMTLS)
+	if err != nil {
+		return ProviderFiles{}, err
+	}
+	accessFiles, err := ensureLokiGateway(ctx, issuer, accessPolicy, files.Dir, p, storage != nil)
+	if err != nil {
+		return ProviderFiles{}, err
+	}
+	alloy := lokiAlloyConfigWithAccess(alloyConfigForModeSources(registrations, providerSources, mode, platformSyslogPort))
 	if err := os.WriteFile(files.AlloyConfig, []byte(alloy), 0o644); err != nil {
 		return ProviderFiles{}, err
 	}
 	if err := os.Chmod(files.AlloyConfig, 0o644); err != nil {
 		return ProviderFiles{}, err
-	}
-	accessPolicy, err := serviceaccess.Resolve(lokiAccessEnvironment(m, registrations), "loki", serviceaccess.AuthenticationMTLS)
-	if err != nil {
-		return ProviderFiles{}, err
-	}
-	accessSpec := lokiAccessSpec()
-	if storage != nil {
-		accessSpec.HealthURI = "/ready"
-		accessSpec.Upstream = ""
-		accessSpec.Upstreams = []string{"http://loki-1:3100", "http://loki-2:3100", "http://loki-3:3100"}
-		accessSpec.NetworkAliases = []string{"loki"}
-		accessSpec.CertificateNames = []string{"loki"}
-	}
-	if p.Scope == capability.ScopeApplication {
-		accessSpec.ServiceName = "baseharbor-internal-loki-access"
-	}
-	accessFiles, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, accessPolicy, files.Dir, accessSpec)
-	if err != nil {
-		return ProviderFiles{}, err
-	}
-	if storage != nil {
-		alloy = lokiHAAlloyConfig(alloy, accessPolicy.AuthenticationRequired && accessPolicy.Authentication == serviceaccess.AuthenticationMTLS)
-		if err := os.WriteFile(files.AlloyConfig, []byte(alloy), 0o644); err != nil {
-			return ProviderFiles{}, err
-		}
 	}
 	if err := os.WriteFile(files.Compose, []byte(providerComposeYAMLForModeAndAccess(p, registrations, mode, accessFiles, platformSyslogPort, storageNetwork, journalMapping)), 0o600); err != nil {
 		return ProviderFiles{}, err

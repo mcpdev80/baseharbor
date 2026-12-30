@@ -174,6 +174,144 @@ class RuntimeMatrix(unittest.TestCase):
         self.assertIn("always()", job)
         self.assertIn("!cancelled()", job)
 
+    @staticmethod
+    def _evaluate_github_expression(expression, context):
+        """Evaluate a GitHub Actions expression for the routing regression.
+
+        The test drives the actual ci.yml text with a small recursive-descent
+        evaluator instead of a duplicated expectation, so the reuse routing is
+        checked against the workflow itself. `||` short-circuits on truthiness,
+        `&&` binds tighter than `||`, and format('{0}', ...) uses str.format.
+        """
+        expression = expression.strip()
+        if expression.startswith("${{") and expression.endswith("}}"):
+            expression = expression[3:-2].strip()
+
+        def skip_space(index):
+            while index < len(expression) and expression[index] == " ":
+                index += 1
+            return index
+
+        def truthy(value):
+            if value is None:
+                return False
+            if isinstance(value, str):
+                return value != ""
+            return bool(value)
+
+        def read_string(index):
+            start = index
+            index += 1  # skip the opening quote
+            while index < len(expression) and expression[index] != "'":
+                index += 1
+            return expression[start + 1:index], index + 1
+
+        def read_name(index):
+            start = index
+            while index < len(expression) and (expression[index].isalnum()
+                                               or expression[index] in "_.-"):
+                index += 1
+            return expression[start:index], index
+
+        def parse_primary(index):
+            index = skip_space(index)
+            if index < len(expression) and expression[index] == "!":
+                value, index = parse_primary(index + 1)
+                return (not truthy(value)), index
+            if index < len(expression) and expression[index] == "'":
+                return read_string(index)
+            name, index = read_name(index)
+            index = skip_space(index)
+            if index < len(expression) and expression[index] == "(":
+                index += 1
+                arguments = []
+                index = skip_space(index)
+                if index < len(expression) and expression[index] != ")":
+                    while True:
+                        value, index = parse_comparison(index)
+                        arguments.append(value)
+                        index = skip_space(index)
+                        if index < len(expression) and expression[index] == ",":
+                            index += 1
+                            continue
+                        break
+                if index >= len(expression) or expression[index] != ")":
+                    raise ValueError("unbalanced call in " + expression)
+                index += 1
+                if name == "format":
+                    return str(arguments[0]).format(*arguments[1:]), index
+                if name == "startsWith":
+                    return str(arguments[0]).startswith(str(arguments[1])), index
+                if name == "endsWith":
+                    return str(arguments[0]).endswith(str(arguments[1])), index
+                if name == "contains":
+                    return str(arguments[1]) in str(arguments[0]), index
+                raise ValueError("unsupported function " + name)
+            if name in context:
+                return context[name], index
+            raise ValueError("unknown context name " + name)
+
+        def parse_comparison(index):
+            value, index = parse_primary(index)
+            index = skip_space(index)
+            while index < len(expression) and expression.startswith("==", index):
+                right, index = parse_primary(skip_space(index + 2))
+                value = (value == right)
+                index = skip_space(index)
+            index = skip_space(index)
+            while index < len(expression) and expression.startswith("!=", index):
+                right, index = parse_primary(skip_space(index + 2))
+                value = (value != right)
+                index = skip_space(index)
+            return value, index
+
+        def parse_and(index):
+            value, index = parse_comparison(index)
+            while True:
+                probe = skip_space(index)
+                if expression.startswith("&&", probe):
+                    right, index = parse_comparison(probe + 2)
+                    value = value if not truthy(value) else right
+                    continue
+                return value, index
+
+        def parse_or(index):
+            value, index = parse_and(index)
+            while True:
+                probe = skip_space(index)
+                if expression.startswith("||", probe):
+                    right, index = parse_and(probe + 2)
+                    value = value if truthy(value) else right
+                    continue
+                return value, index
+
+        value, index = parse_or(0)
+        if skip_space(index) != len(expression):
+            raise ValueError("unparsed tail in " + expression)
+        return value
+
+    def test_selected_runtime_binds_candidate_artifact_only_without_reuse(self):
+        workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("  pr_runtime_selected:", 1)[1].split("\n  pr_selected_integration:", 1)[0]
+        candidate_match = re.search(r"(?m)^      candidate_artifact: (.+)$", job)
+        self.assertIsNotNone(candidate_match)
+        candidate_expression = candidate_match.group(1)
+        self.assertIn("matrix.reuse_from == ''", candidate_expression)
+        self.assertIn("format('pr-exact-candidate-", candidate_expression)
+        head = "b531d809ede8b72466f62dd9e6bfb87f7f583267"
+        self.assertEqual(
+            "pr-exact-candidate-" + head,
+            self._evaluate_github_expression(candidate_expression, {
+                "github.event.pull_request.head.sha": head,
+                "matrix.reuse_from": "",
+            }), "execution route must bind the exact candidate artifact")
+        self.assertEqual(
+            "",
+            self._evaluate_github_expression(candidate_expression, {
+                "github.event.pull_request.head.sha": head,
+                "matrix.reuse_from": "52498186822",
+            }), "reuse route must not bind a candidate artifact")
+
     def test_workflow_dispatches_runtime_when_trusted_matrix_requires_it(self):
         workflow=(Path(__file__).resolve().parent.parent/".github/workflows/ci.yml").read_text()
         self.assertIn('json.load(open(sys.argv[1]))["required"]', workflow)
