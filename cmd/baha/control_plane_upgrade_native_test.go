@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	testruntime "github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
 )
@@ -187,6 +188,23 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	t.Logf("✓ Phase 3: Wrote marker %q via legacy postgres endpoint with verify-full TLS", marker)
 
 	// Phase 4: Stop the legacy control plane using the production CLI path.
+	// The legacy binary created the installation with its own coreinstallation.Load state.
+	// We need to ensure the installation state is properly registered before stopping.
+	// Load the installation state created by the legacy bootstrap.
+	target, err := effectiveTarget(ctx)
+	if err != nil {
+		t.Fatalf("resolve effective target: %v", err)
+	}
+	stateRoot, err := targetRuntimeStateRoot(target)
+	if err != nil {
+		t.Fatalf("resolve target runtime state root: %v", err)
+	}
+	_, err = coreinstallation.Load(stateRoot)
+	if err != nil {
+		t.Fatalf("load core installation state after legacy bootstrap: %v", err)
+	}
+
+	// Now stop the legacy control plane using the production CLI path.
 	// This is the canonical ownership-preserving path. The CLI validates ownership
 	// and preserves the target/network/volume owner while stopping the runtime.
 	stopOut := &bytes.Buffer{}
