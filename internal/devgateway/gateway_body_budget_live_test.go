@@ -182,3 +182,212 @@ func TestGatewayBodyBudgetLiveListener(t *testing.T) {
 	}
 	t.Logf("Upstream verification: received exactly %d bytes (2 MiB), oversize upload was rejected at gateway", upstreamBytesReceived)
 }
+
+// TestGatewayReadHeaderBudgetLiveListener proves the read_header timeout on
+// the regular HTTPS listener: a request with an incomplete header section is
+// terminated by the gateway within the configured budget (5s), never reaches
+// the upstream, and the gateway recovers to serve a follow-up request. This
+// test runs Caddy 2.11.4 as a short-lived local process with a Go httptest
+// upstream on loopback, using the production renderer and temporary TLS
+// material. No nginx, no host-gateway mapping, no containers.
+func TestGatewayReadHeaderBudgetLiveListener(t *testing.T) {
+	if os.Getenv("BASEHARBOR_GATEWAY_ACCEPTANCE") != "1" {
+		t.Skip("gateway behavior acceptance requires BASEHARBOR_GATEWAY_ACCEPTANCE=1")
+	}
+	binary := strings.TrimSpace(os.Getenv("GATEWAY_CADDY_BIN"))
+	if binary == "" {
+		if os.Getenv("REQUIRE_GATEWAY_CADDY") == "1" {
+			t.Fatal("the hosted continuity gate requires GATEWAY_CADDY_BIN to be set")
+		}
+		t.Skip("set GATEWAY_CADDY_BIN to run gateway read_header budget tests with the pinned Caddy")
+	}
+	if _, err := os.Stat(binary); err != nil {
+		t.Fatalf("GATEWAY_CADDY_BIN %q is not executable: %v", binary, err)
+	}
+
+	// Prepare isolated gateway directory with TLS material.
+	gatewayDir := t.TempDir()
+	certPath := filepath.Join(gatewayDir, "server.pem")
+	keyPath := filepath.Join(gatewayDir, "server-key.pem")
+	if err := writeGatewayAdaptProbeCertificate(t, certPath, keyPath); err != nil {
+		t.Fatalf("generate gateway TLS certificate: %v", err)
+	}
+
+	// Find a free port for the gateway listener.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate gateway listener port: %v", err)
+	}
+	listenPort := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+
+	// Start the Go httptest upstream on loopback.
+	// The upstream counts arrivals but enforces no timeout itself.
+	var upstreamArrivals int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamArrivals++
+		body, _ := io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprintf(w, "upstream received %d bytes", len(body))
+	}))
+	defer upstream.Close()
+
+	// Extract the upstream host and port for the Caddyfile.
+	upstreamURL := strings.TrimPrefix(upstream.URL, "http://")
+	upstreamHost, upstreamPortStr, err := net.SplitHostPort(upstreamURL)
+	if err != nil {
+		t.Fatalf("parse upstream address: %v", err)
+	}
+
+	// Render the Caddyfile using the production renderer.
+	routes := []Route{{
+		Owner:     "test-owner",
+		Key:       "test/route",
+		Host:      "test.baha.localhost",
+		Upstream:  "http://" + upstreamHost + ":" + upstreamPortStr,
+		Network:   "test-network",
+		TrustFile: "/gateway/trust/route-000.pem",
+	}}
+	caddyfile := renderCaddyfile(routes, listenPort)
+
+	// Relocate the /gateway paths to the temporary directory.
+	caddyfile = strings.ReplaceAll(caddyfile, "/gateway/", gatewayDir+"/")
+
+	// Write the Caddyfile.
+	caddyfilePath := filepath.Join(gatewayDir, "Caddyfile")
+	if err := os.WriteFile(caddyfilePath, []byte(caddyfile), 0o600); err != nil {
+		t.Fatalf("write Caddyfile: %v", err)
+	}
+
+	t.Logf("rendered Caddyfile:\n%s", caddyfile)
+
+	// Start Caddy as a short-lived local process.
+	cmd := exec.Command(binary, "run", "--config", caddyfilePath, "--adapter", "caddyfile")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start Caddy: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+
+	// Wait for Caddy to become ready.
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", listenPort), 2*time.Second)
+		if err == nil {
+			_ = conn.Close()
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+
+	// Create a client with the gateway's self-signed certificate.
+	// Use a longer timeout for the overall test, but we will observe the
+	// gateway's internal 5s read_header timeout.
+	client := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true, // Self-signed certificate in test environment.
+				MinVersion:         tls.VersionTLS12,
+			},
+		},
+		Timeout: 15 * time.Second,
+	}
+
+	// Request 1: Baseline valid request to confirm upstream is reachable.
+	payload1 := bytes.NewReader([]byte("baseline"))
+	resp1, err := client.Post("https://test.baha.localhost:"+fmt.Sprint(listenPort)+"/", "application/octet-stream", payload1)
+	if err != nil {
+		t.Fatalf("baseline request: %v", err)
+	}
+	body1, _ := io.ReadAll(resp1.Body)
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != http.StatusOK {
+		t.Fatalf("baseline status = %d, want 200; body %q", resp1.StatusCode, string(body1))
+	}
+	if !strings.Contains(string(body1), "upstream received 8 bytes") {
+		t.Fatalf("baseline did not deliver 8 bytes to upstream: %q", string(body1))
+	}
+	baselineArrivals := upstreamArrivals
+	t.Logf("Request 1 (baseline): status=%d, upstream arrivals=%d", resp1.StatusCode, baselineArrivals)
+
+	// Request 2: Incomplete header request. We open a TLS connection, send a
+	// partial HTTP request header line, and then hold the connection open.
+	// The gateway's read_header timeout (5s) must terminate this before the
+	// request completes or reaches the upstream.
+	conn2, err := tls.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", listenPort), &tls.Config{
+		InsecureSkipVerify: true,
+		MinVersion:         tls.VersionTLS12,
+	})
+	if err != nil {
+		t.Fatalf("TLS dial for incomplete request: %v", err)
+	}
+	defer conn2.Close()
+
+	// Send a partial HTTP request: request line and one header, but no final
+	// empty line. The server will wait for the complete headers.
+	partialRequest := "GET / HTTP/1.1\r\nHost: test.baha.localhost\r\nX-Incomplete: yes\r\n"
+	_, err = conn2.Write([]byte(partialRequest))
+	if err != nil {
+		t.Fatalf("write partial request: %v", err)
+	}
+
+	// Observe the connection outcome. The gateway should terminate it within
+	// the read_header budget. We use a deadline slightly longer than 5s to
+	// allow for overhead, but the connection should close before then.
+	start := time.Now()
+	_ = conn2.SetReadDeadline(time.Now().Add(8 * time.Second))
+	buf := make([]byte, 4096)
+	_, readErr := conn2.Read(buf)
+	elapsed := time.Since(start)
+
+	// The gateway must terminate the connection. Whether it sends an error
+	// response or simply closes, we observe the connection outcome.
+	if readErr == nil {
+		t.Logf("incomplete header request: connection closed by gateway after %v (read %d bytes)", elapsed, len(buf))
+	} else if netErr, ok := readErr.(net.Error); ok && netErr.Timeout() {
+		t.Fatalf("incomplete header request: connection still open after %v, gateway read_header timeout not enforced", elapsed)
+	} else {
+		t.Logf("incomplete header request: connection closed by gateway after %v (read error: %v)", elapsed, readErr)
+	}
+
+	// The gateway must have terminated within the read_header budget (5s) plus
+	// a small overhead. We allow up to 7s total.
+	if elapsed > 7*time.Second {
+		t.Fatalf("incomplete header request took %v, want < 7s (gateway read_header timeout = 5s)", elapsed)
+	}
+	t.Logf("Request 2 (incomplete header): gateway terminated after %v (within budget)", elapsed)
+
+	// Verify the incomplete request never reached the upstream.
+	if upstreamArrivals != baselineArrivals {
+		t.Fatalf("incomplete header request reached upstream %d time(s); the gateway must reject before forwarding", upstreamArrivals-baselineArrivals)
+	}
+	t.Logf("Upstream verification: arrivals unchanged (%d), incomplete request was rejected at gateway", upstreamArrivals)
+
+	// Request 3: Follow-up valid request after the incomplete one.
+	// The gateway must recover and serve the request normally.
+	payload3 := bytes.NewReader([]byte("recovery"))
+	resp3, err := client.Post("https://test.baha.localhost:"+fmt.Sprint(listenPort)+"/", "application/octet-stream", payload3)
+	if err != nil {
+		t.Fatalf("recovery request: %v", err)
+	}
+	body3, _ := io.ReadAll(resp3.Body)
+	_ = resp3.Body.Close()
+	if resp3.StatusCode != http.StatusOK {
+		t.Fatalf("recovery status = %d, want 200; body %q", resp3.StatusCode, string(body3))
+	}
+	if !strings.Contains(string(body3), "upstream received 8 bytes") {
+		t.Fatalf("recovery did not deliver 8 bytes to upstream: %q", string(body3))
+	}
+	t.Logf("Request 3 (recovery): status=%d, upstream arrivals=%d", resp3.StatusCode, upstreamArrivals)
+
+	// Verify the upstream received exactly 2 requests total (baseline + recovery).
+	// The incomplete request must not have reached the upstream.
+	if upstreamArrivals != baselineArrivals+1 {
+		t.Fatalf("upstream arrivals = %d, want %d (the incomplete request must not reach upstream)", upstreamArrivals, baselineArrivals+1)
+	}
+	t.Logf("Upstream final verification: received exactly %d requests, incomplete request was rejected at gateway", upstreamArrivals)
+}
