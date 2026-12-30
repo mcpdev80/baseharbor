@@ -684,7 +684,7 @@ func TestGatewayBodyBudgetDualInstancePerInstanceLimit(t *testing.T) {
 		t.Fatalf("write Caddyfile A: %v", err)
 	}
 
-	cmdA := exec.Command(binary, "run", "--config", caddyfilePathA, "--adapter", "caddyfile")
+	cmdA := exec.Command(binary, "run", "--config", caddyfilePathA, "--adapter", "caddyfile", "--admin", "localhost:0")
 	cmdA.Stdout = os.Stdout
 	cmdA.Stderr = os.Stderr
 	if err := cmdA.Start(); err != nil {
@@ -741,7 +741,7 @@ func TestGatewayBodyBudgetDualInstancePerInstanceLimit(t *testing.T) {
 		t.Fatalf("write Caddyfile B: %v", err)
 	}
 
-	cmdB := exec.Command(binary, "run", "--config", caddyfilePathB, "--adapter", "caddyfile")
+	cmdB := exec.Command(binary, "run", "--config", caddyfilePathB, "--adapter", "caddyfile", "--admin", "localhost:0")
 	cmdB.Stdout = os.Stdout
 	cmdB.Stderr = os.Stderr
 	if err := cmdB.Start(); err != nil {
