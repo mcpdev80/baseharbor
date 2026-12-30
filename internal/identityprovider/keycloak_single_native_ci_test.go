@@ -300,7 +300,13 @@ func keycloakOAuthErrorCategory(body string) string {
 		Error string `json:"error"`
 	}
 	if json.Unmarshal([]byte(body), &problem) != nil {
-		return ""
+		return "invalid_response"
+	}
+	// Only allow known-safe OAuth error codes; reject anything else.
+	if problem.Error != "invalid_grant" && problem.Error != "invalid_client" &&
+		problem.Error != "invalid_request" && problem.Error != "unauthorized_client" &&
+		problem.Error != "unsupported_grant_type" && problem.Error != "invalid_scope" {
+		return "unexpected_error"
 	}
 	return problem.Error
 }
@@ -699,7 +705,7 @@ func assertKeycloakForeignTenantBoundary(t *testing.T, ctx context.Context, driv
 		t.Fatalf("foreign tenant boundary proof: failed to create foreign realm: %v", err)
 	}
 	if status != http.StatusCreated {
-		t.Fatalf("foreign tenant boundary proof: foreign realm creation returned HTTP %d; expected 201: %s", status, body)
+		t.Fatalf("foreign tenant boundary proof: foreign realm creation returned HTTP %d; expected 201", status)
 	}
 
 	// Create a fixture user in the foreign realm.
@@ -723,7 +729,7 @@ func assertKeycloakForeignTenantBoundary(t *testing.T, ctx context.Context, driv
 		t.Fatalf("foreign tenant boundary proof: failed to create foreign user: %v", err)
 	}
 	if status != http.StatusCreated {
-		t.Fatalf("foreign tenant boundary proof: foreign user creation returned HTTP %d; expected 201: %s", status, body)
+		t.Fatalf("foreign tenant boundary proof: foreign user creation returned HTTP %d; expected 201", status)
 	}
 
 	// Step 3: Capture the foreign realm state before reconciliation attempt.
