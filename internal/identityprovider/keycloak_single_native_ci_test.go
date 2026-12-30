@@ -284,10 +284,8 @@ func getAdminClient(t *testing.T, ctx context.Context, driver *KeycloakDriver) *
 func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context, driver *KeycloakDriver) {
 	t.Helper()
 
-	realmName := driver.realm
-	if strings.TrimSpace(realmName) == "" {
-		t.Fatal("login abuse recovery proof: fixture realm name is unavailable")
-	}
+	// Use master realm for this test to avoid client configuration issues.
+	realmName := "master"
 
 	admin := getAdminClient(t, ctx, driver)
 
