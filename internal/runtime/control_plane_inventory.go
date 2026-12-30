@@ -192,11 +192,10 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		}
 	}
 
-	// Accept Compose if it matches the expected canonical structure.
-	// The strict ownership check below ensures we don't accept arbitrary images.
-	// Legacy user overrides and digest pins are optional indicators of legitimate
-	// transformation history, but not required if the structure matches exactly.
-
+	// Compare the structure against the canonical shape.
+	// After normalization (digest pins replaced with base images, legacy users removed),
+	// the structures should match exactly. This rejects arbitrary modifications
+	// while accepting legitimate transformation artifacts.
 	var expected map[string]any
 	if yaml.Unmarshal([]byte(canonical), &expected) != nil {
 		return false
