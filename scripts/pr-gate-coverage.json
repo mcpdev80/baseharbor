@@ -3931,15 +3931,6 @@
       "runtime_specific": false
     },
     {
-      "id": "source.internal_serviceaccess_pki_source_go",
-      "path": "internal/serviceaccess/pki_source.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": false
-    },
-    {
       "id": "source.internal_serviceaccess_lifecycle_go",
       "path": "internal/serviceaccess/lifecycle.go",
       "surfaces": [
