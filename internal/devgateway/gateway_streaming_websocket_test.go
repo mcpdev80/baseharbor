@@ -201,18 +201,10 @@ func TestGatewayStreamingAndWebSocket(t *testing.T) {
 		t.Fatalf("create websocket config: %v", err)
 	}
 
-	// Use a custom dialer with explicit TLS config to skip verification
-	// for the self-signed certificate. The default dialer fails with a nil
-	// pointer dereference because the TLS config is not set.
-	origin.Dial = func(network, addr string) (net.Conn, error) {
-		tlsConn, err := tls.Dial(network, addr, &tls.Config{
-			InsecureSkipVerify: true,
-			MinVersion:         tls.VersionTLS12,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return tlsConn, nil
+	// Set TLS config to skip verification for the self-signed certificate.
+	origin.TlsConfig = &tls.Config{
+		InsecureSkipVerify: true,
+		MinVersion:         tls.VersionTLS12,
 	}
 
 	ws, err := websocket.DialConfig(origin)
