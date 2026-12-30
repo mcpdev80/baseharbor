@@ -114,9 +114,9 @@ func (f *nativeConnectorFixture) sqlProject(t *testing.T, ctx context.Context, p
 		}
 		// Docker exec always runs as root regardless of the container's main
 		// process user. Verify the actual PostgreSQL server process UID by locating
-		// the postgres server binary and reading its /proc/PID/status.
+		// the postgres server process and reading its /proc/PID/status.
 		out, err := managed.ExecService(ctx, projection.Project, "postgres", "sh", "-c",
-			`pid=$(pgrep -f '/usr/local/bin/postgres' | head -1); [ -n "$pid" ] && grep '^Uid:' /proc/$pid/status | awk '{print $2}'`)
+			`pid=$(pgrep -x postgres | head -1); [ -n "$pid" ] && grep '^Uid:' /proc/$pid/status | awk '{print $2}'`)
 		if err != nil || strings.TrimSpace(out) != "70" {
 			t.Fatal("generated SQL did not run as its unprivileged native user", err)
 		}
