@@ -2365,13 +2365,16 @@ jobs:
           cache: false
       - name: Prepare isolated Docker runtime
         run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Install pinned Caddy for adapt tests
+        run: bash scripts/ci-install-caddy-pinned.sh
       - name: Run candidate gate
         shell: bash
         run: |
           set -euo pipefail
           output="$RUNNER_TEMP/gateway-docker-test.jsonl"
+          export GATEWAY_CADDY_BIN="${RUNNER_TEMP:-/tmp}/caddy-2.11.4"
           set +e
-          go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI|TestGatewayRequestBodyBudgetOnAllListeners)$' > "$output" 2>&1
+          go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI|TestGatewayRequestBodyBudgetOnAllListeners|TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy)$' > "$output" 2>&1
           status=$?
           set -e
           cat "$output"
@@ -2382,7 +2385,8 @@ jobs:
           tests_required = {
               "TestGatewayRuntimeContinuityAcceptanceInCI",
               "TestGatewayTwoOwnerIsolationAcceptanceInCI",
-              "TestGatewayRequestBodyBudgetOnAllListeners"
+              "TestGatewayRequestBodyBudgetOnAllListeners",
+              "TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy"
           }
           for test_name in tests_required:
               actions = set()
@@ -2422,13 +2426,16 @@ jobs:
           cache: false
       - name: Prepare isolated Podman runtime
         run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Install pinned Caddy for adapt tests
+        run: bash scripts/ci-install-caddy-pinned.sh
       - name: Run candidate gate
         shell: bash
         run: |
           set -euo pipefail
           output="$RUNNER_TEMP/gateway-podman-test.jsonl"
+          export GATEWAY_CADDY_BIN="${RUNNER_TEMP:-/tmp}/caddy-2.11.4"
           set +e
-          go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI|TestGatewayRequestBodyBudgetOnAllListeners)$' > "$output" 2>&1
+          go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI|TestGatewayRequestBodyBudgetOnAllListeners|TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy)$' > "$output" 2>&1
           status=$?
           set -e
           cat "$output"
@@ -2439,7 +2446,8 @@ jobs:
           tests_required = {
               "TestGatewayRuntimeContinuityAcceptanceInCI",
               "TestGatewayTwoOwnerIsolationAcceptanceInCI",
-              "TestGatewayRequestBodyBudgetOnAllListeners"
+              "TestGatewayRequestBodyBudgetOnAllListeners",
+              "TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy"
           }
           for test_name in tests_required:
               actions = set()
