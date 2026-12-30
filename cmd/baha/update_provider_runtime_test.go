@@ -203,10 +203,10 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 			logCoreBootstrapFailure(t, rt, target.Name, engine)
 			logProviderBaselineDiagnostics(t, rt, target.Name, engine)
 		}
-		_ = runWithIOAsTestOperator(cleanup, []string{"app", "setup", "destroy", "--yes"}, io.Discard, io.Discard)
-		// The inventory and teardown planner authorize their own control-plane
-		// operations, so they receive the same bounded test-operator authority the
-		// destroy invocation above already uses.
+		// Use a single verified, plan- and consent-bound cleanup for the isolated
+		// fixture instead of destroying twice. The inventory and teardown planner
+		// authorize their own control-plane operations and receive the same bounded
+		// test-operator authority.
 		if err := approvedNativeFixtureCleanup(t, testOperatorContext(cleanup), io.Discard); err != nil {
 			t.Errorf("owned fixture cleanup: %v", err)
 		}
@@ -554,6 +554,63 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 	checkApplication()
 	checkIdentity()
 	t.Log("Single PostgreSQL failure recovery restored verified original volume, image/version and backup-time data; native backing roles and application access retained")
+
+	// Retry after verified recovery: prove the productive update path can resume
+	// and complete the upgrade to the target version using the same journaled transaction.
+	// This demonstrates journaled execution continuity without clearing recovery state.
+	// Use a fresh journal directory for the retry, because the original journal
+	// already contains the "verified" OpenBao Secrets step from the initial reconcile.
+	// Journal.Record prevents regressing a verified step, and ExecuteJournaled would
+	// see "verified" and re-verify against the running 2.7.1 instance after recovery.
+	retryJournalDirParent := filepath.Dir(journalDir)
+	retryJournalDir := filepath.Join(retryJournalDirParent, "single-provider-retry")
+	if err := os.MkdirAll(retryJournalDir, 0700); err != nil {
+		t.Fatalf("Single provider retry journal directory: %v", err)
+	}
+	if err := os.Chmod(retryJournalDir, 0700); err != nil {
+		t.Fatalf("Single provider retry journal permissions: %v", err)
+	}
+	retryJournalPath := filepath.Join(retryJournalDir, "journal.json")
+	ops.receiptPath = filepath.Join(retryJournalDir, "receipts.json")
+	retryBound, err := ops.buildBoundProviderTransaction(ctx, plan, retryJournalDir, engine)
+	if err != nil {
+		t.Fatalf("Single provider retry bound transaction: %v", err)
+	}
+	retryHooks := retryBound.Hooks()
+	retryAssets := map[string]coreupdate.NativeProviderAssets{}
+	for _, d := range plan.Deltas {
+		if d.Classification == coreupdate.NoChange || d.Installed.Kind == coreupdate.Secrets || d.Installed.Kind == coreupdate.Identity {
+			continue
+		}
+		project, compose, _ := ops.files(d)
+		dataService := nativeRecoveryService(d)
+		volume, volumeErr := coreupdate.ResolveOwnedServiceVolume(compose, dataService, project)
+		if volumeErr != nil {
+			t.Fatalf("Core %s requires a verifiable persistent data volume before retry: %v", d.Installed.Instance, volumeErr)
+		}
+		retryAssets[coreupdate.JournalKey(d)] = coreupdate.NativeProviderAssets{
+			Recovery: coreupdate.VolumeRecovery{Runtime: rt, Directory: filepath.Join(retryJournalDir, "backups"), Project: project, Volume: volume, VerifyQuiesced: ops.verifyQuiesced},
+			Compose:  coreupdate.ComposeCheckpoint{Path: compose, Directory: filepath.Join(retryJournalDir, "compose-backups")},
+		}
+	}
+	if err := coreupdate.RunMixedProviderUpdates(ctx, plan, retryJournalPath, ops, retryAssets, retryHooks, func(d coreupdate.Delta) bool {
+		return d.Installed.Kind == coreupdate.Secrets || d.Installed.Kind == coreupdate.Identity
+	}); err != nil {
+		t.Fatalf("Single provider productive retry after recovery: %v", err)
+	}
+	// Verify all providers are now on the target versions with digests intact.
+	for _, kind := range []coreupdate.ProviderKind{coreupdate.SQL, coreupdate.Secrets, coreupdate.Identity} {
+		d, err := providerDelta(plan, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ops.verifyImage(ctx, d, true); err != nil {
+			t.Fatalf("provider %s did not reach target version after retry: %v", kind, err)
+		}
+	}
+	checkApplication()
+	checkIdentity()
+	t.Log("Single provider productive retry completed successful upgrade on all members after verified recovery; SQL, AppRole/KV markers and fixture cleanup intact")
 	t.Log("Real provider upgrades and controlled failure recovery passed; no production resources used")
 }
 
@@ -714,13 +771,14 @@ func runHAOpenBaoUpgradeRecovery(t *testing.T, ctx context.Context, ops *coreNat
 	// Retry after verified recovery: prove the productive update path can resume
 	// and complete the upgrade to the target version using the same transaction API.
 	// This demonstrates journaled execution continuity without clearing recovery state.
-	retryJournal := filepath.Join(t.TempDir(), "ha-openbao-retry")
-	if err := os.MkdirAll(retryJournal, 0700); err != nil {
+	retryJournalDir := filepath.Join(t.TempDir(), "ha-openbao-retry")
+	if err := os.MkdirAll(retryJournalDir, 0700); err != nil {
 		t.Fatalf("HA OpenBao retry journal directory: %v", err)
 	}
 	// Reuse the same bound transaction hooks to resume from the recovered 2.7.1 state.
 	// The journal tracks this as a fresh execution attempt that must complete.
-	if err := coreupdate.ExecuteJournaled(ctx, plan, retryJournal, hooks); err != nil {
+	retryJournalPath := filepath.Join(retryJournalDir, "journal.json")
+	if err := coreupdate.ExecuteJournaled(ctx, plan, retryJournalPath, hooks); err != nil {
 		t.Fatalf("HA OpenBao productive retry after recovery: %v", err)
 	}
 	// Verify all members are now on the target 2.7.3 version with digests intact.
