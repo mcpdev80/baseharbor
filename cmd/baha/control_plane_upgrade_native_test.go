@@ -48,9 +48,10 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	}
 
 	// Check if a legacy binary path is provided (for CI executor integration).
+	// This is mandatory when the upgrade test is explicitly enabled.
 	legacyBinPath := os.Getenv("BASEHARBOR_LEGACY_BINARY_PATH")
 	if legacyBinPath == "" {
-		t.Skip("upgrade native acceptance requires BASEHARBOR_LEGACY_BINARY_PATH environment variable")
+		t.Fatalf("upgrade native acceptance requires BASEHARBOR_LEGACY_BINARY_PATH environment variable (legacy CLI binary)")
 	}
 
 	// Verify the legacy binary exists and is executable.
@@ -62,13 +63,14 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	defer cancel()
 	ctx = testOperatorContext(ctx)
 
-	// Reuse the existing trust plane fixture.
+	// Provision ORAS and trust plane for the test infrastructure.
 	ensureRuntimeIntegrationTrustPlane(t, ctx)
-	bootstrapTarget := runtimeIntegrationTrustPlaneTargetName
-	if !strings.HasPrefix(bootstrapTarget, "w169-ci-bootstrap-") {
-		t.Fatalf("native default acceptance has no owned bootstrap Target: %q", bootstrapTarget)
-	}
-	t.Setenv("BASEHARBOR_TARGET", bootstrapTarget)
+
+	// Create a fresh isolated target for this upgrade test.
+	// This ensures the test uses its own target with the legacy binary,
+	// not the shared trust plane target that may already have candidate assets.
+	upgradeTarget := fmt.Sprintf("w169-ci-upgrade-%d-%s", os.Getpid(), kind)
+	t.Setenv("BASEHARBOR_TARGET", upgradeTarget)
 
 	rt, err := testruntime.Resolve(ctx)
 	if err != nil {
@@ -80,7 +82,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	// We use the regular bootstrap process but with the legacy binary.
 	legacyBootstrapOut := &bytes.Buffer{}
 	legacyBootstrapCmd := exec.Command(legacyBinPath, "platform", "local", "up", "--control-plane-only")
-	legacyBootstrapCmd.Env = append(os.Environ(), "BASEHARBOR_TARGET="+bootstrapTarget)
+	legacyBootstrapCmd.Env = append(os.Environ(), "BASEHARBOR_TARGET="+upgradeTarget)
 	legacyBootstrapCmd.Stdout = legacyBootstrapOut
 	legacyBootstrapCmd.Stderr = legacyBootstrapOut
 

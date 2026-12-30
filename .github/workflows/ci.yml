@@ -3131,6 +3131,21 @@ jobs:
           cache: false
       - name: Prepare native rootless runtime
         run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Build legacy CLI for upgrade acceptance
+        run: |
+          set -euo pipefail
+          # Build legacy CLI from the pinned develop base for upgrade acceptance.
+          # This must be an immutable, verified commit with the old PGHOST: postgres configuration.
+          LEGACY_SHA="61eb01da88256f97c16a52342f552ae9ce4af646"
+          LEGACY_DIR="${RUNNER_TEMP}/baseharbor-legacy-${LEGACY_SHA}"
+          mkdir -p "$LEGACY_DIR"
+          git fetch origin "$LEGACY_SHA"
+          git archive "$LEGACY_SHA" | tar -x -C "$LEGACY_DIR"
+          cd "$LEGACY_DIR"
+          go build -o "${RUNNER_TEMP}/baha-legacy" ./cmd/baha
+          cd -
+          # Export the path for subsequent steps.
+          echo "BASEHARBOR_LEGACY_BINARY_PATH=${RUNNER_TEMP}/baha-legacy" >> "$GITHUB_ENV"
       - name: Execute mandatory native Keycloak/Core acceptance
         run: bash scripts/ci-owner-node-native.sh
       - name: Clean runtime
