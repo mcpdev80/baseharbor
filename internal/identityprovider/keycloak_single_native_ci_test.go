@@ -534,21 +534,20 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		Iss               string `json:"iss"`
 		PreferredUsername string `json:"preferred_username"`
 	}
-	segments := strings.Split(tokenResp.AccessToken, ".")
-	if len(segments) != 3 {
-		t.Fatalf("login abuse recovery proof: token has %d segments; expected 3", len(segments))
+	tokenSegments := strings.Split(tokenResp.AccessToken, ".")
+	if len(tokenSegments) != 3 {
+		t.Fatalf("login abuse recovery proof: token has %d segments; expected 3", len(tokenSegments))
 	}
-	payload := segments[1]
-	for len(payload)%4 != 0 {
-		payload += "="
+	tokenPayload := tokenSegments[1]
+	for len(tokenPayload)%4 != 0 {
+		tokenPayload += "="
 	}
-	var decoded []byte
-	decoded, err = base64.URLEncoding.DecodeString(payload)
-	if err != nil {
-		t.Fatalf("login abuse recovery proof: failed to decode token payload: %v", err)
+	tokenDecoded, tokenErr := base64.URLEncoding.DecodeString(tokenPayload)
+	if tokenErr != nil {
+		t.Fatalf("login abuse recovery proof: failed to decode token payload: %v", tokenErr)
 	}
-	if err := json.Unmarshal(decoded, &tokenClaims); err != nil {
-		t.Fatalf("login abuse recovery proof: failed to parse token claims: %v", err)
+	if jsonErr := json.Unmarshal(tokenDecoded, &tokenClaims); jsonErr != nil {
+		t.Fatalf("login abuse recovery proof: failed to parse token claims: %v", jsonErr)
 	}
 	if tokenClaims.Sub == "" {
 		t.Fatal("login abuse recovery proof: token missing sub claim")
