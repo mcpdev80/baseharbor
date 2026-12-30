@@ -2,8 +2,11 @@ package runtime
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -577,5 +580,177 @@ func TestEmbeddedComposeUsesStablePatroniMemberIdentitiesAcrossRecreate(t *testi
 				t.Fatalf("embedded runtime missing stable Patroni identity %q", want)
 			}
 		}
+	}
+}
+
+// serviceBlock extracts one top-level service block from the embedded compose
+// text. A service block starts at a two-space indented "<name>:" line and ends
+// at the next two-space indented key (or end of text).
+func serviceBlock(text, name string) (string, bool) {
+	start := strings.Index(text, "  "+name+":\n")
+	if start < 0 {
+		return "", false
+	}
+	var lines []string
+	for i, line := range strings.Split(text[start:], "\n") {
+		if i > 0 && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "    ") {
+			break
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n"), true
+}
+
+// TestSinglePostgresInitUsesRetainedCanonicalProxyRouteWithTLS is the renderer
+// contract for the management PostgreSQL single realization. Card 0430-011
+// keeps the canonical single route for postgres-init through the postgres
+// HAProxy gateway rather than switching it to a direct postgres-member-1
+// endpoint. The gateway is not redundant here: it owns the only published
+// loopback SQL bind (127.0.0.1:${BASEHARBOR_POSTGRES_PORT}:5432) that every
+// management DSN consumer anchors on, and it fronts the member with health
+// checking plus session continuity. Keeping the route also keeps the rendered
+// owner shape stable: stop/retirement compare the on-disk document against the
+// canonical form rendered from the embedded asset, so a candidate that rendered
+// a different route would refuse to stop an already installed single-Core
+// instance through the regular plan/consent/apply path.
+//
+// The contract asserts the retained route, strict TLS verification with the
+// bootstrap CA, the loopback-only published bind, and the concrete function of
+// the retained gateway. Connection rejections (invalid CA, SAN mismatch, wrong
+// password) are proven by real psql executions in the native acceptance
+// (TestSinglePostgresNativeTLSSQLAcceptance); TestSinglePostgresRejects* only
+// checks certificate/SAN shape statically and is not the rejection proof.
+func TestSinglePostgresInitUsesRetainedCanonicalProxyRouteWithTLS(t *testing.T) {
+	text := string(composeSingleYAML)
+
+	initBlock, ok := serviceBlock(text, "postgres-init")
+	if !ok {
+		t.Fatal("postgres-init service missing from single-node compose")
+	}
+
+	// The retained canonical route: postgres-init depends on the postgres
+	// HAProxy gateway, not directly on a PostgreSQL member.
+	if !strings.Contains(initBlock, "depends_on:\n      postgres:\n        condition: service_started") {
+		t.Fatal("postgres-init must depend on the canonical postgres/HAProxy route, not a direct member")
+	}
+	if strings.Contains(initBlock, "depends_on:\n      postgres-member-1:") {
+		t.Fatal("postgres-init must not depend directly on postgres-member-1; the canonical proxy route is retained")
+	}
+
+	// PGHOST resolves through the stable gateway hostname.
+	if !strings.Contains(initBlock, "PGHOST: postgres\n") {
+		t.Fatal("postgres-init must use PGHOST: postgres (the canonical proxy route)")
+	}
+	if strings.Contains(initBlock, "PGHOST: postgres-member-1") {
+		t.Fatal("postgres-init must not point PGHOST at a direct member; the proxy route is retained")
+	}
+
+	// Strict TLS verification against the bootstrap CA.
+	if !strings.Contains(initBlock, "PGSSLMODE: verify-full") {
+		t.Fatal("postgres-init must use PGSSLMODE verify-full for strict TLS verification")
+	}
+	if !strings.Contains(initBlock, "PGSSLROOTCERT: /run/baseharbor/postgres-ca/ca.pem") {
+		t.Fatal("postgres-init must bind the bootstrap CA certificate via PGSSLROOTCERT")
+	}
+	if !strings.Contains(initBlock, "./providers/postgresql/runtime/ca.pem:/run/baseharbor/postgres-ca/ca.pem:ro") {
+		t.Fatal("postgres-init must mount the bootstrap CA certificate volume read-only")
+	}
+	if !strings.Contains(initBlock, "PGCONNECT_TIMEOUT: '1'") {
+		t.Fatal("postgres-init must set a bounded connection timeout")
+	}
+	if !strings.Contains(initBlock, "PGPORT: '5432'") {
+		t.Fatal("postgres-init must set the PostgreSQL port")
+	}
+
+	// The retained gateway is HAProxy and fronts the single PostgreSQL member.
+	// In the single profile there is no second member to fail over to, so the
+	// gateway's justified function here is the stable published endpoint plus
+	// health-checked member targeting and session continuity; this test asserts
+	// the rendered single-profile proxy config for exactly that, and not for
+	// multi-member load balancing.
+	gatewayBlock, ok := serviceBlock(text, "postgres")
+	if !ok {
+		t.Fatal("postgres HAProxy gateway service missing from single-node compose")
+	}
+	if !strings.Contains(gatewayBlock, "docker.io/library/haproxy:") {
+		t.Fatal("the postgres gateway must be HAProxy")
+	}
+	if !strings.Contains(gatewayBlock, "depends_on:\n      postgres-member-1:\n        condition: service_started") {
+		t.Fatal("the postgres gateway must front postgres-member-1")
+	}
+	// Loopback-only published bind: the gateway is reachable only on 127.0.0.1.
+	if !strings.Contains(gatewayBlock, "127.0.0.1:${BASEHARBOR_POSTGRES_PORT}:5432") {
+		t.Fatal("the postgres gateway must publish only on the 127.0.0.1 loopback bind")
+	}
+
+	// Prove the retained gateway's concrete function in the single profile:
+	// health-checked targeting of the single member, runtime-dns resolution and
+	// session continuity on member demotion, with no plaintext path. This is the
+	// justified-proxy evidence Card 0430-011 requires for the retained route.
+	proxyDir := t.TempDir()
+	if err := writeControlPlanePostgresProxyConfig(proxyDir, false); err != nil {
+		t.Fatalf("render single-profile postgres proxy config: %v", err)
+	}
+	proxyData, err := os.ReadFile(filepath.Join(proxyDir, "haproxy.cfg"))
+	if err != nil {
+		t.Fatalf("read single-profile postgres proxy config: %v", err)
+	}
+	proxyConfig := string(proxyData)
+	for _, required := range []string{
+		"frontend postgres",
+		"bind :5432",
+		"default_backend primary",
+		"server postgres-1 postgres-member-1:5432 check",
+		"on-marked-down shutdown-sessions",
+		"resolvers runtime-dns",
+	} {
+		if !strings.Contains(proxyConfig, required) {
+			t.Fatalf("single-profile postgres proxy config must retain %q; got:\n%s", required, proxyConfig)
+		}
+	}
+	// Explicit limit: the single profile fronts exactly one member, so it must
+	// not claim multi-member backends that do not exist in this realization.
+	if strings.Contains(proxyConfig, "postgres-member-2") || strings.Contains(proxyConfig, "postgres-member-3") {
+		t.Fatal("single-profile postgres proxy config must not reference members that are not deployed")
+	}
+
+	// The bootstrap certificate must cover both the gateway hostname and the
+	// member hostname so verify-full succeeds on the retained route and on a
+	// direct member read-back. This makes the CA/SAN property of the retained
+	// route explicit at the renderer boundary.
+	stateDir := t.TempDir()
+	if err := ensureBootstrapPostgresTLS(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	certPEM, err := os.ReadFile(filepath.Join(stateDir, "providers", "postgresql", "runtime", "server-cert.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		t.Fatal("failed to decode bootstrap server certificate PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	san := map[string]bool{}
+	for _, name := range cert.DNSNames {
+		san[name] = true
+	}
+	for _, want := range []string{"postgres", "postgres-member-1"} {
+		if !san[want] {
+			t.Fatalf("bootstrap server certificate SAN must cover %q for the retained route", want)
+		}
+	}
+	hasLoopback := false
+	for _, ip := range cert.IPAddresses {
+		if ip.Equal(net.ParseIP("127.0.0.1")) {
+			hasLoopback = true
+			break
+		}
+	}
+	if !hasLoopback {
+		t.Fatal("bootstrap server certificate must cover the 127.0.0.1 loopback bind")
 	}
 }

@@ -93,7 +93,7 @@ class SingleDefaultCIRouteTests(unittest.TestCase):
                 text = (ROOT / workflow).read_text(encoding="utf-8")
                 self.assertIn("      - develop", text)
                 self.assertIn("ci-single-default-impact.sh", text)
-                self.assertIn("needs.select_develop.outputs.required == 'true'", text)
+                self.assertIn("needs.select_impact.outputs.required == 'true'", text)
                 self.assertIn("TestControlPlaneSingleDefaultNativeRuntimeInCI", text)
                 self.assertIn("  single_default_native:", text)
                 self.assertIn("Install verified ORAS for native Core bootstrap", text)

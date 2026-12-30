@@ -29,9 +29,9 @@ permissions:
   contents: read
 
 jobs:
-  select_develop:
+  select_impact:
     name: Select native single-default impact
-    if: github.event_name == 'push' && github.ref_name == 'develop'
+    if: github.event_name == 'push' && github.ref_name == 'develop' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       required: ${{ steps.diff.outputs.required }}
@@ -41,11 +41,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
       - name: Classify changed control-plane sources
         id: diff
         shell: bash
         env:
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
           if [[ ! "$BEFORE" =~ ^[a-f0-9]{40}$ ]] || [[ "$BEFORE" =~ ^0{40}$ ]] || ! git cat-file -e "$BEFORE^{commit}"; then
@@ -62,8 +63,8 @@ jobs:
 
   keycloak_single_native:
     name: Native Keycloak+SQL single · Docker
-    needs: select_develop
-    if: ${{ github.event_name == 'push' && github.ref_name == 'develop' && needs.select_develop.outputs.identity_required == 'true' }}
+    needs: select_impact
+    if: ${{ (github.event_name == 'push' && github.ref_name == 'develop' || github.event_name == 'pull_request') && needs.select_impact.outputs.identity_required == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 22
     env:
@@ -103,13 +104,14 @@ jobs:
 
   single_default_native:
     name: Native single-default · Docker
-    needs: select_develop
-    if: ${{ github.event_name == 'push' && github.ref_name == 'develop' && needs.select_develop.outputs.required == 'true' }}
+    needs: select_impact
+    if: ${{ (github.event_name == 'push' && github.ref_name == 'develop' || github.event_name == 'pull_request') && needs.select_impact.outputs.required == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       BASEHARBOR_TEST_RUNTIME: docker
       BASEHARBOR_SINGLE_DEFAULT_NATIVE_ACCEPTANCE: "1"
+      BASEHARBOR_TLS_NEGATIVE_ACCEPTANCE: "1"
       DOCKER_CONTEXT: ""
     steps:
       - name: Checkout exact develop commit
@@ -146,6 +148,13 @@ jobs:
       - name: Validate real installation destroy and interrupted retry
         shell: bash
         run: bash scripts/ci-native-installation-destroy.sh
+      - name: Validate native TLS negative and SQL acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BASEHARBOR_TLS_NEGATIVE_ACCEPTANCE=1
+          go test -p 1 ./internal/runtime -run '^(TestSinglePostgresRejectsInvalidCA|TestSinglePostgresRejectsSANMismatch|TestSinglePostgresRejectsWrongPassword)$' -count=1 -timeout 5m -v
+          go test -p 1 ./cmd/baha -run '^TestSinglePostgresNativeTLSSQLAcceptance$' -count=1 -timeout 10m -v
       - name: Validate native pinned workload lifecycle and backup
         shell: bash
         timeout-minutes: 20

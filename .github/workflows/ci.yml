@@ -1196,7 +1196,14 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin "$HEAD_SHA"
           git diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/owner-node-paths"
+          # Check owner/node paths AND single-default impact
+          owner_node_match=false
           if grep -Eq '^(cmd/baha/(onboarding|operator_|node|serve_operator_oidc|control_plane_single_native_ci_test[.]go$)|internal/(onboardingwizard/|targetenrollment/|database/operator_bootstrap|identityprovider/operator))' "$RUNNER_TEMP/owner-node-paths"; then
+            owner_node_match=true
+          fi
+          # Also check single-default impact (e.g., compose-single.yaml, stack_test.go)
+          single_default_match="$(bash scripts/ci-single-default-impact.sh < "$RUNNER_TEMP/owner-node-paths")"
+          if [[ "$owner_node_match" == "true" || "$single_default_match" == "true" ]]; then
             echo 'required=true' >> "$GITHUB_OUTPUT"
           else
             echo 'required=false' >> "$GITHUB_OUTPUT"
@@ -2965,10 +2972,17 @@ jobs:
             cli-build) go build -o "$RUNNER_TEMP/baha-validation" ./cmd/baha ;;
             capability-package-tests) go test ./internal/capability/... -count=1 ;;
             runtime-provider-package-tests)
-              go test ./internal/runtime/... ./internal/health ./internal/providers/runtime/podman -count=1 -v | tee "$RUNNER_TEMP/runtime-provider-package-tests.log"
+              go test ./internal/runtime/... ./internal/health ./internal/providers/runtime/podman ./internal/coreupdate -count=1 -v | tee "$RUNNER_TEMP/runtime-provider-package-tests.log"
               grep -q '^--- PASS: TestPortableCoreRuntimeBoundary ' "$RUNNER_TEMP/runtime-provider-package-tests.log"
               grep -q '^--- PASS: TestRuntimeProviderPackageBoundaries ' "$RUNNER_TEMP/runtime-provider-package-tests.log"
               grep -q '^--- PASS: TestLocalAuthorityRequiresActualCompleteNativeInfo ' "$RUNNER_TEMP/runtime-provider-package-tests.log"
+              # Card 0430-011: require the management-PostgreSQL physical backup/restore unit
+              # contract to actually execute. Missing or failed required tests block the gate.
+              grep -q '^--- PASS: TestVerifyPostgresBasebackupMarkers ' "$RUNNER_TEMP/runtime-provider-package-tests.log"
+              grep -q '^--- PASS: TestPhysicalPostgresRestorePreservesDataWALAndForeignDestination ' "$RUNNER_TEMP/runtime-provider-package-tests.log"
+              grep -q '^--- PASS: TestPhysicalPostgresRestoreReplayRejectsExtraPartialAndSymlink ' "$RUNNER_TEMP/runtime-provider-package-tests.log"
+              grep -q '^--- PASS: TestPhysicalPostgresRestoreRejectsUnsafeArchiveBeforeCreatingDestination ' "$RUNNER_TEMP/runtime-provider-package-tests.log"
+              grep -q '^--- PASS: TestPhysicalPostgresRestoreRejectsChecksumMajorAndParent ' "$RUNNER_TEMP/runtime-provider-package-tests.log"
               go test ./cmd/baha -run '^(TestPodmanRuntimeDoctorChecksEmitsPodmanAndQuadlet|TestCollectControlPlaneDoctorChecksOmitsPodmanForDockerTarget|TestCollectControlPlaneDoctorChecksOmitsDockerEngineForPodmanTarget)$' -count=1 -v | tee "$RUNNER_TEMP/runtime-provider-doctor-tests.log"
               grep -q '^--- PASS: TestPodmanRuntimeDoctorChecksEmitsPodmanAndQuadlet ' "$RUNNER_TEMP/runtime-provider-doctor-tests.log"
               grep -q '^--- PASS: TestCollectControlPlaneDoctorChecksOmitsPodmanForDockerTarget ' "$RUNNER_TEMP/runtime-provider-doctor-tests.log"
@@ -3099,6 +3113,7 @@ jobs:
       BASEHARBOR_TEST_RUNTIME: ${{ matrix.runtime }}
       BASEHARBOR_KEYCLOAK_SINGLE_NATIVE_ACCEPTANCE: '1'
       BASEHARBOR_SINGLE_DEFAULT_NATIVE_ACCEPTANCE: '1'
+      BASEHARBOR_SINGLE_UPGRADE_NATIVE_ACCEPTANCE: '1'
       DOCKER_CONTEXT: ''
       EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
@@ -3116,6 +3131,21 @@ jobs:
           cache: false
       - name: Prepare native rootless runtime
         run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Build legacy CLI for upgrade acceptance
+        run: |
+          set -euo pipefail
+          # Build legacy CLI from the pinned develop base for upgrade acceptance.
+          # This must be an immutable, verified commit with the old PGHOST: postgres configuration.
+          LEGACY_SHA="61eb01da88256f97c16a52342f552ae9ce4af646"
+          LEGACY_DIR="${RUNNER_TEMP}/baseharbor-legacy-${LEGACY_SHA}"
+          mkdir -p "$LEGACY_DIR"
+          git fetch origin "$LEGACY_SHA"
+          git archive "$LEGACY_SHA" | tar -x -C "$LEGACY_DIR"
+          cd "$LEGACY_DIR"
+          go build -o "${RUNNER_TEMP}/baha-legacy" ./cmd/baha
+          cd -
+          # Export the path for subsequent steps.
+          echo "BASEHARBOR_LEGACY_BINARY_PATH=${RUNNER_TEMP}/baha-legacy" >> "$GITHUB_ENV"
       - name: Execute mandatory native Keycloak/Core acceptance
         run: bash scripts/ci-owner-node-native.sh
       - name: Clean runtime
