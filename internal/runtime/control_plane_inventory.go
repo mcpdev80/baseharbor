@@ -212,6 +212,18 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 	if yaml.Unmarshal([]byte(canonical), &expected) != nil {
 		return false
 	}
+
+	// Normalize expected: remove legacy user fields to match observed normalization
+	if expectedServices, ok := expected["services"].(map[string]any); ok {
+		for _, rawService := range expectedServices {
+			service, ok := rawService.(map[string]any)
+			if !ok {
+				continue
+			}
+			delete(service, "user")
+		}
+	}
+
 	return reflect.DeepEqual(observed, expected)
 }
 
