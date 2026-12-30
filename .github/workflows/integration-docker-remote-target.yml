@@ -51,6 +51,9 @@ jobs:
         - 35432:5432
         options: --health-cmd "pg_isready -U postgres -d baseharbor_browser" --health-interval 5s --health-timeout
           3s --health-retries 20
+    defaults:
+      run:
+        working-directory: consumer-console
     steps:
     - name: Validate immutable consumer inputs
       env:
@@ -99,10 +102,8 @@ jobs:
       with:
         node-version: 26.15.0
     - name: Install exact consumer dependencies
-      working-directory: consumer-console
       run: npm ci --no-audit --no-fund
     - name: Check browser candidate source and fixture syntax
-      working-directory: consumer-console
       run: |
         npm run check
         node --check scripts/browser/prepare-realm.mjs
@@ -113,10 +114,8 @@ jobs:
         bash -n scripts/browser/stop-fixture.sh
         bash -n scripts/browser/start-terminal-fixture.sh
     - name: Build Console with the actual HTTPS authority
-      working-directory: consumer-console
       run: npm run build
     - name: Install pinned browser runner
-      working-directory: consumer-console
       run: |
         npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.62.1
         npx playwright install --with-deps chromium
@@ -219,10 +218,8 @@ jobs:
       id: native_cleanup
       run: test -z "$("$BASEHARBOR_CONNECTOR_RUNTIME_KIND" ps -aq --filter label=baseharbor.enrollment-qualification=true)"
     - name: Start native Core and real issuer
-      working-directory: consumer-console
       run: bash scripts/browser/start-fixture.sh
     - name: Start built Console
-      working-directory: consumer-console
       shell: bash
       run: |
         set -euo pipefail
@@ -235,9 +232,7 @@ jobs:
         done
         $ready
     - name: Run actual Chromium login and live-read checks
-      working-directory: consumer-console
       run: node scripts/browser/live-browser.mjs
     - name: Stop owned test services and remove generated private keys
       if: always()
-      working-directory: consumer-console
       run: bash scripts/browser/stop-fixture.sh
