@@ -259,6 +259,52 @@ func assertKeycloakRealmBruteForceProtected(t *testing.T, ctx context.Context, d
 	}
 }
 
+// keycloakPasswordGrant performs one password-grant authentication against the
+// given realm token endpoint and reports only the HTTP status and the response
+// body. It never logs credentials or tokens.
+func keycloakPasswordGrant(ctx context.Context, driver *KeycloakDriver, tokenEndpoint, clientID, clientSecret, username, password string) (int, string, error) {
+	form := url.Values{}
+	form.Set("grant_type", "password")
+	form.Set("client_id", clientID)
+	form.Set("client_secret", clientSecret)
+	form.Set("username", username)
+	form.Set("password", password)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := driver.instance.AdminHTTPClient.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode, readLimitedBody(resp.Body), nil
+}
+
+// readLimitedBody reads a bounded response body without interpreting it.
+func readLimitedBody(body io.Reader) string {
+	data, err := io.ReadAll(io.LimitReader(body, 1<<20))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// keycloakOAuthErrorCategory reports only the machine-readable OAuth error code
+// of a token endpoint response. Descriptions and any other response content are
+// deliberately not surfaced, so failure diagnostics cannot carry credentials or
+// token material.
+func keycloakOAuthErrorCategory(body string) string {
+	var problem struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal([]byte(body), &problem) != nil {
+		return ""
+	}
+	return problem.Error
+}
+
 // getAdminClient is a test helper that safely retrieves the admin client.
 func getAdminClient(t *testing.T, ctx context.Context, driver *KeycloakDriver) *keycloakAdmin {
 	t.Helper()
@@ -270,11 +316,23 @@ func getAdminClient(t *testing.T, ctx context.Context, driver *KeycloakDriver) *
 }
 
 // assertKeycloakLoginAbuseRecoverySequence proves the coherent sequence on the
-// real managed app realm fixture: a bounded failed-login burst against the app
-// realm token endpoint fails closed, and legitimate authentication after the
-// burst recovers with the expected app-realm issuer. A disposable client and
-// user are created only in that realm and removed afterwards. No credentials,
-// tokens or client secrets are logged.
+// real managed app realm fixture with the realm protection left exactly as the
+// production code realizes it:
+//
+//  1. The disposable fixture account authenticates legitimately before any
+//     negative probe, so a later failure cannot be attributed to the fixture
+//     itself.
+//  2. A bounded failed-login burst against a subject that does not exist in the
+//     realm fails closed with HTTP 400 and the OAuth error invalid_grant. The
+//     burst deliberately never targets the fixture account: with
+//     BruteForceProtected=true a wrong-password burst against a real account is
+//     answered by the enabled protection, which would lock that account out and
+//     prove nothing about recovery.
+//  3. The fixture account still authenticates legitimately afterwards under
+//     unchanged protection settings, and its token carries the app-realm issuer.
+//
+// A disposable client and user are created only in that realm and removed
+// afterwards. No credentials, tokens or client secrets are logged.
 func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context, driver *KeycloakDriver) {
 	t.Helper()
 
@@ -403,10 +461,6 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatalf("login abuse recovery proof: password reset in realm %q returned HTTP %d; expected 204", realmName, status)
 	}
 
-	// Brief pause to ensure Keycloak has processed the user creation and
-	// password reset before attempting authentication.
-	time.Sleep(2 * time.Second)
-
 	// Verify the exact realm created and reconciled by KeycloakDriver.Provision.
 	status, body, err = admin.do(ctx, http.MethodGet, "/admin/realms/"+url.PathEscape(realmName), nil)
 	if err != nil || status != http.StatusOK {
@@ -423,74 +477,56 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatalf("login abuse recovery proof: managed realm %q has BruteForceProtected=false", realmName)
 	}
 
-	// Step 3: A bounded failed-login burst against the managed app realm fails closed.
-	// Use wrong password to trigger the burst. The production code must not
-	// retry, so the burst stays bounded.
+	// Step 3: A valid authentication of the same disposable client and user
+	// immediately before the negative probe. Without this positive control a
+	// later failure could not be told apart from a fixture that never could
+	// authenticate at all.
 	tokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/" + url.PathEscape(realmName) + "/protocol/openid-connect/token"
+	if status, body, err := keycloakPasswordGrant(ctx, driver, tokenEndpoint, testClientID, testClientSecret, testUsername, testPassword); err != nil {
+		t.Fatalf("login abuse recovery proof: pre-burst authentication could not be performed: %v", err)
+	} else if status != http.StatusOK {
+		t.Fatalf("login abuse recovery proof: pre-burst authentication in realm %q returned HTTP %d (error=%s); the fixture account cannot authenticate before any negative probe",
+			realmName, status, keycloakOAuthErrorCategory(body))
+	}
 
+	// Step 4: A bounded failed-login burst against the managed app realm fails
+	// closed. The burst targets a subject that does not exist in the realm, so
+	// the enabled brute-force protection cannot lock out the fixture account
+	// that the recovery proof depends on. The production code must not retry,
+	// so the burst stays bounded at two attempts.
+	unknownUsername := "login-abuse-recovery-absent-user"
 	for i := 0; i < 2; i++ {
-		form := url.Values{}
-		form.Set("grant_type", "password")
-		form.Set("client_id", testClientID)
-		form.Set("client_secret", testClientSecret)
-		form.Set("username", testUsername)
-		form.Set("password", "wrong-password-attempt-"+string(rune('0'+i)))
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
-		if err != nil {
-			t.Fatalf("login abuse recovery proof: failed to create failed-login request %d: %v", i+1, err)
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-		resp, err := driver.instance.AdminHTTPClient.Do(req)
+		status, body, err := keycloakPasswordGrant(ctx, driver, tokenEndpoint, testClientID, testClientSecret, unknownUsername, "wrong-password-attempt-"+string(rune('0'+i)))
 		if err != nil {
 			t.Fatalf("login abuse recovery proof: failed-login burst request %d failed: %v", i+1, err)
 		}
-
-		// The failed login must be rejected with HTTP 400 and OAuth error invalid_grant.
-		if resp.StatusCode != http.StatusBadRequest {
-			resp.Body.Close()
-			t.Fatalf("login abuse recovery proof: failed-login burst %d returned HTTP %d; expected 400", i+1, resp.StatusCode)
+		if status != http.StatusBadRequest {
+			t.Fatalf("login abuse recovery proof: failed-login burst %d returned HTTP %d (error=%s); expected 400", i+1, status, keycloakOAuthErrorCategory(body))
 		}
-
-		var problem struct {
-			Error       string `json:"error"`
-			Description string `json:"error_description"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&problem); err != nil {
-			resp.Body.Close()
-			t.Fatalf("login abuse recovery proof: failed to decode OAuth error response %d: %v", i+1, err)
-		}
-		resp.Body.Close()
-		if problem.Error != "invalid_grant" {
-			t.Fatalf("login abuse recovery proof: expected OAuth error invalid_grant for attempt %d, got %q", i+1, problem.Error)
+		if category := keycloakOAuthErrorCategory(body); category != "invalid_grant" {
+			t.Fatalf("login abuse recovery proof: expected OAuth error invalid_grant for attempt %d, got %q", i+1, category)
 		}
 	}
 
-	// Step 4: Re-enable the user after the burst. Keycloak locks out the user
-	// after failed login attempts when BruteForceProtected=true. We must
-	// re-enable the user before attempting legitimate authentication.
-	userPath := "/admin/realms/" + url.PathEscape(realmName) + "/users/" + url.PathEscape(userID)
-	status, body, err = admin.do(ctx, http.MethodGet, userPath, nil)
+	// Step 5: The realm protection is unchanged by the burst and by the proof.
+	status, body, err = admin.do(ctx, http.MethodGet, "/admin/realms/"+url.PathEscape(realmName), nil)
 	if err != nil || status != http.StatusOK {
-		t.Fatalf("login abuse recovery proof: failed to retrieve user for unlock: status=%d err=%v", status, err)
+		t.Fatalf("login abuse recovery proof: failed to re-read realm after burst: status=%d err=%v", status, err)
 	}
-	var userToUnlock keycloakUser
-	if err := json.Unmarshal([]byte(body), &userToUnlock); err != nil {
-		t.Fatalf("login abuse recovery proof: failed to decode user for unlock: %v", err)
+	var protectedRealm keycloakRealm
+	if err := json.Unmarshal([]byte(body), &protectedRealm); err != nil {
+		t.Fatalf("login abuse recovery proof: failed to decode realm after burst: %v", err)
 	}
-	t.Logf("login abuse recovery proof: user %q enabled=%v after burst", testUsername, userToUnlock.Enabled)
-	if !userToUnlock.Enabled {
-		userToUnlock.Enabled = true
-		status, body, err = admin.do(ctx, http.MethodPut, userPath, userToUnlock)
-		if err != nil || status != http.StatusNoContent {
-			t.Fatalf("login abuse recovery proof: failed to re-enable user: status=%d err=%v body=%s", status, err, body)
-		}
-		t.Logf("login abuse recovery proof: user %q re-enabled after unlock", testUsername)
+	if protectedRealm.Realm != realmName {
+		t.Fatalf("login abuse recovery proof: realm %q changed to %q during the proof", realmName, protectedRealm.Realm)
+	}
+	if !protectedRealm.BruteForceProtected {
+		t.Fatalf("login abuse recovery proof: realm %q lost BruteForceProtected=true during the proof", realmName)
 	}
 
-	// Step 5: Legitimate authentication after the burst recovers. Use the
-	// correct credentials and verify the issuer matches the app realm.
+	// Step 6: Regular recovery under those unchanged protection settings. The
+	// fixture account authenticates legitimately after the burst with its real
+	// credentials, and the recovered token carries the app-realm issuer.
 	form2 := url.Values{}
 	form2.Set("grant_type", "password")
 	form2.Set("client_id", testClientID)
@@ -511,7 +547,8 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	defer resp2.Body.Close()
 
 	if resp2.StatusCode != http.StatusOK {
-		t.Fatalf("login abuse recovery proof: legitimate authentication in realm %q returned HTTP %d; expected 200", realmName, resp2.StatusCode)
+		t.Fatalf("login abuse recovery proof: legitimate authentication in realm %q returned HTTP %d (error=%s); expected 200",
+			realmName, resp2.StatusCode, keycloakOAuthErrorCategory(readLimitedBody(resp2.Body)))
 	}
 
 	var tokenResp struct {
