@@ -86,6 +86,19 @@
       ]
     },
     {
+      "id": "atomic/docker/data-capabilities",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/openbao/bootstrap_lifecycle.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_docker_data_capabilities"
+        }
+      ]
+    },
+    {
       "id": "atomic/podman/data-capabilities",
       "runtime": "workflow_job",
       "paths": [
