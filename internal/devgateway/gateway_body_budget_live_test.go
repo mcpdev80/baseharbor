@@ -58,6 +58,7 @@ func TestGatewayBodyBudgetLiveListener(t *testing.T) {
 	// Start the Go httptest upstream on loopback.
 	// The upstream counts bytes received but enforces no body budget itself.
 	var upstreamBytesReceived int64
+	var logBuffer bytes.Buffer // Capture Caddy logs for rejection evidence analysis.
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		upstreamBytesReceived += int64(len(body))
@@ -97,8 +98,8 @@ func TestGatewayBodyBudgetLiveListener(t *testing.T) {
 
 	// Start Caddy as a short-lived local process.
 	cmd := exec.Command(binary, "run", "--config", caddyfilePath, "--adapter", "caddyfile")
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	cmd.Stdout = &logBuffer
+	cmd.Stderr = &logBuffer
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start Caddy: %v", err)
 	}
@@ -147,8 +148,17 @@ func TestGatewayBodyBudgetLiveListener(t *testing.T) {
 
 	// Request 2: Oversize upload exceeding budget (65 MiB > 64 MiB limit).
 	// The gateway must reject with 413 before forwarding to upstream.
+	// Add a synthetic marker in a sensitive request field to verify redaction.
+	const sensitiveMarker = "BH-REDACT-TEST-MARKER-7f3a9b2c"
 	payload2 := bytes.NewReader(make([]byte, 65<<20))
-	resp2, err := client.Post("https://test.baha.localhost:"+fmt.Sprint(listenPort)+"/", "application/octet-stream", payload2)
+	req2, err := http.NewRequest("POST", "https://test.baha.localhost:"+fmt.Sprint(listenPort)+"/", payload2)
+	if err != nil {
+		t.Fatalf("build oversize upload request: %v", err)
+	}
+	req2.Header.Set("Content-Type", "application/octet-stream")
+	// Add synthetic marker in a sensitive field (X-Forwarded-For) that should be redacted.
+	req2.Header.Set("X-Forwarded-For", sensitiveMarker)
+	resp2, err := client.Do(req2)
 	if err != nil {
 		t.Fatalf("oversize upload request: %v", err)
 	}
@@ -157,7 +167,7 @@ func TestGatewayBodyBudgetLiveListener(t *testing.T) {
 	if resp2.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversize upload status = %d, want 413; body %q", resp2.StatusCode, string(body2))
 	}
-	t.Logf("Request 2 (oversize upload): status=%d (rejected by gateway)", resp2.StatusCode)
+	t.Logf("Request 2 (oversize upload): status=%d (rejected by gateway), marker=%s", resp2.StatusCode, sensitiveMarker)
 
 	// Request 3: Follow-up valid upload (1 MiB) after the rejection.
 	// The gateway must recover and serve the request normally.
@@ -183,6 +193,33 @@ func TestGatewayBodyBudgetLiveListener(t *testing.T) {
 		t.Fatalf("upstream received %d bytes, want %d (the oversize upload must not reach upstream)", upstreamBytesReceived, expectedBytes)
 	}
 	t.Logf("Upstream verification: received exactly %d bytes (2 MiB), oversize upload was rejected at gateway", upstreamBytesReceived)
+
+	// Verify redacted rejection evidence in Caddy logs:
+	// 1. A rejection event (413) must be present in the logs.
+	// 2. The synthetic marker must NOT appear in the logs (proving redaction).
+	logContent := logBuffer.String()
+
+	// Check for rejection event. Caddy typically logs HTTP status codes.
+	// Look for evidence of the 413 rejection in various log formats.
+	rejectionFound := false
+	if strings.Contains(logContent, "413") ||
+		strings.Contains(logContent, "Request-Entity") ||
+		strings.Contains(logContent, "request_body") ||
+		strings.Contains(strings.ToLower(logContent), "reject") {
+		rejectionFound = true
+		t.Logf("Rejection event found in gateway logs")
+	}
+
+	if !rejectionFound {
+		t.Fatalf("No rejection event found in gateway logs; logs must contain evidence of the 413 rejection.\nLog content:\n%s", logContent)
+	}
+
+	// Check that the synthetic marker is NOT present in the logs (proving redaction).
+	if strings.Contains(logContent, sensitiveMarker) {
+		t.Fatalf("Synthetic marker %q found in gateway logs; sensitive request data must be redacted from rejection evidence.\nLog content:\n%s", sensitiveMarker, logContent)
+	}
+
+	t.Logf("Redacted rejection evidence verified: rejection event present, synthetic marker redacted")
 }
 
 // TestGatewayReadHeaderBudgetLiveListener proves the read_header timeout on
