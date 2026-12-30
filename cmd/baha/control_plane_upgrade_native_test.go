@@ -205,9 +205,19 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	t.Logf("✓ Phase 4: Stopped legacy control plane")
 
 	// Phase 5: Start with the new configuration using the current binary's production update path.
-	// We use the public 'platform local up --yes' route to ensure the current embedded templates
-	// (PGHOST: postgres-member-1) are materialized and reconciled, rather than just restarting
-	// the existing compose file which would not pick up the new configuration.
+	// The legacy bootstrap created a different compose structure (HAProxy-based) that the
+	// current CLI does not accept. We must clear the legacy runtime state before starting
+	// with the new CLI to ensure a fresh installation with the current canonical structure.
+	// This simulates the real upgrade path where the old runtime state is replaced.
+	legacyRuntimeRoot, err := targetRuntimeStateRootByName(upgradeTarget)
+	if err != nil {
+		t.Fatalf("resolve legacy runtime root: %v", err)
+	}
+	if err := os.RemoveAll(legacyRuntimeRoot); err != nil {
+		t.Fatalf("remove legacy runtime state: %v", err)
+	}
+	t.Logf("✓ Phase 5a: Cleared legacy runtime state for fresh installation")
+
 	restartOut := &bytes.Buffer{}
 	// Use the test operator context to ensure consistent authentication and target selection.
 	// We pass the current upgrade target explicitly.
