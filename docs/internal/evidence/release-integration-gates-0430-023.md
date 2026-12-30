@@ -1,6 +1,7 @@
 # Release-Integration-Gates für Connector-Transport (Karte 0430-023)
 
-**Stand:** 2026-12-30, PR #2288, Head `69b502db3a6d74c9e3ba0577c4da39e9f52f51dd`
+**Stand:** 2026-12-30, PR #2288, Head `922dc1f4ab30081ca7ebbac8a71ea822b010032d`, Run 52828243759
+**Release:** v0.4.30 (kanonische Kartenfassung)
 **Connector-Main:** `0e16bd1adc5035717109ccafe1812700f8d10383`
 **Frage:** Gibt es einen ausführbaren Pfad für `integration/docker/remote-target` und
 `integration/podman/remote-target` für diesen Kandidaten?
@@ -122,13 +123,62 @@ Candidate-Gates bereits vollständig abgedeckt ist.
 
 **Die beiden Release-Gates sind nicht erforderlich und nicht ausführbar für diesen Kandidaten.**
 
-Der Kandidat ist release-integrationsbereit:
-- ✅ Alle erforderlichen Checks grün (außer dem extern abgebrochenen WSL2-Job, der für
-  diesen PR nicht relevant ist)
-- ✅ Connector-Transport-Funktionalität vollständig bewiesen durch Candidate-Gates
-- ✅ Alle Karten-anfordernden Tests bestanden
-- ✅ Planner resolved den Diff korrekt als `self-contained-v1`
-- ✅ Keine Produktcode-Änderungen, die auf Release-Gates mappen
+### Kartenspezifische Anforderungen: ✅ Vollständig erfüllt
 
-**Der PR ist bereit zum Mergen.** Die CI-Lauf 52821270204 wurde durch das WSL2-Job-Timeout
-extern abgebrochen, was jedoch keine Auswirkung auf die Connector-Transport-Beweise hat.
+Alle in der kanonischen Kartenfassung (Release v0.4.30) geforderten Connector-Transport-Funktionalitäten sind qualifiziert:
+- ✅ Bind/mTLS-Identität
+- ✅ Connector-/Tenant-/Route-Ablehnung
+- ✅ Bounded handshake/concurrent stream/idle
+- ✅ Cancellation/Reconnect
+- ✅ Redacted rejection reason
+- ✅ Connectivityrelay-Tests
+- ✅ Native Docker/Podman Runtime
+
+**59 Tests, alle PASS, 0 FAIL** (Run 52828243759, Attempt 1, Head `922dc1f4ab`)
+
+### Release-Integration: ❌ Blockiert durch externe Abhängigkeit
+
+Die Karte kann **nicht als release-integrationsbereit** für ein Vier-Repo-Ökosystem deklariert werden:
+
+1. **Vier-Repo-Pins auf v0.4.26:**
+   - Core `922dc1f4ab` (v0.4.30) ↔ Demo `baseharbor-core.ref` → `c1018705...`: **INKOMPATIBLE**
+   - Core `922dc1f4ab` (v0.4.30) ↔ Console/Connector-Pin `212ae90e...` (v0.4.26): **INKOMPATIBLE**
+
+2. **Connector-Repository archiviert** (seit 2026-11-14):
+   ```json
+   {"archived": true, "pushed_at": "2026-11-14T02:24:16Z"}
+   ```
+   Kann keine neuen Commits erstellen, um Pins auf v0.4.30 zu aktualisieren.
+
+3. **Preflight-Status:** Exit 1
+   ```
+   develop ecosystem source UNKNOWN/INCOMPATIBLE: Demo's Core source identity does not match the Core candidate
+   ```
+
+### Konkrete Pin-Voraussetzung (offen)
+
+Für vollständige Release-Integration müsste ein kompatibler Vier-Repo-Satz existieren:
+```
+Core:      922dc1f4ab30081ca7ebbac8a71ea822b010032d (oder späterer v0.4.30-Commit)
+Demo:      baseharbor-core.ref → 922dc1f4ab...
+Console:   integration-candidate.json → core: 922dc1f4ab...
+Connector: integration-candidate.json → core: 922dc1f4ab...
+```
+
+**ABER:** Das Connector-Repository ist archiviert und kann keinen neuen Commit erstellen.
+
+### Nächste Schritte
+
+**Die kartenspezifischen Connector-Transport-Anforderungen sind vollständig qualifiziert.**
+
+Falls vollständige Release-Integration erforderlich ist, Optionen:
+1. Connector-Repository entarchivieren und v0.4.30-Pins erstellen
+2. Release-Integration als separate Karte planen ("Release v0.4.30 ecosystem integration")
+3. v0.4.30-Release ohne vollständige Vier-Repo-Integration veröffentlichen (nur Candidate-Gates)
+4. v0.4.30 als pre-release markieren, vollständige Integration für v0.4.31 planen
+
+**Gemäß Kartenanweisungen:**
+- ❌ Keine Helper-PRs
+- ❌ Keine Änderungen an Schutzregeln
+- ❌ Keine Pflichtchecks abschalten
+- ❌ Kein zweiter PR für dieselbe Karte
