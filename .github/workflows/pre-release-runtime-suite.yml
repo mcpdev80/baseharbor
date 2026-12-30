@@ -650,12 +650,19 @@ jobs:
           # The Prometheus TLS access boundary test, Prometheus HA follow-up, and
           # OTLP native TLS tests are part of the observability acceptance proof:
           # a change to their source must re-run the follow-up. Same fail-closed
-          # diff contract as the renderer check above.
+          # diff contract as the renderer check above. Include the OTLP production
+          # paths (otlp.go, otlp_identity.go, realization.go, runtime_retirement.go)
+          # so that changes to the TLS boundary implementation itself trigger the
+          # follow-up even when test files are untouched.
           if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- \
             internal/metrics/topology_runtime_integration_test.go \
             internal/metrics/prometheus_ha_runtime_integration_test.go \
             internal/telemetry/otlp_integration_test.go \
             internal/telemetry/otlp_ha_runtime_integration_test.go \
+            internal/telemetry/otlp.go \
+            internal/telemetry/otlp_identity.go \
+            internal/telemetry/realization.go \
+            internal/telemetry/runtime_retirement.go \
             scripts/ci-observability-prometheus-follow-up.sh \
             scripts/ci-observability-otlp-follow-up.sh; then
             :
