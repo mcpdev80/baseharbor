@@ -466,8 +466,8 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	// Step 4: Re-enable the user after the burst. Keycloak locks out the user
 	// after failed login attempts when BruteForceProtected=true. We must
 	// re-enable the user before attempting legitimate authentication.
-	unlockEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/admin/realms/" + url.PathEscape(realmName) + "/users/" + url.PathEscape(userID)
-	status, body, err = admin.do(ctx, http.MethodGet, unlockEndpoint, nil)
+	userPath := "/admin/realms/" + url.PathEscape(realmName) + "/users/" + url.PathEscape(userID)
+	status, body, err = admin.do(ctx, http.MethodGet, userPath, nil)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("login abuse recovery proof: failed to retrieve user for unlock: status=%d err=%v", status, err)
 	}
@@ -477,7 +477,7 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	}
 	if !userToUnlock.Enabled {
 		userToUnlock.Enabled = true
-		status, body, err = admin.do(ctx, http.MethodPut, unlockEndpoint, userToUnlock)
+		status, body, err = admin.do(ctx, http.MethodPut, userPath, userToUnlock)
 		if err != nil || status != http.StatusNoContent {
 			t.Fatalf("login abuse recovery proof: failed to re-enable user: status=%d err=%v body=%s", status, err, body)
 		}
