@@ -369,7 +369,7 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		},
 	}
 
-	status, body, err := admin.do(ctx, http.MethodPost, "/admin/realms/"+url.PathEscape(realmName)+"/users", user)
+	status, body, err = admin.do(ctx, http.MethodPost, "/admin/realms/"+url.PathEscape(realmName)+"/users", user)
 	if err != nil {
 		t.Fatalf("login abuse recovery proof: failed to create test user: %v", err)
 	}
