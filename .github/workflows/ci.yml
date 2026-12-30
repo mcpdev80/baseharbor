@@ -2898,6 +2898,20 @@ jobs:
         if: always()
         run: bash scripts/ci-runtime-reset.sh podman
 
+  candidate_connector_enrollment_docker:
+    name: Candidate gate · candidate_connector_enrollment_docker
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_connector_enrollment_docker')
+    uses: ./.github/workflows/integration-docker-remote-target.yml
+    with:
+      core_sha: ${{ github.event.pull_request.head.sha }}
+      demo_sha: ${{ needs.pr_demo_pin.outputs.demo_ref }}
+      console_sha: ${{ vars.BASEHARBOR_PR_CONSOLE_SHA || '7925cb37f2d6a3b267f495fe9e99afedd7ec739f' }}
+      connector_sha: 0e16bd1adc5035717109ccafe1812700f8d10383
+    permissions:
+      contents: read
+      actions: read
+
   pr_candidate_workflows:
     name: PR · Candidate workflow results
     needs: pr_candidate_advisory
