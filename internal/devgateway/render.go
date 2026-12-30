@@ -82,6 +82,8 @@ func renderCaddyfile(routes []Route, listenPort int, ipAddresses ...string) stri
 				continue
 			}
 			fmt.Fprintf(&b, "\n:%d {\n  tls /gateway/server.pem /gateway/server-key.pem\n", route.DirectIPPort)
+			// Enforce request body size limits on direct-IP listeners (card 0430-020)
+			fmt.Fprintf(&b, "  request_body {\n    max_size %s\n  }\n", gatewayRequestBodyLimit)
 			writeDirectIPReverseProxy(&b, routes, route, i, ipAddresses[0], listenPort, "  ")
 			b.WriteString("}\n")
 		}

@@ -18,7 +18,9 @@ import (
 func TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy(t *testing.T) {
 	binary := strings.TrimSpace(os.Getenv("GATEWAY_CADDY_BIN"))
 	if binary == "" {
-		t.Skip("GATEWAY_CADDY_BIN not set; rendered Caddyfile adapt proof requires the pinned Caddy binary")
+		// Fail-closed: the pinned Caddy binary is required. CI sets GATEWAY_CADDY_BIN;
+		// local developers must run scripts/ci-install-caddy-pinned.sh first.
+		t.Fatal("GATEWAY_CADDY_BIN not set; rendered Caddyfile adapt proof requires the pinned Caddy binary. Run scripts/ci-install-caddy-pinned.sh and set GATEWAY_CADDY_BIN.")
 	}
 	routes := normalizedRoutes([]Route{
 		{
