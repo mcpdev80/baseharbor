@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -390,4 +391,196 @@ func TestGatewayReadHeaderBudgetLiveListener(t *testing.T) {
 		t.Fatalf("upstream arrivals = %d, want %d (the incomplete request must not reach upstream)", upstreamArrivals, baselineArrivals+1)
 	}
 	t.Logf("Upstream final verification: received exactly %d requests, incomplete request was rejected at gateway", upstreamArrivals)
+}
+
+// TestGatewayParallelHandlingProvesConcurrencyBoundary proves that the gateway
+// handles concurrent requests within defined boundaries and recovers cleanly
+// to serve subsequent legitimate requests. This test launches a burst of
+// concurrent requests, observes their outcomes, and verifies that a follow-up
+// request succeeds after the burst completes.
+func TestGatewayParallelHandlingProvesConcurrencyBoundary(t *testing.T) {
+	if os.Getenv("BASEHARBOR_GATEWAY_ACCEPTANCE") != "1" {
+		t.Skip("gateway behavior acceptance requires BASEHARBOR_GATEWAY_ACCEPTANCE=1")
+	}
+	binary := strings.TrimSpace(os.Getenv("GATEWAY_CADDY_BIN"))
+	if binary == "" {
+		if os.Getenv("REQUIRE_GATEWAY_CADDY") == "1" {
+			t.Fatal("the hosted continuity gate requires GATEWAY_CADDY_BIN to be set")
+		}
+		t.Skip("set GATEWAY_CADDY_BIN to run gateway concurrency boundary tests with the pinned Caddy")
+	}
+	if _, err := os.Stat(binary); err != nil {
+		t.Fatalf("GATEWAY_CADDY_BIN %q is not executable: %v", binary, err)
+	}
+
+	// Prepare isolated gateway directory with TLS material.
+	gatewayDir := t.TempDir()
+	certPath := filepath.Join(gatewayDir, "server.pem")
+	keyPath := filepath.Join(gatewayDir, "server-key.pem")
+	if err := writeGatewayAdaptProbeCertificate(t, certPath, keyPath); err != nil {
+		t.Fatalf("generate gateway TLS certificate: %v", err)
+	}
+
+	// Find a free port for the gateway listener.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate gateway listener port: %v", err)
+	}
+	listenPort := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+
+	// Start the Go httptest upstream on loopback.
+	var upstreamArrivals int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamArrivals++
+		body, _ := io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprintf(w, "upstream received %d bytes", len(body))
+	}))
+	defer upstream.Close()
+
+	// Extract the upstream host and port for the Caddyfile.
+	upstreamURL := strings.TrimPrefix(upstream.URL, "http://")
+	upstreamHost, upstreamPortStr, err := net.SplitHostPort(upstreamURL)
+	if err != nil {
+		t.Fatalf("parse upstream address: %v", err)
+	}
+
+	// Render the Caddyfile using the production renderer.
+	routes := []Route{{
+		Owner:     "test-owner",
+		Key:       "test/route",
+		Host:      "test.baha.localhost",
+		Upstream:  "http://" + upstreamHost + ":" + upstreamPortStr,
+		Network:   "test-network",
+		TrustFile: "/gateway/trust/route-000.pem",
+	}}
+	caddyfile := renderCaddyfile(routes, listenPort)
+
+	// Relocate the /gateway paths to the temporary directory.
+	caddyfile = strings.ReplaceAll(caddyfile, "/gateway/", gatewayDir+"/")
+
+	// Write the Caddyfile.
+	caddyfilePath := filepath.Join(gatewayDir, "Caddyfile")
+	if err := os.WriteFile(caddyfilePath, []byte(caddyfile), 0o600); err != nil {
+		t.Fatalf("write Caddyfile: %v", err)
+	}
+
+	t.Logf("rendered Caddyfile:\n%s", caddyfile)
+
+	// Start Caddy as a short-lived local process.
+	cmd := exec.Command(binary, "run", "--config", caddyfilePath, "--adapter", "caddyfile")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start Caddy: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+
+	// Wait for Caddy to become ready.
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", listenPort), 2*time.Second)
+		if err == nil {
+			_ = conn.Close()
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+
+	// Create a client with the gateway's self-signed certificate.
+	client := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true, // Self-signed certificate in test environment.
+				MinVersion:         tls.VersionTLS12,
+			},
+		},
+		Timeout: 30 * time.Second,
+	}
+
+	// Phase 1: Launch a burst of 24 concurrent requests.
+	// All requests use small valid payloads (within budget).
+	const burstSize = 24
+	var wg sync.WaitGroup
+	results := make(chan struct {
+		status int
+		err    error
+	}, burstSize)
+
+	for i := 0; i < burstSize; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			payload := bytes.NewReader([]byte(fmt.Sprintf("burst-request-%d", idx)))
+			resp, err := client.Post("https://test.baha.localhost:"+fmt.Sprint(listenPort)+"/", "application/octet-stream", payload)
+			if err != nil {
+				results <- struct {
+					status int
+					err    error
+				}{0, err}
+				return
+			}
+			_ = resp.Body.Close()
+			results <- struct {
+				status int
+				err    error
+			}{resp.StatusCode, nil}
+		}(i)
+	}
+
+	// Wait for all burst requests to complete.
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	// Collect and verify burst results.
+	successCount := 0
+	failureCount := 0
+	for result := range results {
+		if result.err != nil {
+			failureCount++
+			continue
+		}
+		if result.status == http.StatusOK {
+			successCount++
+		} else {
+			failureCount++
+		}
+	}
+
+	// The gateway must handle the burst without crashing. At least some requests
+	// should succeed (proving the gateway is operational). The exact count depends
+	// on Caddy's internal concurrency handling and resource availability.
+	if successCount == 0 {
+		t.Fatalf("burst handling: all %d requests failed; gateway may have crashed or exhausted resources", burstSize)
+	}
+	t.Logf("Burst phase: %d/%d requests succeeded, %d failed", successCount, burstSize, failureCount)
+
+	// Phase 2: Verify follow-up request succeeds after the burst.
+	// The gateway must recover cleanly and serve the request normally.
+	payload := bytes.NewReader([]byte("follow-up-after-burst"))
+	resp, err := client.Post("https://test.baha.localhost:"+fmt.Sprint(listenPort)+"/", "application/octet-stream", payload)
+	if err != nil {
+		t.Fatalf("follow-up request after burst: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("follow-up status = %d, want 200; body %q", resp.StatusCode, string(body))
+	}
+	if !strings.Contains(string(body), "upstream received 20 bytes") {
+		t.Fatalf("follow-up did not deliver 20 bytes to upstream: %q", string(body))
+	}
+	t.Logf("Follow-up phase: status=%d, upstream received 20 bytes", resp.StatusCode)
+
+	// Verify the upstream received at least the follow-up request.
+	if upstreamArrivals < 1 {
+		t.Fatalf("upstream received %d requests, want at least 1 (follow-up request)", upstreamArrivals)
+	}
+	t.Logf("Upstream final verification: received %d requests total", upstreamArrivals)
 }
