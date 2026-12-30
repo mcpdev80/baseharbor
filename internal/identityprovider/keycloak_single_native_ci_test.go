@@ -275,58 +275,68 @@ func getAdminClient(t *testing.T, ctx context.Context, driver *KeycloakDriver) *
 // authentication after transient failures recovers with the correct issuer for
 // the app realm. A disposable test user is created in the app realm and cleaned
 // up afterwards. No secrets are logged.
+// assertKeycloakLoginAbuseRecoverySequence proves the coherent sequence on the
+// real managed app realm fixture: a bounded failed-login burst against the app
+// realm token endpoint fails closed, and legitimate authentication after
+// transient failures recovers with the correct issuer for the app realm. A
+// disposable test user is created in the app realm and cleaned up afterwards.
+// No secrets are logged.
 func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context, driver *KeycloakDriver) {
 	t.Helper()
 
-	// Step 1: Obtain an admin token to create a disposable test user in the
-	// app realm. The admin token is for the master realm admin API.
-	adminUsername := driver.instance.AdminUsername
-	adminPassword := driver.instance.AdminPassword
-	if strings.TrimSpace(adminUsername) == "" || strings.TrimSpace(adminPassword) == "" {
-		t.Fatal("login abuse recovery proof: fixture admin credential is unavailable")
-	}
-
-	adminTokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/master/protocol/openid-connect/token"
-	adminForm := url.Values{}
-	adminForm.Set("grant_type", "password")
-	adminForm.Set("client_id", "admin-cli")
-	adminForm.Set("username", adminUsername)
-	adminForm.Set("password", adminPassword)
-
-	adminReq, err := http.NewRequestWithContext(ctx, http.MethodPost, adminTokenEndpoint, strings.NewReader(adminForm.Encode()))
-	if err != nil {
-		t.Fatalf("login abuse recovery proof: failed to create admin token request: %v", err)
-	}
-	adminReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	adminResp, err := driver.instance.AdminHTTPClient.Do(adminReq)
-	if err != nil {
-		t.Fatalf("login abuse recovery proof: admin token request failed: %v", err)
-	}
-	defer adminResp.Body.Close()
-
-	if adminResp.StatusCode != http.StatusOK {
-		t.Fatalf("login abuse recovery proof: admin token request returned HTTP %d", adminResp.StatusCode)
-	}
-
-	var adminTokenResp struct {
-		AccessToken string `json:"access_token"`
-	}
-	if err := json.NewDecoder(io.LimitReader(adminResp.Body, 1<<20)).Decode(&adminTokenResp); err != nil {
-		t.Fatalf("login abuse recovery proof: failed to decode admin token response: %v", err)
-	}
-	if adminTokenResp.AccessToken == "" {
-		t.Fatal("login abuse recovery proof: admin token response contained no access_token")
-	}
-
-	// Step 2: Verify the app realm exists and has BruteForceProtected=true.
 	realmName := driver.realm
 	if strings.TrimSpace(realmName) == "" {
 		t.Fatal("login abuse recovery proof: fixture realm name is unavailable")
 	}
 
 	admin := getAdminClient(t, ctx, driver)
-	status, body, err := admin.do(ctx, http.MethodGet, "/admin/realms/"+url.PathEscape(realmName), nil)
+
+	// Step 1: Create a disposable test user in the app realm.
+	testUsername := "test-abuse-recovery-user"
+	testPassword := "SecureTestPassword123!"
+
+	// Cleanup: delete the user after the test.
+	cleanup := func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		// First find the user ID
+		status, body, err := admin.do(cleanupCtx, http.MethodGet, "/admin/realms/"+url.PathEscape(realmName)+"/users?username="+url.QueryEscape(testUsername)+"&exact=true", nil)
+		if err != nil || status != http.StatusOK {
+			return
+		}
+		var users []keycloakUser
+		if json.Unmarshal([]byte(body), &users) != nil || len(users) == 0 {
+			return
+		}
+		_, _, _ = admin.do(cleanupCtx, http.MethodDelete, "/admin/realms/"+url.PathEscape(realmName)+"/users/"+url.PathEscape(users[0].ID), nil)
+	}
+	t.Cleanup(cleanup)
+
+	user := keycloakUser{
+		Username:  testUsername,
+		Enabled:   true,
+		FirstName: "Test",
+		LastName:  "User",
+		Email:     testUsername + "@example.test",
+		Credentials: []keycloakUserCredential{
+			{
+				Type:      "password",
+				Value:     testPassword,
+				Temporary: false,
+			},
+		},
+	}
+
+	status, body, err := admin.do(ctx, http.MethodPost, "/admin/realms/"+url.PathEscape(realmName)+"/users", user)
+	if err != nil {
+		t.Fatalf("login abuse recovery proof: failed to create test user: %v", err)
+	}
+	if status != http.StatusCreated {
+		t.Fatalf("login abuse recovery proof: user creation returned HTTP %d; expected 201: %s", status, body)
+	}
+
+	// Step 2: Verify the app realm exists and has BruteForceProtected=true.
+	status, body, err = admin.do(ctx, http.MethodGet, "/admin/realms/"+url.PathEscape(realmName), nil)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("login abuse recovery proof: failed to read app realm: status=%d err=%v", status, err)
 	}
@@ -338,54 +348,57 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatal("login abuse recovery proof: app realm BruteForceProtected is not enabled")
 	}
 
-	// Step 3: A bounded failed-login burst against the master realm fails closed.
+	// Step 3: A bounded failed-login burst against the app realm fails closed.
 	// Use wrong password to trigger the burst. The production code must not
-	// retry, so the burst stays bounded at one attempt.
-	tokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/master/protocol/openid-connect/token"
+	// retry, so the burst stays bounded.
+	tokenEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/" + url.PathEscape(realmName) + "/protocol/openid-connect/token"
 
-	form := url.Values{}
-	form.Set("grant_type", "password")
-	form.Set("client_id", "admin-cli")
-	form.Set("username", adminUsername)
-	form.Set("password", "wrong-password-not-a-real-secret")
+	for i := 0; i < 2; i++ {
+		form := url.Values{}
+		form.Set("grant_type", "password")
+		form.Set("client_id", "admin-cli")
+		form.Set("username", testUsername)
+		form.Set("password", "wrong-password-attempt-"+string(rune('0'+i)))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		t.Fatalf("login abuse recovery proof: failed to create failed-login request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatalf("login abuse recovery proof: failed to create failed-login request %d: %v", i+1, err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := driver.instance.AdminHTTPClient.Do(req)
-	if err != nil {
-		t.Fatalf("login abuse recovery proof: failed-login burst request failed: %v", err)
-	}
-	defer resp.Body.Close()
+		resp, err := driver.instance.AdminHTTPClient.Do(req)
+		if err != nil {
+			t.Fatalf("login abuse recovery proof: failed-login burst request %d failed: %v", i+1, err)
+		}
 
-	// The failed login must be rejected with HTTP 400 and OAuth error invalid_grant.
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("login abuse recovery proof: failed-login burst returned HTTP %d; expected 400", resp.StatusCode)
-	}
+		// The failed login must be rejected with HTTP 400 and OAuth error invalid_grant.
+		if resp.StatusCode != http.StatusBadRequest {
+			resp.Body.Close()
+			t.Fatalf("login abuse recovery proof: failed-login burst %d returned HTTP %d; expected 400", i+1, resp.StatusCode)
+		}
 
-	// Verify the OAuth error is invalid_grant (not a generic HTTP error).
-	var problem struct {
-		Error       string `json:"error"`
-		Description string `json:"error_description"`
+		var problem struct {
+			Error       string `json:"error"`
+			Description string `json:"error_description"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&problem); err != nil {
+			resp.Body.Close()
+			t.Fatalf("login abuse recovery proof: failed to decode OAuth error response %d: %v", i+1, err)
+		}
+		resp.Body.Close()
+		if problem.Error != "invalid_grant" {
+			t.Fatalf("login abuse recovery proof: expected OAuth error invalid_grant for attempt %d, got %q", i+1, problem.Error)
+		}
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&problem); err != nil {
-		t.Fatalf("login abuse recovery proof: failed to decode OAuth error response: %v", err)
-	}
-	if problem.Error != "invalid_grant" {
-		t.Fatalf("login abuse recovery proof: expected OAuth error invalid_grant, got %q", problem.Error)
-	}
-	t.Logf("login abuse recovery proof: failed-login burst correctly rejected with invalid_grant")
+	t.Logf("login abuse recovery proof: bounded failed-login burst correctly rejected with invalid_grant")
 
 	// Step 4: Legitimate authentication after the burst recovers. Use the
-	// correct credentials and verify the issuer matches the master realm.
+	// correct credentials and verify the issuer matches the app realm.
 	form2 := url.Values{}
 	form2.Set("grant_type", "password")
 	form2.Set("client_id", "admin-cli")
-	form2.Set("username", adminUsername)
-	form2.Set("password", adminPassword)
+	form2.Set("username", testUsername)
+	form2.Set("password", testPassword)
 
 	req2, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form2.Encode()))
 	if err != nil {
@@ -413,18 +426,15 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatal("login abuse recovery proof: token response contained no access_token")
 	}
 
-	// Step 5: Verify the issuer in the recovered token matches the master realm.
-	// The JWT issuer should be: <baseURL>/realms/master
+	// Step 5: Verify the issuer in the recovered token matches the app realm.
 	var claims struct {
 		Issuer string `json:"iss"`
 	}
-	// Decode the JWT payload (base64url encoded, second segment).
 	segments := strings.Split(tokenResp.AccessToken, ".")
 	if len(segments) != 3 {
 		t.Fatalf("login abuse recovery proof: token has %d segments; expected 3", len(segments))
 	}
 	payload := segments[1]
-	// Add padding if needed.
 	for len(payload)%4 != 0 {
 		payload += "="
 	}
@@ -436,46 +446,40 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatalf("login abuse recovery proof: failed to parse token claims: %v", err)
 	}
 
-	// The JWT issuer uses the public base URL (identity.localhost), not the admin base URL (127.0.0.1).
-	expectedIssuer := strings.TrimRight(driver.instance.PublicBaseURL, "/") + "/realms/master"
+	expectedIssuer := strings.TrimRight(driver.instance.PublicBaseURL, "/") + "/realms/" + realmName
 	if claims.Issuer != expectedIssuer {
 		t.Fatalf("login abuse recovery proof: token issuer mismatch: got %q, want %q", claims.Issuer, expectedIssuer)
 	}
 
-	// Step 6: The recovered token keeps working for the protected realm read.
-	realmEndpoint := "/admin/realms/" + realmName
-	realmReq, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(driver.instance.AdminBaseURL, "/")+realmEndpoint, nil)
+	// Step 6: The recovered token keeps working for a protected read.
+	// Use the userinfo endpoint which requires a valid token.
+	userinfoEndpoint := strings.TrimRight(driver.instance.AdminBaseURL, "/") + "/realms/" + url.PathEscape(realmName) + "/protocol/openid-connect/userinfo"
+	userinfoReq, err := http.NewRequestWithContext(ctx, http.MethodGet, userinfoEndpoint, nil)
 	if err != nil {
-		t.Fatalf("login abuse recovery proof: failed to create realm request: %v", err)
+		t.Fatalf("login abuse recovery proof: failed to create userinfo request: %v", err)
 	}
-	realmReq.Header.Set("Authorization", "Bearer "+adminTokenResp.AccessToken)
+	userinfoReq.Header.Set("Authorization", "Bearer "+tokenResp.AccessToken)
 
-	realmResp, err := driver.instance.AdminHTTPClient.Do(realmReq)
+	userinfoResp, err := driver.instance.AdminHTTPClient.Do(userinfoReq)
 	if err != nil {
-		t.Fatalf("login abuse recovery proof: realm request failed: %v", err)
+		t.Fatalf("login abuse recovery proof: userinfo request failed: %v", err)
 	}
-	defer realmResp.Body.Close()
+	defer userinfoResp.Body.Close()
 
-	if realmResp.StatusCode != http.StatusOK {
-		t.Fatalf("login abuse recovery proof: realm read returned HTTP %d; expected 200", realmResp.StatusCode)
+	if userinfoResp.StatusCode != http.StatusOK {
+		t.Fatalf("login abuse recovery proof: userinfo read returned HTTP %d; expected 200", userinfoResp.StatusCode)
 	}
 
-	// Verify the realm is still intact after the recovery sequence.
-	var realm keycloakRealm
-	if err := json.NewDecoder(io.LimitReader(realmResp.Body, 1<<20)).Decode(&realm); err != nil {
-		t.Fatalf("login abuse recovery proof: failed to decode realm response: %v", err)
+	var userinfo map[string]any
+	if err := json.NewDecoder(io.LimitReader(userinfoResp.Body, 1<<20)).Decode(&userinfo); err != nil {
+		t.Fatalf("login abuse recovery proof: failed to decode userinfo response: %v", err)
 	}
-	if !realm.BruteForceProtected {
-		t.Fatal("login abuse recovery proof: realm lost BruteForceProtected=true after recovery")
+	if sub, ok := userinfo["sub"].(string); !ok || sub == "" {
+		t.Fatal("login abuse recovery proof: userinfo response missing sub claim")
 	}
+
+	t.Logf("login abuse recovery proof: legitimate authentication succeeded with correct issuer and authorized access")
 }
-
-// assertKeycloakForeignTenantBoundary proves that a realm owned by a foreign
-// tenant is never modified by BaseHarbor reconciliation. A foreign-owned realm
-// is created in the fixture, then reconcileRealm is called with contradicting
-// BaseHarbor ownership. The production ownership check must reject the write.
-// The foreign realm identity, ownership and lockout settings remain unchanged.
-// A foreign fixture user can still authenticate legitimately. No secrets logged.
 func assertKeycloakForeignTenantBoundary(t *testing.T, ctx context.Context, driver *KeycloakDriver) {
 	t.Helper()
 
