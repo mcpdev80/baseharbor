@@ -2375,7 +2375,7 @@ jobs:
           export GATEWAY_CADDY_BIN="${RUNNER_TEMP:-/tmp}/caddy-2.11.4"
           export REQUIRE_GATEWAY_CADDY=1
           set +e
-          go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI|TestGatewayRequestBodyBudgetOnAllListeners|TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy|TestGatewayBodyBudgetLiveListener|TestGatewayReadHeaderBudgetLiveListener|TestGatewayParallelHandlingProvesConcurrencyBoundary|TestGatewayStreamingAndWebSocket)$' > "$output" 2>&1
+          go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI|TestGatewayRequestBodyBudgetOnAllListeners|TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy|TestGatewayBodyBudgetLiveListener|TestGatewayBodyBudgetDualInstancePerInstanceLimit|TestGatewayReadHeaderBudgetLiveListener|TestGatewayParallelHandlingProvesConcurrencyBoundary|TestGatewayStreamingAndWebSocket)$' > "$output" 2>&1
           status=$?
           set -e
           cat "$output"
@@ -2389,6 +2389,7 @@ jobs:
               "TestGatewayRequestBodyBudgetOnAllListeners",
               "TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy",
               "TestGatewayBodyBudgetLiveListener",
+              "TestGatewayBodyBudgetDualInstancePerInstanceLimit",
               "TestGatewayReadHeaderBudgetLiveListener",
               "TestGatewayParallelHandlingProvesConcurrencyBoundary",
               "TestGatewayStreamingAndWebSocket"
@@ -2441,7 +2442,7 @@ jobs:
           export GATEWAY_CADDY_BIN="${RUNNER_TEMP:-/tmp}/caddy-2.11.4"
           export REQUIRE_GATEWAY_CADDY=1
           set +e
-          go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI|TestGatewayRequestBodyBudgetOnAllListeners|TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy|TestGatewayBodyBudgetLiveListener|TestGatewayReadHeaderBudgetLiveListener|TestGatewayParallelHandlingProvesConcurrencyBoundary|TestGatewayStreamingAndWebSocket)$' > "$output" 2>&1
+          go test -json -count=1 ./internal/devgateway -run '^(TestGatewayRuntimeContinuityAcceptanceInCI|TestGatewayTwoOwnerIsolationAcceptanceInCI|TestGatewayRequestBodyBudgetOnAllListeners|TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy|TestGatewayBodyBudgetLiveListener|TestGatewayBodyBudgetDualInstancePerInstanceLimit|TestGatewayReadHeaderBudgetLiveListener|TestGatewayParallelHandlingProvesConcurrencyBoundary|TestGatewayStreamingAndWebSocket)$' > "$output" 2>&1
           status=$?
           set -e
           cat "$output"
@@ -2455,6 +2456,7 @@ jobs:
               "TestGatewayRequestBodyBudgetOnAllListeners",
               "TestRenderedGatewayCaddyfileAdaptsWithPinnedCaddy",
               "TestGatewayBodyBudgetLiveListener",
+              "TestGatewayBodyBudgetDualInstancePerInstanceLimit",
               "TestGatewayReadHeaderBudgetLiveListener",
               "TestGatewayParallelHandlingProvesConcurrencyBoundary",
               "TestGatewayStreamingAndWebSocket"
