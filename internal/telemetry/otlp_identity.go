@@ -26,6 +26,12 @@ const ManagedOTLSServerName = "otel-collector"
 // one supported binding and no second port to expose.
 const managedOTLPContainerPort = 4318
 
+// managedOTLPGatewayService is the one Compose service name of the HA ingress
+// gateway. Rotation stops and starts this exact service by name, so the name is
+// declared once here instead of being repeated as a literal at every call site
+// that would otherwise have to agree with the renderer.
+const managedOTLPGatewayService = "otel-collector-access"
+
 // managedOTLSPolicy is the ONE service-access policy the managed Collector is
 // reconciled under. It is keyed by the application environment like every other
 // provider, then states the two properties that are about the Collector itself
@@ -172,7 +178,7 @@ func ensureHAComposeWithGateway(ctx context.Context, issuer serviceaccess.Issuer
 	gatewayPolicy := memberPolicy
 	gatewayPolicy.ServerName = ManagedOTLSServerName
 	gatewaySpec := serviceaccess.HTTPGatewaySpec{
-		ServiceName:               "otel-collector-access",
+		ServiceName:               managedOTLPGatewayService,
 		Upstreams:                 collectorUpstreams(members),
 		PublishedPortEnv:          "BASEHARBOR_OTLP_PORT",
 		ContainerPort:             managedOTLPContainerPort,

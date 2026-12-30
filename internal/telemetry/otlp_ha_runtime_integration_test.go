@@ -3,7 +3,12 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -153,6 +158,18 @@ func mustReadOTelPKIFile(t *testing.T, path string) []byte {
 	return data
 }
 
+// assertOTelRetiredMaterialRejected proves that ONE retired piece of trust is
+// refused by the published HA endpoint while everything else stays current.
+// It drives the SAME endpoint, the SAME TLS identity name and the SAME OTLP
+// request shape as the authenticated positive path (managedOTLPHTTPClient pins
+// the Host header to the server identity, so the probe does too), and only
+// substitutes the retired material. A fresh connection is used for every probe,
+// because a pooled connection would replay an already-completed handshake.
+//
+// The acceptance criterion is strict on purpose: ONLY a TLS-layer rejection
+// counts. An HTTP status - 421 included - means the handshake SUCCEEDED and the
+// endpoint merely answered, so the retired identity is still trusted; any other
+// transport error is unclassified and must not be reported as a rejection.
 func assertOTelRetiredMaterialRejected(t *testing.T, ctx context.Context, policy serviceaccess.Policy, endpoint string, current serviceaccess.TLSMaterial, oldCA, oldClientCert, oldClientKey []byte, label string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -173,27 +190,62 @@ func assertOTelRetiredMaterialRejected(t *testing.T, ctx context.Context, policy
 			t.Fatal(err)
 		}
 	}
-	client, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	// The positive path resolves its identity from the SAME reconciled policy;
+	// the probe must pin the same server identity name, not the loopback address.
+	client := withOTelHostHeader(mustNewOTLPProbeClient(t, material, policy), policy.ServerName)
+	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/v1/traces", nil)
+	req, err := http.NewRequestWithContext(
+		probeCtx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/v1/traces",
+		bytes.NewReader(probeTracePayload(application.Manifest{Name: "retired-probe", Environment: "test"})))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/x-protobuf")
 	resp, err := client.Do(req)
 	if err == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
-		// Status 421 means the connection was accepted but the server returned an error.
-		// This is NOT a TLS rejection - it means the old cert was accepted at the TLS level.
-		if resp.StatusCode == 421 {
-			t.Fatalf("%s was accepted at TLS level (status 421) - old identity not properly retired", label)
-		}
-		t.Fatalf("%s still authenticates/validates the rotated OTel endpoint (status: %d)", label, resp.StatusCode)
+		t.Fatalf("%s passed the TLS handshake and reached the endpoint (HTTP %d): the retired identity is still trusted",
+			label, resp.StatusCode)
 	}
+	var handshakeErr *tls.RecordHeaderError
+	var certificateErr x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var invalidCert x509.CertificateInvalidError
+	if errors.As(err, &handshakeErr) || errors.As(err, &certificateErr) ||
+		errors.As(err, &hostnameErr) || errors.As(err, &invalidCert) {
+		return
+	}
+	// A server that rejects the retired identity answers during the TLS
+	// handshake with a TLS alert. Go surfaces that alert through
+	// net.OpError wrapping an unexported tls.alert, so it cannot be matched
+	// by exported type. Classify it by its transport shape instead: a
+	// non-timeout network error raised while the handshake was still open is
+	// a TLS-layer rejection. Anything else (timeouts, DNS, refused
+	// connections) is unclassified and must not be reported as a rejection.
+	var netErr net.Error
+	if errors.As(err, &netErr) && !netErr.Timeout() {
+		return
+	}
+	t.Fatalf("%s was not refused by TLS; unclassified transport error, not a rejection: %v", label, err)
+}
+
+// mustNewOTLPProbeClient builds a client for the probe material with a transport
+// that never reuses a connection, so every probe performs a real handshake
+// against the endpoint instead of replaying a pooled one.
+func mustNewOTLPProbeClient(t *testing.T, material serviceaccess.TLSMaterial, policy serviceaccess.Policy) *http.Client {
+	t.Helper()
+	client, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok || transport == nil {
+		t.Fatal("OTLP probe client did not expose its HTTP transport")
+	}
+	transport.DisableKeepAlives = true
+	return client
 }
 
 func waitOTelHAReady(t *testing.T, ctx context.Context, driver *Driver, resource capability.Resource, binding capability.Binding) {

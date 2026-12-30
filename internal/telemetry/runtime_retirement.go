@@ -42,7 +42,7 @@ func ExistingRuntimeInventoryAt(dataDir, namespace, traceNetwork string) (Provid
 			return files, nil, err
 		}
 		gatewaySpec := serviceaccess.HTTPGatewaySpec{
-			ServiceName:               "otel-collector-access",
+			ServiceName:               managedOTLPGatewayService,
 			Upstreams:                 collectorUpstreams(members),
 			PublishedPortEnv:          "BASEHARBOR_OTLP_PORT",
 			ContainerPort:             managedOTLPContainerPort,

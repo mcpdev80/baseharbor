@@ -92,7 +92,7 @@ func (r *runtimeOTLPRealization) Apply(ctx context.Context) (OTLPInstance, error
 	if members == 1 {
 		// Single-member transition: remove the old gateway service if it exists.
 		if cleaner, ok := r.runtime.(legacyServiceCleaner); ok {
-			if err := cleaner.RemoveProjectServices(ctx, files.Project, "otel-collector-access"); err != nil {
+			if err := cleaner.RemoveProjectServices(ctx, files.Project, managedOTLPGatewayService); err != nil {
 				return OTLPInstance{}, fmt.Errorf("remove legacy OpenTelemetry access gateway: %w", err)
 			}
 		}
@@ -301,8 +301,11 @@ func (d *Driver) RotatePKI(ctx context.Context) error {
 	}
 
 	// Phase 3: After retirement, ensure containers pick up the retired state.
-	// For HA, restart members again (gateway stays up). For single-member,
-	// the collector's reload_interval handles the CA trust update.
+	// For HA the gateway must be restarted as well: it reads its producer trust
+	// pool from the projected bytes only at process start, so a running gateway
+	// keeps accepting a retired producer certificate long after the retirement
+	// wrote the new-only bundle. Members are restarted too, and single-member
+	// relies on the collector's reload_interval.
 	if members > 1 {
 		if err := d.finalizeHARotation(ctx, newFiles); err != nil {
 			return fmt.Errorf("finalize HA OTLP rotation: %w", err)
@@ -359,18 +362,24 @@ func (d *Driver) rotateHAPKI(ctx context.Context, files ProviderFiles, members i
 	}
 
 	// Restart the gateway to pick up any changes to its upstream trust.
-	if err := d.stopProjectService(ctx, files, environment, "otel-collector-access"); err != nil {
+	if err := d.stopProjectService(ctx, files, environment, managedOTLPGatewayService); err != nil {
 		return fmt.Errorf("stop gateway during rotation: %w", err)
 	}
-	if err := d.startProjectService(ctx, files, environment, "otel-collector-access"); err != nil {
+	if err := d.startProjectService(ctx, files, environment, managedOTLPGatewayService); err != nil {
 		return fmt.Errorf("start gateway during rotation: %w", err)
 	}
 
 	return nil
 }
 
-// finalizeHARotation restarts members after CA retirement to ensure they
-// pick up the updated trust state. The gateway is left running.
+// finalizeHARotation restarts the members AND the gateway after CA retirement
+// so every container re-reads the new-only trust projection. The gateway is
+// restarted too, not left running: its producer trust pool and its client
+// identity are read from the projected bytes when the Caddy process starts, so
+// a gateway left running would keep accepting producers the retirement has
+// already dropped. It is restarted LAST, after the projection is regenerated and
+// after every member is back, so ingress keeps routing to a live member
+// throughout and the new trust is only adopted once the members present it.
 func (d *Driver) finalizeHARotation(ctx context.Context, files ProviderFiles) error {
 	members, err := providertopology.ResolveMembers(files.Compose, ProviderService, 2)
 	if err != nil {
@@ -415,6 +424,16 @@ func (d *Driver) finalizeHARotation(ctx context.Context, files ProviderFiles) er
 		case <-time.After(2 * time.Second):
 		}
 	}
+
+	// Restart the gateway last so it adopts the regenerated, new-only trust
+	// projection and presents the current upstream client identity, while at
+	// least one member has already been serving throughout.
+	if err := d.stopProjectService(ctx, files, environment, managedOTLPGatewayService); err != nil {
+		return fmt.Errorf("stop gateway after retirement: %w", err)
+	}
+	if err := d.startProjectService(ctx, files, environment, managedOTLPGatewayService); err != nil {
+		return fmt.Errorf("start gateway after retirement: %w", err)
+	}
 	return nil
 }
 
@@ -458,7 +477,11 @@ func (d *Driver) regenerateRuntimeProjection(files ProviderFiles) error {
 	// The runtime projection must be at files.Dir/members/service-access/runtime
 	memberServiceAccessDir := filepath.Join(files.Dir, "members", "service-access")
 	memberPKIDir := filepath.Join(memberServiceAccessDir, "pki")
-	memberMaterial, err := serviceaccess.ExistingTLSMaterial(policy, memberPKIDir)
+	// Read the PROTECTED SOURCE, not the projection: ExistingTLSMaterial prefers
+	// a complete projection beside the source, so re-projecting through it would
+	// copy the projection onto itself and preserve a CA the retirement already
+	// dropped from the source.
+	memberMaterial, err := serviceaccess.SourcePKIMaterial(policy, memberPKIDir)
 	if err != nil {
 		return fmt.Errorf("resolve member PKI material: %w", err)
 	}
@@ -473,7 +496,7 @@ func (d *Driver) regenerateRuntimeProjection(files ProviderFiles) error {
 	gatewayPKIDir := filepath.Join(gatewayServiceAccessDir, "pki")
 	gatewayPolicy := policy
 	gatewayPolicy.ServerName = ManagedOTLSServerName
-	gatewayMaterial, err := serviceaccess.ExistingTLSMaterial(gatewayPolicy, gatewayPKIDir)
+	gatewayMaterial, err := serviceaccess.SourcePKIMaterial(gatewayPolicy, gatewayPKIDir)
 	if err != nil {
 		return fmt.Errorf("resolve gateway PKI material: %w", err)
 	}
