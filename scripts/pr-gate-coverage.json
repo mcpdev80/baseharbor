@@ -3529,15 +3529,6 @@
       "runtime_specific": true
     },
     {
-      "id": "source.internal_openbao_bootstrap_lifecycle_go",
-      "path": "internal/openbao/bootstrap_lifecycle.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
       "id": "source.cmd_baha_development_runtime_image_go",
       "path": "cmd/baha/development_runtime_image.go",
       "surfaces": [
