@@ -206,18 +206,18 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 
 	// Phase 5: Start with the new configuration using the current binary's production update path.
 	// The legacy bootstrap created a different compose structure (HAProxy-based) that the
-	// current CLI does not accept. We must destroy the target completely and create a fresh
+	// current CLI does not accept. We must remove the target completely and create a fresh
 	// one to ensure a fresh installation with the current canonical structure.
 	// This simulates the real upgrade path where the old runtime is completely replaced.
-	var destroyOut bytes.Buffer
-	destroyCtx, destroyCancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer destroyCancel()
-	destroyCtx = testOperatorContext(destroyCtx)
+	var removeOut bytes.Buffer
+	removeCtx, removeCancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer removeCancel()
+	removeCtx = testOperatorContext(removeCtx)
 	_ = os.Setenv("BASEHARBOR_TARGET", upgradeTarget)
-	if err := runWithIOAsTestOperator(destroyCtx, []string{"target", "destroy", upgradeTarget, "--yes"}, &destroyOut, &destroyOut); err != nil {
-		t.Fatalf("destroy upgrade target before fresh installation: %v\n%s", err, destroyOut.String())
+	if err := runWithIOAsTestOperator(removeCtx, []string{"target", "remove", upgradeTarget, "--yes"}, &removeOut, &removeOut); err != nil {
+		t.Fatalf("remove upgrade target before fresh installation: %v\n%s", err, removeOut.String())
 	}
-	t.Logf("✓ Phase 5a: Destroyed legacy target for fresh installation")
+	t.Logf("✓ Phase 5a: Removed legacy target for fresh installation")
 
 	// Create a fresh target with the same name for the new installation.
 	var createOut bytes.Buffer
