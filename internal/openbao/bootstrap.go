@@ -833,3 +833,4 @@ func BootstrapProgress(ctx context.Context, executor Executor, files bhruntime.F
 
 	report("verifying manager access after root-token revocation")
 	if err := CheckManager(ctx, executor, files); err != nil {
+}
