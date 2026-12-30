@@ -14,8 +14,12 @@ import (
 	"time"
 )
 
-// TestSinglePostgresRejectsInvalidCA verifies that PostgreSQL with verify-full
-// rejects connections when presented with a certificate signed by an untrusted CA.
+// TestSinglePostgresRejectsInvalidCA checks the certificate trust shape used by
+// the bootstrap TLS material: the server certificate is signed by the bootstrap
+// CA and is NOT signed by an unrelated CA. This is the static precondition for
+// verify-full to reject an untrusted CA. The actual connection rejection is
+// proven with real psql executions in the native acceptance
+// (TestSinglePostgresNativeTLSSQLAcceptance/reject_connection_with_invalid_ca).
 func TestSinglePostgresRejectsInvalidCA(t *testing.T) {
 	if os.Getenv("BASEHARBOR_TLS_NEGATIVE_ACCEPTANCE") != "1" {
 		t.Skip("TLS negative acceptance requires explicit enablement")
@@ -68,8 +72,12 @@ func TestSinglePostgresRejectsInvalidCA(t *testing.T) {
 	t.Log("✓ Server certificate correctly signed by legitimate CA, not invalid CA")
 }
 
-// TestSinglePostgresRejectsSANMismatch verifies that PostgreSQL with verify-full
-// rejects connections when the server certificate lacks the expected hostname in SAN.
+// TestSinglePostgresRejectsSANMismatch checks the server certificate SAN shape:
+// it covers the gateway and member hostnames and does not cover an arbitrary
+// hostname. This is the static precondition for verify-full to reject a
+// hostname/SAN mismatch. The actual connection rejection is proven with real
+// psql executions in the native acceptance
+// (TestSinglePostgresNativeTLSSQLAcceptance/reject_connection_with_wrong_hostname).
 func TestSinglePostgresRejectsSANMismatch(t *testing.T) {
 	if os.Getenv("BASEHARBOR_TLS_NEGATIVE_ACCEPTANCE") != "1" {
 		t.Skip("TLS negative acceptance requires explicit enablement")
@@ -135,8 +143,12 @@ func TestSinglePostgresRejectsSANMismatch(t *testing.T) {
 	t.Log("✓ Connection to postgres-member-1 would succeed (present in SAN)")
 }
 
-// TestSinglePostgresRejectsWrongPassword verifies that PostgreSQL authentication
-// fails when presented with incorrect credentials (tested via pg_hba.conf configuration).
+// TestSinglePostgresRejectsWrongPassword checks the rendered pg_hba.conf shape:
+// TCP connections require scram-sha-256 over TLS and non-SSL connections are
+// rejected. This is the static precondition for authentication enforcement and
+// for the absence of a plaintext fallback. The actual authentication failure is
+// proven with real psql executions in the native acceptance
+// (TestSinglePostgresNativeTLSSQLAcceptance/reject_connection_with_wrong_password).
 func TestSinglePostgresRejectsWrongPassword(t *testing.T) {
 	if os.Getenv("BASEHARBOR_TLS_NEGATIVE_ACCEPTANCE") != "1" {
 		t.Skip("TLS negative acceptance requires explicit enablement")

@@ -10,35 +10,45 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	testruntime "github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
 )
 
 // TestControlPlaneSinglePostgresUpgradeNative verifies the upgrade path from the
-// legacy postgres-init route (via postgres/HAProxy) to the direct postgres-member-1
-// endpoint, with data persistence across the transition.
+// an existing single-Core installation across an old->new CLI upgrade, with
+// data persistence and the retained canonical postgres/HAProxy route.
+//
+// Card 0430-011 keeps the canonical single route for postgres-init through the
+// postgres HAProxy gateway. The gateway owns the only published loopback SQL
+// bind that every management DSN consumer anchors on, so the route is retained
+// rather than switched to a direct postgres-member-1 endpoint. This test proves
+// the upgrade still works on that retained route and that the data volume and
+// ownership survive the transition.
 //
 // This test realizes the actual upgrade by:
-// 1. Using a fresh isolated target with legacy assets from the pinned develop SHA
-// 2. Bootstrapping with the legacy CLI (PGHOST: postgres, depends_on: postgres)
-// 3. Writing a SQL marker via the legacy postgres/HAProxy endpoint with verify-full TLS
-// 4. Stopping the legacy control plane using the canonical production path
-// 5. Starting the control plane with the candidate CLI (PGHOST: postgres-member-1)
-// 6. Verifying the marker is accessible via postgres-member-1 (the new direct endpoint)
-// 7. Verifying the marker is also accessible via postgres/HAProxy (proving both endpoints share data)
-// 8. Confirming OpenBao readiness after the full upgrade cycle
+//  1. Using a fresh isolated target with legacy assets from the pinned develop SHA
+//  2. Bootstrapping with the legacy CLI (PGHOST: postgres, depends_on: postgres)
+//  3. Writing a SQL marker via the postgres/HAProxy endpoint with verify-full TLS
+//  4. Stopping the legacy control plane using the canonical ownership/consent path
+//  5. Starting the control plane with the candidate CLI on the retained route
+//  6. Verifying the marker is readable over the stable TLS DSN (postgres/HAProxy)
+//  7. Verifying the marker is also readable via a direct postgres-member-1 read
+//     (same compose network; the CA SAN covers it) without pretending the
+//     bootstrap route changed
+//  8. Confirming OpenBao readiness after the full upgrade cycle
 //
 // The test proves that:
-//   - Data written via the legacy endpoint (postgres/HAProxy) using the OLD CLI
-//   - Persists across the transition to the new direct endpoint using the NEW CLI
-//   - Remains accessible via both endpoints after the upgrade
+//   - Data written via the stable TLS DSN using the OLD CLI persists across the
+//     upgrade performed by the NEW CLI on the retained route
+//   - The owner shape stays canonical so the production stop/start path admits
+//     the already installed instance (no owner-shape mismatch)
 //   - The full upgrade cycle works correctly with TLS verify-full
 //   - OpenBao initialization still works after the transition
-//   - Data persistence across the upgrade is maintained
 //   - The product-supported upgrade path is exercised, not just a config flip
 //
-// The test must fail if the transition does not actually occur.
+// The test must fail if the upgrade does not actually run through the production
+// path, if the marker is not preserved, or if the retained owner shape is not
+// admitted by the canonical stop/start inventory.
 //
 // CRITICAL: This test uses the production CLI path, not direct provider manipulation.
 // The legacy binary is built from the pinned base SHA (61eb01da88256f97c16a52342f552ae9ce4af646).
@@ -141,21 +151,23 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("load control-plane credentials: %v", err)
 	}
 
-	// Phase 2: Verify the legacy configuration is active (PGHOST: postgres).
+	// Phase 2: Verify the bootstrap wrote the canonical route (PGHOST: postgres).
+	// The legacy build and the candidate retain the same route, so this is the
+	// shared canonical owner shape the upgrade must preserve.
 	legacyComposeContent, err := os.ReadFile(legacyFiles.Compose)
 	if err != nil {
-		t.Fatalf("read legacy compose file: %v", err)
+		t.Fatalf("read bootstrap compose file: %v", err)
 	}
-	if !strings.Contains(string(legacyComposeContent), "PGHOST: postgres") {
-		t.Fatalf("legacy compose file does not have expected legacy PGHOST configuration")
+	if !strings.Contains(string(legacyComposeContent), "PGHOST: postgres\n") {
+		t.Fatalf("bootstrap compose file does not have the canonical PGHOST: postgres configuration")
 	}
 	if strings.Contains(string(legacyComposeContent), "PGHOST: postgres-member-1") {
-		t.Fatalf("legacy compose file unexpectedly has new PGHOST configuration")
+		t.Fatalf("bootstrap compose file unexpectedly points PGHOST at a direct member")
 	}
 
-	t.Logf("✓ Phase 2: Verified legacy configuration is active (PGHOST: postgres)")
+	t.Logf("✓ Phase 2: Verified the canonical route is active (PGHOST: postgres)")
 
-	// Phase 3: Write a marker via the legacy endpoint (postgres/HAProxy).
+	// Phase 3: Write a marker via the stable TLS DSN (the postgres/HAProxy gateway).
 	marker := fmt.Sprintf("upgrade-test-%d", time.Now().Unix())
 
 	const insertSQL = `CREATE TABLE IF NOT EXISTS upgrade_marker (
@@ -182,124 +194,66 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		"--", "postgres", credentials.PostgresUser, sqlWithMarker,
 	)
 	if err != nil {
-		t.Fatalf("write upgrade marker via legacy postgres endpoint: %v", err)
+		t.Fatalf("write upgrade marker via stable TLS DSN: %v", err)
 	}
 
-	t.Logf("✓ Phase 3: Wrote marker %q via legacy postgres endpoint with verify-full TLS", marker)
+	t.Logf("✓ Phase 3: Wrote marker %q via the stable TLS DSN with verify-full TLS", marker)
 
-	// Phase 4: Stop the legacy control plane using the production CLI path.
-	// The legacy binary created the installation with its own coreinstallation.Load state.
-	// We need to ensure the installation state is properly registered before stopping.
-	// Load the installation state created by the legacy bootstrap.
-	target, err := effectiveTarget(ctx)
-	if err != nil {
-		t.Fatalf("resolve effective target: %v", err)
-	}
-	stateRoot, err := targetRuntimeStateRoot(target)
-	if err != nil {
-		t.Fatalf("resolve target runtime state root: %v", err)
-	}
-	_, err = coreinstallation.Load(stateRoot)
-	if err != nil {
-		t.Fatalf("load core installation state after legacy bootstrap: %v", err)
-	}
-
-	// Now stop the legacy control plane using the production CLI path.
-	// This is the canonical ownership-preserving path. The CLI validates ownership
-	// and preserves the target/network/volume owner while stopping the runtime.
+	// Phase 4: Stop the legacy control plane through the ownership/consent-checked
+	// path. approvedNativeCoreStop builds the data-preserving stop plan, supplies
+	// the provider-change consent for that exact plan, and drives the same
+	// production runtimeDown code path the CLI dispatches to. It validates that
+	// the on-disk owner shape is canonical (the retained route) and preserves the
+	// target/network/volume owner while stopping the runtime.
 	stopOut := &bytes.Buffer{}
-	if err := runWithIOAsTestOperator(ctx, []string{"platform", "local", "down"}, stopOut, stopOut); err != nil {
-		t.Fatalf("stop legacy control plane via production CLI: %v\n%s", err, stopOut.String())
+	if err := approvedNativeCoreStop(t, ctx, stopOut); err != nil {
+		t.Fatalf("stop legacy control plane via ownership/consent-checked path: %v\n%s", err, stopOut.String())
 	}
 
-	t.Logf("✓ Phase 4: Stopped legacy control plane via production CLI")
+	t.Logf("✓ Phase 4: Stopped legacy control plane via ownership/consent-checked path")
 
-	// Phase 5: Start with the new configuration using the current binary's production update path.
-	// The current binary has the new configuration embedded (PGHOST: postgres-member-1).
-	// We use the production CLI path to start, which will reconcile the runtime
-	// to the candidate renderer while preserving the same target/network/volume owner.
+	// Phase 5: Start with the candidate binary on the retained canonical route.
+	// The candidate renders the same postgres/HAProxy route as the legacy build,
+	// so the owner shape stays canonical across the upgrade. We use the
+	// production CLI path to start, which reconciles the runtime while
+	// preserving the same target/network/volume owner.
 	restartOut := &bytes.Buffer{}
 	if err := runWithIOAsTestOperator(ctx, []string{"platform", "local", "up", "--yes"}, restartOut, restartOut); err != nil {
-		t.Fatalf("start control plane with new config via production path: %v\n%s", err, restartOut.String())
+		t.Fatalf("start control plane with candidate config via production path: %v\n%s", err, restartOut.String())
 	}
 	if !strings.Contains(restartOut.String(), "BaseHarbor Core READY: SQL + Secrets + Identity.") {
 		t.Fatalf("final start output did not report verified readiness: %q", restartOut.String())
 	}
 
-	t.Logf("✓ Phase 5: Started with new configuration (PGHOST: postgres-member-1)")
+	t.Logf("✓ Phase 5: Started with candidate config on the retained route (PGHOST: postgres)")
 
-	// Reload runtime files after final restart with new config.
+	// Reload runtime files after final restart.
 	newFiles, err := existingTargetRuntimeFiles(ctx)
 	if err != nil {
 		t.Fatalf("load runtime files after final restart: %v", err)
 	}
 
-	// Phase 6: Verify the new compose file is in place.
+	// Phase 6: Verify the candidate kept the retained canonical route. The owner
+	// shape must be unchanged so the instance stays stoppable/recoverable.
 	newComposeContent, err := os.ReadFile(newFiles.Compose)
 	if err != nil {
 		t.Fatalf("read new compose file: %v", err)
 	}
-	if !strings.Contains(string(newComposeContent), "PGHOST: postgres-member-1") {
-		t.Fatalf("new compose file does not have expected new configuration")
+	if !strings.Contains(string(newComposeContent), "PGHOST: postgres\n") {
+		t.Fatalf("new compose file does not retain the canonical PGHOST: postgres route")
+	}
+	if strings.Contains(string(newComposeContent), "PGHOST: postgres-member-1") {
+		t.Fatalf("new compose file unexpectedly switched PGHOST to a direct member; the proxy route is retained")
 	}
 
-	t.Logf("✓ Phase 6: Verified new configuration is active (PGHOST: postgres-member-1)")
+	t.Logf("✓ Phase 6: Verified the retained canonical route is active (PGHOST: postgres)")
 
-	// Phase 7: Verify the marker is accessible via the new endpoint (postgres-member-1).
-	// This proves data persistence across the upgrade transition.
+	// Phase 7: Verify the marker is readable over the stable TLS DSN (the retained
+	// postgres/HAProxy gateway). This is the primary upgrade persistence proof.
 	selectSQL := fmt.Sprintf("SELECT value FROM upgrade_marker WHERE id = '%s'", marker)
 	readbackDeadline := time.Now().Add(30 * time.Second)
-	var newEndpointReadSucceeded bool
-	var newEndpointErr error
-
-	for time.Now().Before(readbackDeadline) {
-		output, err := rt.ExecProjectInput(
-			context.Background(),
-			newFiles.Project,
-			newFiles.Compose,
-			newFiles.Env,
-			[]byte(credentials.PostgresPassword+"\n"),
-			"postgres-admin",
-			"sh",
-			"-ec",
-			`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3"`,
-			"--", "postgres-member-1", credentials.PostgresUser, selectSQL,
-		)
-		if err != nil {
-			newEndpointErr = err
-			select {
-			case <-ctx.Done():
-				break
-			case <-time.After(250 * time.Millisecond):
-			}
-			continue
-		}
-
-		value := strings.TrimSpace(output)
-		if value != marker {
-			newEndpointErr = fmt.Errorf("marker mismatch via new endpoint after upgrade: wrote %q, read %q", marker, value)
-			select {
-			case <-ctx.Done():
-				break
-			case <-time.After(250 * time.Millisecond):
-			}
-			continue
-		}
-
-		newEndpointReadSucceeded = true
-		break
-	}
-
-	if !newEndpointReadSucceeded {
-		t.Fatalf("marker readback via new endpoint (postgres-member-1) did not succeed within 30s: %v", newEndpointErr)
-	}
-
-	t.Logf("✓ Phase 7: Verified marker %q still accessible via postgres-member-1 after upgrade", marker)
-
-	// Phase 8: Verify the marker is also accessible via the legacy endpoint (postgres/HAProxy).
-	// This proves both endpoints access the same data store.
-	var legacyEndpointReadSucceeded bool
-	var legacyEndpointErr error
+	var stableDSNReadSucceeded bool
+	var stableDSNErr error
 
 	for time.Now().Before(readbackDeadline) {
 		output, err := rt.ExecProjectInput(
@@ -315,7 +269,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 			"--", "postgres", credentials.PostgresUser, selectSQL,
 		)
 		if err != nil {
-			legacyEndpointErr = err
+			stableDSNErr = err
 			select {
 			case <-ctx.Done():
 				break
@@ -326,7 +280,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 
 		value := strings.TrimSpace(output)
 		if value != marker {
-			legacyEndpointErr = fmt.Errorf("marker mismatch via legacy endpoint after upgrade: wrote %q, read %q", marker, value)
+			stableDSNErr = fmt.Errorf("marker mismatch via stable TLS DSN after upgrade: wrote %q, read %q", marker, value)
 			select {
 			case <-ctx.Done():
 				break
@@ -335,15 +289,66 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 			continue
 		}
 
-		legacyEndpointReadSucceeded = true
+		stableDSNReadSucceeded = true
 		break
 	}
 
-	if !legacyEndpointReadSucceeded {
-		t.Fatalf("marker readback via legacy endpoint (postgres) did not succeed within 30s: %v", legacyEndpointErr)
+	if !stableDSNReadSucceeded {
+		t.Fatalf("marker readback via stable TLS DSN (postgres) did not succeed within 30s: %v", stableDSNErr)
 	}
 
-	t.Logf("✓ Phase 8: Verified marker %q also readable via legacy postgres endpoint", marker)
+	t.Logf("✓ Phase 7: Verified marker %q still readable over the stable TLS DSN after upgrade", marker)
+
+	// Phase 8: Verify the marker is also readable via a direct postgres-member-1
+	// read. This is an optional direct-endpoint check on the same compose network
+	// (the bootstrap CA SAN covers the member hostname). It does not imply the
+	// bootstrap route changed; the stable management DSN remains the gateway.
+	var directMemberReadSucceeded bool
+	var directMemberErr error
+
+	for time.Now().Before(readbackDeadline) {
+		output, err := rt.ExecProjectInput(
+			context.Background(),
+			newFiles.Project,
+			newFiles.Compose,
+			newFiles.Env,
+			[]byte(credentials.PostgresPassword+"\n"),
+			"postgres-admin",
+			"sh",
+			"-ec",
+			`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3"`,
+			"--", "postgres-member-1", credentials.PostgresUser, selectSQL,
+		)
+		if err != nil {
+			directMemberErr = err
+			select {
+			case <-ctx.Done():
+				break
+			case <-time.After(250 * time.Millisecond):
+			}
+			continue
+		}
+
+		value := strings.TrimSpace(output)
+		if value != marker {
+			directMemberErr = fmt.Errorf("marker mismatch via direct member read after upgrade: wrote %q, read %q", marker, value)
+			select {
+			case <-ctx.Done():
+				break
+			case <-time.After(250 * time.Millisecond):
+			}
+			continue
+		}
+
+		directMemberReadSucceeded = true
+		break
+	}
+
+	if !directMemberReadSucceeded {
+		t.Fatalf("marker readback via direct member endpoint (postgres-member-1) did not succeed within 30s: %v", directMemberErr)
+	}
+
+	t.Logf("✓ Phase 8: Verified marker %q also readable via direct member endpoint (postgres-member-1)", marker)
 
 	// Phase 9: Verify OpenBao is ready after the full upgrade cycle.
 	openbaoCheckDeadline := time.Now().Add(60 * time.Second)
@@ -383,26 +388,27 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 
 	t.Logf("✓ Upgrade test completed successfully:")
 	t.Logf("  - Bootstrapped with legacy binary (PGHOST: postgres, depends_on: postgres)")
-	t.Logf("  - Wrote marker via postgres/HAProxy endpoint with verify-full TLS")
-	t.Logf("  - Stopped legacy control plane via production CLI")
-	t.Logf("  - Started with new configuration using current binary (PGHOST: postgres-member-1)")
-	t.Logf("  - Verified marker accessible via postgres-member-1 endpoint")
-	t.Logf("  - Verified marker also accessible via legacy postgres/HAProxy endpoint")
+	t.Logf("  - Wrote marker via the stable TLS DSN (postgres/HAProxy) with verify-full TLS")
+	t.Logf("  - Stopped legacy control plane via the ownership/consent-checked path")
+	t.Logf("  - Started with the candidate binary on the retained route (PGHOST: postgres)")
+	t.Logf("  - Verified marker readable over the stable TLS DSN after upgrade")
+	t.Logf("  - Verified marker also readable via direct member endpoint (postgres-member-1)")
 	t.Logf("  - Data persistence verified across full upgrade cycle")
 	t.Logf("  - OpenBao readiness verified")
 }
 
-// TestControlPlaneSinglePostgresUpgradeFixture verifies the upgrade path using
-// a small offline fixture comparison. This test does not require a real runtime
-// and can run in CI as a lightweight regression check.
+// TestControlPlaneSinglePostgresUpgradeFixture verifies, with a small offline
+// fixture, that the candidate renderer keeps the retained canonical route and
+// that the rendered owner shape is admitted by the canonical inventory. This is
+// the renderer-level evidence that an upgraded single-Core installation stays on
+// the postgres/HAProxy route and remains stoppable/recoverable. It does not
+// require a real runtime and runs in CI as a lightweight regression check.
 //
 // It verifies:
-// 1. The legacy bootstrap renderer produces the old compose structure
-// 2. The candidate renderer produces the new compose structure
-// 3. The difference is exactly the two postgres-init fields (PGHOST and depends_on)
-// 4. The protected bootstrap and secured single owners are correctly identified
-//
-// This test proves the renderer transition without requiring a full runtime.
+//  1. The candidate renderer produces the retained canonical route (PGHOST:
+//     postgres, depends_on: postgres) for postgres-init
+//  2. The renderer does not switch postgres-init to a direct member endpoint
+//  3. The canonical inventory admits the rendered owner shape (no mismatch)
 func TestControlPlaneSinglePostgresUpgradeFixture(t *testing.T) {
 	if os.Getenv("BASEHARBOR_SINGLE_UPGRADE_FIXTURE_ACCEPTANCE") != "1" {
 		t.Skip("upgrade fixture acceptance requires explicit env var")
@@ -416,9 +422,6 @@ func TestControlPlaneSinglePostgresUpgradeFixture(t *testing.T) {
 	defer os.RemoveAll(stateDir)
 
 	// Phase 1: Render the bootstrap files with the current renderer.
-	// This simulates what the legacy binary would have produced.
-	// Note: We cannot actually run the legacy binary here, but we can verify
-	// the renderer produces the expected structure.
 	ports := bhruntime.Ports{Postgres: 5432, OpenBao: 8200}
 	files, err := bhruntime.EnsureFilesForProjectAndResources(stateDir, "fixture-upgrade", "fixture-upgrade", ports, false)
 	if err != nil {
@@ -431,39 +434,41 @@ func TestControlPlaneSinglePostgresUpgradeFixture(t *testing.T) {
 		t.Fatalf("read rendered compose: %v", err)
 	}
 
-	// Phase 3: Verify the candidate configuration is present.
+	// Phase 3: Verify the retained canonical route is present.
 	composeText := string(composeContent)
-	if !strings.Contains(composeText, "PGHOST: postgres-member-1") {
-		t.Fatalf("candidate renderer does not have expected PGHOST: postgres-member-1")
+	if !strings.Contains(composeText, "PGHOST: postgres\n") {
+		t.Fatalf("candidate renderer does not retain the canonical PGHOST: postgres route")
 	}
-	if !strings.Contains(composeText, "postgres-member-1:\n        condition: service_started") {
-		t.Fatalf("candidate renderer does not have expected depends_on: postgres-member-1")
-	}
-
-	// Phase 4: Verify the legacy configuration is NOT present.
-	if strings.Contains(composeText, "PGHOST: postgres\n") {
-		t.Fatalf("candidate renderer unexpectedly has legacy PGHOST: postgres")
+	if !strings.Contains(composeText, "depends_on:\n      postgres:\n        condition: service_started") {
+		t.Fatalf("candidate renderer does not retain the canonical depends_on: postgres route")
 	}
 
-	// Phase 5: Verify the inventory can be loaded.
+	// Phase 4: Verify the renderer does not switch to a direct member endpoint.
+	if strings.Contains(composeText, "PGHOST: postgres-member-1") {
+		t.Fatalf("candidate renderer unexpectedly switched PGHOST to a direct member; the proxy route is retained")
+	}
+
+	// Phase 5: Verify the canonical inventory admits the rendered owner shape.
 	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(stateDir, "fixture-upgrade")
 	if err != nil {
-		t.Fatalf("load runtime inventory: %v", err)
+		t.Fatalf("canonical inventory must admit the retained owner shape: %v", err)
 	}
 	if inventory.Files.Compose == "" {
 		t.Fatalf("inventory has no compose file")
 	}
 
-	t.Logf("✓ Fixture test verified candidate renderer produces expected structure")
-	t.Logf("  - PGHOST: postgres-member-1 present")
-	t.Logf("  - depends_on: postgres-member-1 present")
-	t.Logf("  - Legacy PGHOST: postgres absent")
+	t.Logf("✓ Fixture test verified the candidate renderer retains the canonical route")
+	t.Logf("  - PGHOST: postgres present")
+	t.Logf("  - depends_on: postgres present")
+	t.Logf("  - No direct-member PGHOST switch")
 	t.Logf("  - Runtime inventory successfully loaded")
 }
 
-// TestControlPlaneSinglePostgresUpgradeFixtureNegative verifies that the renderer
-// correctly rejects invalid configurations. This is a negative test for the
-// fixture upgrade path.
+// TestControlPlaneSinglePostgresUpgradeFixtureNegative verifies the fail-closed
+// owner guarantee: a rendered owner shape that no longer matches the canonical
+// route must be rejected by the canonical inventory rather than silently
+// accepted. This is the negative counterpart to the upgrade fixture and is the
+// ownership property that keeps an upgraded installation from drifting.
 func TestControlPlaneSinglePostgresUpgradeFixtureNegative(t *testing.T) {
 	if os.Getenv("BASEHARBOR_SINGLE_UPGRADE_FIXTURE_ACCEPTANCE") != "1" {
 		t.Skip("upgrade fixture acceptance requires explicit env var")
@@ -476,37 +481,35 @@ func TestControlPlaneSinglePostgresUpgradeFixtureNegative(t *testing.T) {
 	}
 	defer os.RemoveAll(stateDir)
 
-	// Phase 1: Render bootstrap files.
+	// Phase 1: Render bootstrap files on the retained canonical route.
 	ports := bhruntime.Ports{Postgres: 5432, OpenBao: 8200}
 	files, err := bhruntime.EnsureFilesForProjectAndResources(stateDir, "fixture-negative", "fixture-negative", ports, false)
 	if err != nil {
 		t.Fatalf("render bootstrap files: %v", err)
 	}
 
-	// Phase 2: Manually corrupt the compose file to simulate an invalid state.
+	// Phase 2: Corrupt the compose so postgres-init no longer matches the
+	// canonical route. This simulates an owner shape that drifted from the
+	// candidate renderer.
 	composeContent, err := os.ReadFile(files.Compose)
 	if err != nil {
 		t.Fatalf("read compose file: %v", err)
 	}
-
-	// Corrupt the compose by removing a required field.
-	corrupted := strings.Replace(string(composeContent), "PGHOST: postgres-member-1", "PGHOST: invalid-host", 1)
-	err = os.WriteFile(files.Compose, []byte(corrupted), 0o600)
-	if err != nil {
+	corrupted := strings.Replace(string(composeContent), "PGHOST: postgres\n", "PGHOST: invalid-host\n", 1)
+	if corrupted == string(composeContent) {
+		t.Fatalf("corruption did not apply to the rendered compose")
+	}
+	if err := os.WriteFile(files.Compose, []byte(corrupted), 0o600); err != nil {
 		t.Fatalf("write corrupted compose: %v", err)
 	}
 
-	// Phase 3: Attempt to load the inventory. This should fail or produce
-	// a different result because the compose no longer matches the canonical renderer.
-	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(stateDir, "fixture-negative")
-	if err == nil {
-		// If inventory loaded successfully, verify it detected the mismatch.
-		if inventory.Files.Compose != files.Compose {
-			t.Logf("✓ Negative test: inventory detected compose file mismatch")
-		}
+	// Phase 3: The canonical inventory must reject the drifted owner shape.
+	// Fail closed: accepting a non-canonical owner shape would let an upgraded
+	// installation escape ownership verification.
+	if _, err := bhruntime.ExistingControlPlaneRuntimeInventory(stateDir, "fixture-negative"); err == nil {
+		t.Fatal("canonical inventory must reject a non-canonical owner shape, but it was accepted")
 	} else {
-		// Inventory failed to load, which is expected for corrupted state.
-		t.Logf("✓ Negative test: inventory correctly rejected corrupted compose: %v", err)
+		t.Logf("✓ Negative test: inventory correctly rejected the drifted owner shape: %v", err)
 	}
 
 	t.Logf("✓ Fixture negative test completed")

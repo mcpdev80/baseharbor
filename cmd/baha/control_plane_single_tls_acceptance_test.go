@@ -156,7 +156,7 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 			"sh",
 			"-ec",
 			`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3"`,
-			"--", "postgres-member-1", credentials.PostgresUser, sqlWithMarker,
+			"--", "postgres", credentials.PostgresUser, sqlWithMarker,
 		)
 		if err != nil {
 			t.Fatalf("write persistence marker before stop: %v", err)
@@ -200,7 +200,7 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 				"sh",
 				"-ec",
 				`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3"`,
-				"--", "postgres-member-1", credentials.PostgresUser, selectSQL,
+				"--", "postgres", credentials.PostgresUser, selectSQL,
 			)
 			if err != nil {
 				lastErr = err
@@ -234,11 +234,12 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 		t.Logf("✓ Persistence verified: marker %q survived Core stop and restart", marker)
 	})
 
-	// Migration proof: verify the control plane uses the new direct endpoint (postgres-member-1)
-	// and that data persists across a restart with the new configuration.
-	// This demonstrates the transition from legacy postgres-init (HAProxy) to direct endpoint.
+	// Migration proof: verify the control plane stays on the retained canonical
+	// route (postgres/HAProxy) and that data persists across a restart. Card
+	// 0430-011 keeps this route, so the upgrade/migration must not switch it to
+	// a direct member endpoint.
 	t.Run("migration_preserves_postgres_data_and_endpoint", func(t *testing.T) {
-		// Phase 1: Verify we're using the NEW configuration (postgres-member-1, not postgres/HAProxy).
+		// Phase 1: Verify the retained canonical route is active.
 		composeContent, err := os.ReadFile(files.Compose)
 		if err != nil {
 			t.Fatalf("read compose file: %v", err)
@@ -246,14 +247,17 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 
 		composeStr := string(composeContent)
 
-		// Check that postgres-init currently depends on postgres-member-1 (new config).
-		if !strings.Contains(composeStr, "PGHOST: postgres-member-1") {
-			t.Fatalf("expected new configuration (PGHOST: postgres-member-1), but found legacy config")
+		// Check that postgres-init keeps the retained canonical route.
+		if !strings.Contains(composeStr, "PGHOST: postgres\n") {
+			t.Fatalf("expected the retained canonical route (PGHOST: postgres), but found a different configuration")
+		}
+		if strings.Contains(composeStr, "PGHOST: postgres-member-1") {
+			t.Fatalf("configuration unexpectedly switched PGHOST to a direct member; the proxy route is retained")
 		}
 
-		t.Logf("✓ Phase 1: Confirmed current configuration uses postgres-member-1 endpoint")
+		t.Logf("✓ Phase 1: Confirmed the retained canonical route is active (PGHOST: postgres)")
 
-		// Phase 2: Write a marker using the current (new) endpoint.
+		// Phase 2: Write a marker over the stable TLS DSN (the retained route).
 		marker := fmt.Sprintf("migration-test-%d", time.Now().Unix())
 
 		const insertSQL = `CREATE TABLE IF NOT EXISTS migration_marker (
@@ -277,13 +281,13 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 			"sh",
 			"-ec",
 			`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3"`,
-			"--", "postgres-member-1", credentials.PostgresUser, sqlWithMarker,
+			"--", "postgres", credentials.PostgresUser, sqlWithMarker,
 		)
 		if err != nil {
 			t.Fatalf("write migration marker: %v", err)
 		}
 
-		t.Logf("✓ Phase 2: Wrote marker %q via postgres-member-1 endpoint", marker)
+		t.Logf("✓ Phase 2: Wrote marker %q via the stable TLS DSN", marker)
 
 		// Phase 3: Stop and restart to simulate migration scenario.
 		stopOut := &bytes.Buffer{}
@@ -302,7 +306,7 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 			t.Fatalf("restart output did not report verified readiness: %q", restartOut.String())
 		}
 
-		t.Logf("✓ Phase 4: Core restarted with new configuration")
+		t.Logf("✓ Phase 4: Core restarted on the retained route")
 
 		// Reload runtime files after restart.
 		restartedFiles, err := existingTargetRuntimeFiles(ctx)
@@ -327,7 +331,7 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 				"sh",
 				"-ec",
 				`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3"`,
-				"--", "postgres-member-1", credentials.PostgresUser, selectSQL,
+				"--", "postgres", credentials.PostgresUser, selectSQL,
 			)
 			if err != nil {
 				lastErr = err
@@ -397,7 +401,7 @@ func TestSinglePostgresNativeTLSSQLAcceptance(t *testing.T) {
 		t.Logf("✓ Phase 6: Verified OpenBao is ready after migration")
 
 		t.Logf("✓ Migration test completed successfully")
-		t.Logf("  - Configuration verified: postgres-init uses postgres-member-1")
+		t.Logf("  - Configuration verified: postgres-init keeps the retained route (PGHOST: postgres)")
 		t.Logf("  - Data persistence verified: marker survived restart")
 		t.Logf("  - OpenBao readiness verified")
 	})

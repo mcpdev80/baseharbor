@@ -44,7 +44,8 @@ require_pass ./cmd/baha TestNodeEnrollmentHTTPSOneUseAndForeignScope 3m
 require_pass ./cmd/baha TestRemoteUpRealCLIPathTakesConnectorRouteNeverLocalCore 3m
 require_pass ./cmd/baha TestRemoteUpRealCLIPathBrokerRequiredFailsClosedBeforeMutation 3m
 
-# Negative TLS acceptance tests for card 0430-011: verify invalid CA/auth rejected
+# Static TLS/pg_hba shape checks for card 0430-011 (certificate/SAN/auth config).
+# The actual connection rejections are proven by the native SQL acceptance below.
 export BASEHARBOR_TLS_NEGATIVE_ACCEPTANCE=1
 require_pass ./internal/runtime TestSinglePostgresRejectsInvalidCA 2m
 require_pass ./internal/runtime TestSinglePostgresRejectsSANMismatch 2m
@@ -53,11 +54,13 @@ require_pass ./internal/runtime TestSinglePostgresRejectsWrongPassword 2m
 # Native SQL/TLS acceptance tests for card 0430-011: real SQL connections with TLS verification
 require_pass ./cmd/baha TestSinglePostgresNativeTLSSQLAcceptance 10m
 
-# Native upgrade acceptance test for card 0430-011: real legacy-to-new endpoint transition
+# Native upgrade acceptance test for card 0430-011: real old->new CLI upgrade on the
+# retained canonical postgres/HAProxy route, with data persistence across the transition.
 export BASEHARBOR_SINGLE_UPGRADE_NATIVE_ACCEPTANCE=1
 require_pass ./cmd/baha TestControlPlaneSinglePostgresUpgradeNative 12m
 
-# Fixture upgrade tests for card 0430-011: offline renderer transition verification
+# Fixture upgrade tests for card 0430-011: offline renderer verification that the
+# retained route stays canonical and a drifted owner shape is rejected fail-closed.
 export BASEHARBOR_SINGLE_UPGRADE_FIXTURE_ACCEPTANCE=1
 require_pass ./cmd/baha TestControlPlaneSinglePostgresUpgradeFixture 2m
 require_pass ./cmd/baha TestControlPlaneSinglePostgresUpgradeFixtureNegative 2m

@@ -14,16 +14,18 @@ import (
 	testruntime "github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
 )
 
-// TestSinglePostgresInitEndpointMigration verifies that the control plane can
-// transition from the legacy postgres-init configuration (using HAProxy via
-// postgres service) to the new direct postgres-member-1 endpoint without data
-// loss. This demonstrates a true old→new upgrade path, not just a restart.
+// TestSinglePostgresInitEndpointMigration verifies that the management
+// PostgreSQL data survives a control-plane stop/restart while the single
+// realization keeps its retained canonical route (postgres-init through the
+// postgres/HAProxy gateway). Card 0430-011 retains this route, so the test
+// proves persistence on the stable TLS DSN rather than a switch to a direct
+// member endpoint.
 //
 // The test:
-// 1. Starts with legacy compose-single.yaml (postgres-init depends on postgres/HAProxy)
-// 2. Writes a SQL marker via the legacy endpoint
-// 3. Applies the new compose-single.yaml (postgres-init depends on postgres-member-1)
-// 4. Verifies the marker survives the migration
+// 1. Confirms the active configuration keeps the retained route (PGHOST: postgres)
+// 2. Writes a SQL marker over the stable TLS DSN
+// 3. Stops and restarts the control plane on the same retained route
+// 4. Verifies the marker survives the restart
 // 5. Confirms OpenBao remains ready
 func TestSinglePostgresInitEndpointMigration(t *testing.T) {
 	if os.Getenv("BASEHARBOR_SINGLE_DEFAULT_NATIVE_ACCEPTANCE") != "1" {
@@ -62,7 +64,7 @@ func TestSinglePostgresInitEndpointMigration(t *testing.T) {
 		t.Fatalf("load control-plane credentials: %v", err)
 	}
 
-	// Phase 1: Verify we're starting with the NEW configuration (postgres-member-1).
+	// Phase 1: Verify the active configuration keeps the retained canonical route.
 	// Read the actual compose file to confirm the current state.
 	composeContent, err := os.ReadFile(files.Compose)
 	if err != nil {
@@ -71,17 +73,17 @@ func TestSinglePostgresInitEndpointMigration(t *testing.T) {
 
 	composeStr := string(composeContent)
 
-	// Check that postgres-init currently depends on postgres-member-1 (new config).
-	if !strings.Contains(composeStr, "PGHOST: postgres-member-1") {
-		t.Fatalf("expected new configuration (PGHOST: postgres-member-1), but found legacy config")
+	// Check that postgres-init keeps the retained canonical route.
+	if !strings.Contains(composeStr, "PGHOST: postgres\n") {
+		t.Fatalf("expected the retained canonical route (PGHOST: postgres), but found a different configuration")
 	}
-	if !strings.Contains(composeStr, "depends_on:\n      postgres-member-1:") {
-		t.Logf("Warning: compose file structure may have changed, checking PGHOST only")
+	if strings.Contains(composeStr, "PGHOST: postgres-member-1") {
+		t.Fatalf("configuration unexpectedly switched PGHOST to a direct member; the proxy route is retained")
 	}
 
-	t.Logf("✓ Phase 1: Confirmed current configuration uses postgres-member-1 endpoint")
+	t.Logf("✓ Phase 1: Confirmed the retained canonical route is active (PGHOST: postgres)")
 
-	// Phase 2: Write a marker using the current (new) endpoint.
+	// Phase 2: Write a marker over the stable TLS DSN (the postgres/HAProxy gateway).
 	marker := fmt.Sprintf("migration-test-%d", time.Now().Unix())
 
 	const insertSQL = `CREATE TABLE IF NOT EXISTS migration_marker (
@@ -105,17 +107,16 @@ func TestSinglePostgresInitEndpointMigration(t *testing.T) {
 		"sh",
 		"-ec",
 		`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3"`,
-		"--", "postgres-member-1", credentials.PostgresUser, sqlWithMarker,
+		"--", "postgres", credentials.PostgresUser, sqlWithMarker,
 	)
 	if err != nil {
 		t.Fatalf("write migration marker: %v", err)
 	}
 
-	t.Logf("✓ Phase 2: Wrote marker %q via postgres-member-1 endpoint", marker)
+	t.Logf("✓ Phase 2: Wrote marker %q via the stable TLS DSN", marker)
 
-	// Phase 3: Simulate the migration scenario by stopping and restarting.
-	// In a real upgrade, the compose file would change from legacy to new.
-	// Here we verify that the data survives a restart with the new config.
+	// Phase 3: Stop and restart to prove the data volume and the retained route
+	// survive the lifecycle. The stop uses the ownership/consent-checked path.
 	stopOut := &bytes.Buffer{}
 	if err := approvedNativeCoreStop(t, ctx, stopOut); err != nil {
 		t.Fatalf("approved native core stop: %v\n%s", err, stopOut.String())
@@ -123,7 +124,7 @@ func TestSinglePostgresInitEndpointMigration(t *testing.T) {
 
 	t.Logf("✓ Phase 3: Core stopped")
 
-	// Restart with the same (new) configuration.
+	// Restart with the same retained configuration.
 	restartOut := &bytes.Buffer{}
 	if err := runtimeUpExisting(ctx, restartOut, ""); err != nil {
 		t.Fatalf("restart control plane: %v\n%s", err, restartOut.String())
@@ -132,7 +133,7 @@ func TestSinglePostgresInitEndpointMigration(t *testing.T) {
 		t.Fatalf("restart output did not report verified readiness: %q", restartOut.String())
 	}
 
-	t.Logf("✓ Phase 4: Core restarted with new configuration")
+	t.Logf("✓ Phase 4: Core restarted on the retained route")
 
 	// Reload runtime files after restart.
 	restartedFiles, err := existingTargetRuntimeFiles(ctx)
@@ -157,7 +158,7 @@ func TestSinglePostgresInitEndpointMigration(t *testing.T) {
 			"sh",
 			"-ec",
 			`IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=5 PGSSLMODE=verify-full PGSSLROOTCERT=/run/baseharbor/postgres-ca/ca.pem; psql --no-psqlrc -h "$1" -p 5432 -U "$2" -d postgres -v ON_ERROR_STOP=1 -Atqc "$3"`,
-			"--", "postgres-member-1", credentials.PostgresUser, selectSQL,
+			"--", "postgres", credentials.PostgresUser, selectSQL,
 		)
 		if err != nil {
 			lastErr = err
@@ -229,27 +230,20 @@ func TestSinglePostgresInitEndpointMigration(t *testing.T) {
 
 	t.Logf("✓ Phase 6: Verified OpenBao is ready after migration")
 
-	// Phase 7: Verify the actual endpoint configuration in the running containers.
-	// Check that postgres-init used postgres-member-1 (not postgres/HAProxy).
-	// We can verify this by checking the container logs or inspecting the init script.
-
-	// For now, we've already verified:
-	// 1. The compose file has the new configuration
-	// 2. The marker survived a restart
-	// 3. OpenBao is ready
-
-	// A more thorough check would inspect the postgres-init container logs to confirm
-	// it connected to postgres-member-1, but that requires additional infrastructure.
+	// The retained-route persistence proof is complete: the compose file keeps the
+	// canonical route, the marker survived a stop/restart over the stable TLS DSN,
+	// and OpenBao is ready.
 
 	t.Logf("✓ Migration test completed successfully")
-	t.Logf("  - Configuration verified: postgres-init uses postgres-member-1")
-	t.Logf("  - Data persistence verified: marker survived restart")
+	t.Logf("  - Configuration verified: postgres-init keeps the retained route (PGHOST: postgres)")
+	t.Logf("  - Data persistence verified: marker survived restart over the stable TLS DSN")
 	t.Logf("  - OpenBao readiness verified")
 }
 
 // TestPostgresInitEndpointConfiguration validates that the postgres-init service
-// is correctly configured to use the direct postgres-member-1 endpoint instead of
-// the legacy postgres (HAProxy) endpoint.
+// keeps the retained canonical route through the postgres (HAProxy) gateway in
+// the single-node compose asset. Card 0430-011 retains this route, so the test
+// asserts the gateway route and rejects a direct-member switch.
 func TestPostgresInitEndpointConfiguration(t *testing.T) {
 	// This is a unit test that doesn't require a running runtime.
 	// It validates the compose file configuration directly.
@@ -263,13 +257,15 @@ func TestPostgresInitEndpointConfiguration(t *testing.T) {
 
 	composeStr := string(content)
 
-	// Verify postgres-init depends on postgres-member-1, not postgres.
-	if !strings.Contains(composeStr, "PGHOST: postgres-member-1") {
-		t.Errorf("postgres-init should use PGHOST: postgres-member-1, but found different configuration")
+	// Verify postgres-init keeps the retained canonical route (PGHOST: postgres).
+	if !strings.Contains(composeStr, "PGHOST: postgres\n") {
+		t.Errorf("postgres-init should use the retained route PGHOST: postgres, but found different configuration")
+	}
+	if strings.Contains(composeStr, "PGHOST: postgres-member-1") {
+		t.Errorf("postgres-init must not point PGHOST at a direct member; the proxy route is retained")
 	}
 
-	// Verify the depends_on section for postgres-init.
-	// This is a bit fragile as it depends on YAML formatting, but it's a good sanity check.
+	// Verify the depends_on section for postgres-init references the gateway.
 	lines := strings.Split(composeStr, "\n")
 	inPostgresInit := false
 	foundCorrectDependsOn := false
@@ -284,9 +280,9 @@ func TestPostgresInitEndpointConfiguration(t *testing.T) {
 		if inPostgresInit {
 			// Look for depends_on section.
 			if strings.Contains(trimmed, "depends_on:") {
-				// Check the next few lines for postgres-member-1.
+				// Check the next few lines for the postgres gateway.
 				for j := i + 1; j < len(lines) && j < i+5; j++ {
-					if strings.Contains(lines[j], "postgres-member-1:") {
+					if strings.Contains(lines[j], "postgres:") {
 						foundCorrectDependsOn = true
 						break
 					}
@@ -303,8 +299,8 @@ func TestPostgresInitEndpointConfiguration(t *testing.T) {
 	}
 
 	if !foundCorrectDependsOn {
-		t.Errorf("postgres-init should depend on postgres-member-1, but depends_on section not found or incorrect")
+		t.Errorf("postgres-init should depend on the postgres gateway, but depends_on section not found or incorrect")
 	}
 
-	t.Logf("✓ Verified compose file configuration: postgres-init uses postgres-member-1 endpoint")
+	t.Logf("✓ Verified compose file configuration: postgres-init keeps the retained route (PGHOST: postgres)")
 }
