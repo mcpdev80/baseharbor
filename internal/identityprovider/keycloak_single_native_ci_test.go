@@ -460,7 +460,8 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	defer resp2.Body.Close()
 
 	if resp2.StatusCode != http.StatusOK {
-		t.Fatalf("login abuse recovery proof: legitimate authentication returned HTTP %d; expected 200", resp2.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp2.Body, 1<<20))
+		t.Fatalf("login abuse recovery proof: legitimate authentication returned HTTP %d; expected 200; body: %s", resp2.StatusCode, string(body))
 	}
 
 	var tokenResp struct {
