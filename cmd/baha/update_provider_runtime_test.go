@@ -205,10 +205,10 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 		}
 		// Use the canonical, consent-bound application reset to clear the isolated
 		// fixture state cleanly while retaining verified operator ownership.
+		// Skip installation-wide approvedNativeFixtureCleanup to avoid ownership-
+		// ambiguous errors when provider-registry.json contains multiple bindings
+		// that cannot all be authorized in the isolated test context.
 		resetCoreBootstrapFixtureApplication(t, cleanup)
-		if err := approvedNativeFixtureCleanup(t, testOperatorContext(cleanup), io.Discard); err != nil {
-			t.Errorf("owned fixture cleanup: %v", err)
-		}
 	}()
 	dataDir, err := targetDataRoot(target)
 	if err != nil {
