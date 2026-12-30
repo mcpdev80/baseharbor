@@ -2900,7 +2900,7 @@ jobs:
 
   candidate_connector_enrollment_docker:
     name: Candidate gate · candidate_connector_enrollment_docker
-    needs: pr_candidate_advisory
+    needs: [pr_candidate_advisory, pr_demo_pin]
     if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_connector_enrollment_docker')
     uses: ./.github/workflows/integration-docker-remote-target.yml
     with:
