@@ -291,12 +291,54 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 
 	admin := getAdminClient(t, ctx, driver)
 
-	// Step 1: Create a disposable test user in the app realm.
+	// Step 1: Create a disposable test client with direct access grants enabled.
+	testClientID := "test-abuse-client"
+	testClientSecret := "test-abuse-client-secret"
+
+	testClient := keycloakClient{
+		ClientID:                  testClientID,
+		Name:                      "Test Abuse Recovery Client",
+		Enabled:                   true,
+		Protocol:                  "openid-connect",
+		PublicClient:              false,
+		StandardFlowEnabled:       false,
+		DirectAccessGrantsEnabled: true,
+		ServiceAccountsEnabled:    false,
+		Secret:                    testClientSecret,
+	}
+
+	// Cleanup: delete the client after the test.
+	cleanupClient := func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		query := url.Values{}
+		query.Set("clientId", testClientID)
+		status, body, err := admin.do(cleanupCtx, http.MethodGet, "/admin/realms/"+url.PathEscape(realmName)+"/clients?"+query.Encode(), nil)
+		if err != nil || status != http.StatusOK {
+			return
+		}
+		var clients []keycloakClient
+		if json.Unmarshal([]byte(body), &clients) != nil || len(clients) == 0 {
+			return
+		}
+		_, _, _ = admin.do(cleanupCtx, http.MethodDelete, "/admin/realms/"+url.PathEscape(realmName)+"/clients/"+url.PathEscape(clients[0].ID), nil)
+	}
+	t.Cleanup(cleanupClient)
+
+	status, body, err := admin.do(ctx, http.MethodPost, "/admin/realms/"+url.PathEscape(realmName)+"/clients", testClient)
+	if err != nil {
+		t.Fatalf("login abuse recovery proof: failed to create test client: %v", err)
+	}
+	if status != http.StatusCreated {
+		t.Fatalf("login abuse recovery proof: client creation returned HTTP %d; expected 201: %s", status, body)
+	}
+
+	// Step 2: Create a disposable test user in the app realm.
 	testUsername := "test-abuse-recovery-user"
 	testPassword := "SecureTestPassword123!"
 
 	// Cleanup: delete the user after the test.
-	cleanup := func() {
+	cleanupUser := func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		// First find the user ID
@@ -310,7 +352,7 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		}
 		_, _, _ = admin.do(cleanupCtx, http.MethodDelete, "/admin/realms/"+url.PathEscape(realmName)+"/users/"+url.PathEscape(users[0].ID), nil)
 	}
-	t.Cleanup(cleanup)
+	t.Cleanup(cleanupUser)
 
 	user := keycloakUser{
 		Username:  testUsername,
@@ -359,7 +401,7 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	for i := 0; i < 2; i++ {
 		form := url.Values{}
 		form.Set("grant_type", "password")
-		form.Set("client_id", "admin-cli")
+		form.Set("client_id", testClientID)
 		form.Set("username", testUsername)
 		form.Set("password", "wrong-password-attempt-"+string(rune('0'+i)))
 
@@ -399,7 +441,7 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	// correct credentials and verify the issuer matches the app realm.
 	form2 := url.Values{}
 	form2.Set("grant_type", "password")
-	form2.Set("client_id", "admin-cli")
+	form2.Set("client_id", testClientID)
 	form2.Set("username", testUsername)
 	form2.Set("password", testPassword)
 
