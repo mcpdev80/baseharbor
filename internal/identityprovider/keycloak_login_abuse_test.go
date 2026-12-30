@@ -330,3 +330,109 @@ func buildAppRealm(app application.Manifest, ownership map[string]string, public
 		Attributes: realmAttributes,
 	}
 }
+
+// TestManagedRealmDriftCorrection verifies that when a BaseHarbor-owned realm
+// already exists with BruteForceProtected=false, reconcileRealmOnce reads it
+// via GET, confirms ownership, and corrects the setting via PUT to true while
+// preserving the ownership attributes. This covers the drift-correction path
+// that was previously untested: the main test starts with an empty realm map,
+// so all realms were created via POST, never read and corrected via PUT.
+func TestManagedRealmDriftCorrection(t *testing.T) {
+	ctx := t.Context()
+	const (
+		fixtureUsername = "drift-fixture-admin"
+		fixturePassword = "drift-fixture-password-not-a-real-secret"
+		fixtureToken    = "drift-fixture-admin-token"
+	)
+	installationOwnership := map[string]string{
+		"baseharbor.owner": "baseharbor", "baseharbor.scope": "installation",
+		"baseharbor.installation": "64e3d34f-ff08-4f59-9696-215857eaaf84",
+	}
+
+	// Build the desired realm with BruteForceProtected=true.
+	desiredRealm := buildCoreRealm(installationOwnership)
+
+	// Create a drifted realm state: same ownership but BruteForceProtected=false.
+	driftedRealm := desiredRealm
+	driftedRealm.BruteForceProtected = false
+
+	// Track writes and reads for verification.
+	var (
+		putWrites []keycloakRealm
+		getCalls  int
+	)
+
+	// Disposable server that serves the drifted realm on GET and records PUT.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+fixtureToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/admin/realms/"):
+			getCalls++
+			name := strings.TrimPrefix(r.URL.Path, "/admin/realms/")
+			if name != desiredRealm.Realm {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(driftedRealm)
+
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/admin/realms/"):
+			var realm keycloakRealm
+			if err := json.NewDecoder(r.Body).Decode(&realm); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			putWrites = append(putWrites, realm)
+			w.WriteHeader(http.StatusNoContent)
+
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer server.Close()
+
+	admin := &keycloakAdmin{
+		endpoint: server.URL,
+		client:   server.Client(),
+		token:    fixtureToken,
+		user:     fixtureUsername,
+		password: fixturePassword,
+	}
+
+	// Reconcile the drifted realm. This should trigger GET (read existing) →
+	// ownership check → PUT (correct BruteForceProtected to true).
+	if err := admin.reconcileRealm(ctx, desiredRealm, installationOwnership); err != nil {
+		t.Fatalf("drift correction reconciliation failed: %v", err)
+	}
+
+	// Verify that GET was called to read the existing realm.
+	if getCalls != 1 {
+		t.Errorf("GET calls = %d, want 1 (read existing drifted realm)", getCalls)
+	}
+
+	// Verify that PUT was called to correct the setting.
+	if len(putWrites) != 1 {
+		t.Fatalf("PUT writes = %d, want 1 (correct BruteForceProtected)", len(putWrites))
+	}
+
+	// Verify the correction was applied.
+	corrected := putWrites[0]
+	if !corrected.BruteForceProtected {
+		t.Error("drift correction did not set BruteForceProtected=true")
+	}
+
+	// Verify ownership attributes were preserved in the corrected realm.
+	if !keycloakRealmOwnedBy(corrected, installationOwnership) {
+		t.Error("drift correction lost ownership attributes")
+	}
+
+	// Verify the realm name matches.
+	if corrected.Realm != desiredRealm.Realm {
+		t.Errorf("corrected realm name = %q, want %q", corrected.Realm, desiredRealm.Realm)
+	}
+}
