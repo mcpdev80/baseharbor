@@ -49,15 +49,17 @@ func classificationOfDestroyRefusal(err error) string {
 }
 
 // The plan type identifies a category; its owner fields remain private.
+// This function accepts both value and pointer types in Details to handle
+// various error construction patterns from different code paths.
 func fixtureCleanupOwnerCategory(err error) string {
 	var failure *machine.Error
 	if !errors.As(err, &failure) || failure == nil {
 		return ""
 	}
 	switch failure.Details.(type) {
-	case runtimeDestroyImpact:
+	case runtimeDestroyImpact, *runtimeDestroyImpact:
 		return "installation"
-	case applicationDestructionPlan:
+	case applicationDestructionPlan, *applicationDestructionPlan:
 		return "application-deployment"
 	default:
 		return ""

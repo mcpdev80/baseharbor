@@ -60,6 +60,10 @@ def verify(base_plan, needs, *, head=None, integration=None):
             'atomic/static/mcp',
             'integration/docker/core-bootstrap',
             'integration/podman/core-bootstrap',
+            # HA data-capabilities gates are deferred in PR validation but
+            # required at release qualification; allow them to be deferred.
+            'ha/docker/data',
+            'ha/podman/data',
         }
         unknown_deferred = set(deferred) - allowed_deferred
         if unknown_deferred:

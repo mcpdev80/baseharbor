@@ -46,6 +46,10 @@ func approvedNativeFixtureCleanup(t *testing.T, ctx context.Context, out io.Writ
 	}
 	p, err := buildRuntimeDestroyImpact(ctx, plans, preserved, true)
 	if err != nil {
+		if diagnostic := nativeFixtureCleanupDiagnostic(err); diagnostic != nil {
+			t.Logf("[native-cleanup-diagnostic] caller=%s owner=%s classification=%s",
+				diagnostic.Caller, diagnostic.Owner, diagnostic.Classification)
+		}
 		return err
 	}
 	ack := &application.ProviderChangeConsent{PlanID: p.Scope.PlanID, First: true, Second: true, DeleteData: true}

@@ -625,6 +625,8 @@ jobs:
             grep -Fq '=== RUN   TestPostgresUpgradeRestoreContractChangeRecoveryInCI' "$RUNNER_TEMP/postgres-upgrade-restore.log"
             grep -Eq '^--- PASS: TestPostgresUpgradeRestoreContractChangeRecoveryInCI([[:space:]]|$)' "$RUNNER_TEMP/postgres-upgrade-restore.log"
           fi
+          # Run OpenBao 2.7.3 upgrade and HA follow-up journeys (card-0430-025).
+          follow_up_base="$follow_up_base" bash scripts/ci-openbao-follow-ups.sh
         fi
         if [ "$GATE" = observability ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"

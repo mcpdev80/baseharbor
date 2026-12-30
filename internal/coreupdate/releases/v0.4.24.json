@@ -9,9 +9,9 @@
     },
     {
       "kind": "secrets",
-      "version": "2.7.1",
-      "image": "docker.io/openbao/openbao:2.7.1",
-      "digest": "sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf"
+      "version": "2.7.3",
+      "image": "docker.io/openbao/openbao:2.7.3",
+      "digest": "sha256:b9418c63e2185157d8ee8689a8a93265d5aadad677d6320156172bd42ad3b10b"
     },
     {
       "kind": "identity",

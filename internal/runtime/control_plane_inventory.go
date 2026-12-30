@@ -128,6 +128,11 @@ func ExistingControlPlaneRuntimeInventory(stateDir, project string) (ControlPlan
 // controlPlaneComposeMatchesCanonical accepts an older renderer only when its
 // sole differences are the fixed image-user overrides removed for platforms
 // that assign arbitrary non-root UIDs. All other owner-shape drift fails closed.
+//
+// After a verified provider upgrade transaction, images legitimately carry
+// digest pins (tag@sha256:...). This function recognizes such transaction
+// artifacts by accepting digest-pinned variants of the exact expected images,
+// but only when all other Compose content matches the canonical shape exactly.
 func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 	if bytes.Equal(actual, []byte(canonical)) {
 		return true
@@ -140,6 +145,8 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 	if !ok {
 		return false
 	}
+
+	// First pass: check for legacy user overrides
 	legacyUsers := make(map[string]struct{}, len(services))
 	for _, rawService := range services {
 		service, ok := rawService.(map[string]any)
@@ -151,29 +158,95 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 			continue
 		}
 		image, _ := service["image"].(string)
-		want, supported := legacyControlPlaneUserForImage(image)
+		// Check if this is a digest-pinned variant of an expected image
+		baseImage, _ := splitImageDigest(image)
+		want, supported := legacyControlPlaneUserForImage(baseImage)
 		if !supported || fmt.Sprint(user) != want {
 			return false
 		}
 		legacyUsers[image] = struct{}{}
 		delete(service, "user")
 	}
-	if len(legacyUsers) == 0 {
+
+	// Second pass: check for digest pins and normalize them.
+	// After a verified provider upgrade transaction, images legitimately carry
+	// digest pins (tag@sha256:...). This pass recognizes such transaction
+	// artifacts and replaces them with their base images for comparison.
+	hasDigestPin := false
+	for _, rawService := range services {
+		service, ok := rawService.(map[string]any)
+		if !ok {
+			return false
+		}
+		image, exists := service["image"].(string)
+		if !exists {
+			continue
+		}
+		// Check if image is digest-pinned
+		baseImage, isDigestPinned := splitImageDigest(image)
+		if isDigestPinned {
+			hasDigestPin = true
+			// Must be a known expected image
+			_, supported := legacyControlPlaneUserForImage(baseImage)
+			if !supported {
+				return false
+			}
+			// Replace with base image for comparison with canonical
+			service["image"] = baseImage
+		}
+	}
+
+	// Strict ownership check: if we have no legacy users AND no digest pins,
+	// this is a completely foreign Compose and must be rejected.
+	// This ensures we don't accept arbitrary modifications that happen to match
+	// the expected structure.
+	if len(legacyUsers) == 0 && !hasDigestPin {
 		return false
 	}
+
+	// Compare the structure against the canonical shape.
+	// After normalization (digest pins replaced with base images, legacy users removed),
+	// the structures should match exactly. This rejects arbitrary modifications
+	// while accepting legitimate transformation artifacts.
 	var expected map[string]any
 	if yaml.Unmarshal([]byte(canonical), &expected) != nil {
 		return false
 	}
+
+	// Normalize expected: remove legacy user fields to match observed normalization
+	if expectedServices, ok := expected["services"].(map[string]any); ok {
+		for _, rawService := range expectedServices {
+			service, ok := rawService.(map[string]any)
+			if !ok {
+				continue
+			}
+			delete(service, "user")
+		}
+	}
+
 	return reflect.DeepEqual(observed, expected)
+}
+
+// splitImageDigest splits an image reference into base and digest components.
+// Returns the base image and true if a digest was present, or the original
+// image and false if no digest was present.
+func splitImageDigest(image string) (string, bool) {
+	if idx := strings.Index(image, "@sha256:"); idx >= 0 {
+		return image[:idx], true
+	}
+	return image, false
 }
 
 func legacyControlPlaneUserForImage(image string) (string, bool) {
 	switch image {
 	case "docker.io/library/postgres:18-alpine":
 		return "70:70", true
+	case "docker.io/library/postgres:18.0-alpine":
+		return "70:70", true
 	case "docker.io/library/haproxy:3.2.23-alpine":
 		return "99:99", true
+	case "docker.io/openbao/openbao:2.7.3":
+		return "100", true
 	case "docker.io/openbao/openbao:2.7.1":
 		return "100", true
 	default:

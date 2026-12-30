@@ -19,7 +19,7 @@ import (
 func verifySharedCoreDeduplicationFixture(t *testing.T, ctx context.Context, rt bhruntime.RuntimeProvider, namespace, dataDir string, core bhruntime.Files, identity identityprovider.KeycloakFiles, store application.Store, first application.Manifest, firstFiles application.RuntimeFiles) {
 	t.Helper()
 	issuer := platformopenbao.NewServiceIssuer(rt, core)
-	second := application.WithHA(application.New("shared-dedup-second", "test", true, true, false), core.HA)
+	second := application.WithHA(application.New("shared-dedup-second", "test", true, false, false), core.HA)
 	secondFiles, err := application.EnsureRuntime(ctx, issuer, store, second)
 	if err != nil {
 		t.Fatal(err)
@@ -114,8 +114,10 @@ func verifySharedCoreDeduplicationFixture(t *testing.T, ctx context.Context, rt 
 		if core.HA {
 			members = 3
 		}
-		if sql != members || valkey != members || (scopedProject != "" && scoped != 1) {
-			t.Fatalf("native data member counts SQL=%d Valkey=%d app-scoped=%d; shared expected=%d", sql, valkey, scoped, members)
+		// The upgrade acceptance fixture deliberately declares only SQL and
+		// Secrets. No shared Valkey member is expected for either consumer.
+		if sql != members || valkey != 0 || (scopedProject != "" && scoped != 1) {
+			t.Fatalf("native data member counts SQL=%d Valkey=%d app-scoped=%d; shared SQL expected=%d, Valkey expected=0", sql, valkey, scoped, members)
 		}
 	}
 	assertInventory("two-consumers", "")

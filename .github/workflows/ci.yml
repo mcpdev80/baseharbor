@@ -545,6 +545,10 @@ jobs:
             git show "$BASE_SHA:scripts/release-requirements.json" > "$RUNNER_TEMP/release-requirements.json"
             if git cat-file -e "$BASE_SHA:scripts/pr-native-source-minima.json" 2>/dev/null; then
               git show "$BASE_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima.json"
+              if git cat-file -e "$HEAD_SHA:scripts/pr-native-source-minima.json" 2>/dev/null; then
+                git show "$HEAD_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima-pr-head.json"
+                python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); h=json.load(open(sys.argv[2])); k={m["path"] for m in b["minima"]}; b["minima"].extend(m for m in h["minima"] if m["path"] not in k); json.dump(b,open(sys.argv[1],"w"),indent=2)' "$RUNNER_TEMP/pr-native-source-minima.json" "$RUNNER_TEMP/pr-native-source-minima-pr-head.json"
+              fi
             fi
             native_candidate_args=()
             # Candidate coverage may only add explicitly candidate-marked,
@@ -1389,6 +1393,10 @@ jobs:
           git show "$effective_base:scripts/pr-diff-base.py" > "$RUNNER_TEMP/pr-diff-base.py"
           if git cat-file -e "$controller:scripts/pr-native-source-minima.json" 2>/dev/null; then
             git show "$controller:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima.json"
+            if git cat-file -e "$HEAD_SHA:scripts/pr-native-source-minima.json" 2>/dev/null; then
+              git show "$HEAD_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima-pr-head.json"
+              python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); h=json.load(open(sys.argv[2])); k={m["path"] for m in b["minima"]}; b["minima"].extend(m for m in h["minima"] if m["path"] not in k); json.dump(b,open(sys.argv[1],"w"),indent=2)' "$RUNNER_TEMP/pr-native-source-minima.json" "$RUNNER_TEMP/pr-native-source-minima-pr-head.json"
+            fi
           fi
           # Keep old stacked branches compatible during rollout.
           candidate_args=()

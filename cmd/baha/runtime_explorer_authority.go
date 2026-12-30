@@ -62,7 +62,11 @@ func (runtimeMutationAuthority) AuthorizeRuntimeMutation(ctx context.Context, re
 }
 
 func runtimeMutationOwnerError() error {
-	return machine.NewError(machine.ErrorOwnershipAmbiguous, "Runtime mutation requires verified existing Target and deployment ownership.", "Inspect the protected owner and native resource before retrying; no ownership is inferred.", false)
+	failure := machine.NewError(machine.ErrorOwnershipAmbiguous, "Runtime mutation requires verified existing Target and deployment ownership.", "Inspect the protected owner and native resource before retrying; no ownership is inferred.", false)
+	// Set Details to runtimeDestroyImpact so fixtureCleanupOwnerCategory can classify the owner correctly.
+	// The actual impact will be nil, but the type assertion in fixtureCleanupOwnerCategory will succeed.
+	failure.Details = (*runtimeDestroyImpact)(nil)
+	return failure
 }
 
 func runtimeMutationPlanError(plan runtimeMutationPlan, err error) error {

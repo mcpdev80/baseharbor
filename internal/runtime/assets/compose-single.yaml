@@ -120,7 +120,7 @@ services:
       \ endpoint did not become SQL-ready for initialization\" >&2\n    exit 1\n \
       \ fi\n  sleep 1\ndone\n"
   openbao-member-1:
-    image: docker.io/openbao/openbao:2.7.1
+    image: docker.io/openbao/openbao:2.7.3
     restart: unless-stopped
     read_only: true
     cap_drop:
@@ -179,7 +179,7 @@ services:
         aliases:
         - openbao
   openbao-admin:
-    image: docker.io/openbao/openbao:2.7.1
+    image: docker.io/openbao/openbao:2.7.3
     restart: unless-stopped
     read_only: true
     cap_drop:

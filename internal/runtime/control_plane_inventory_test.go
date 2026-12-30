@@ -144,3 +144,32 @@ func TestControlPlaneInventoryRejectsLinkedOrForeignRecoveryOwners(t *testing.T)
 		})
 	}
 }
+
+func TestControlPlaneComposeMatchesCanonicalAcceptsDigestPins(t *testing.T) {
+	// Realistic post-upgrade Compose with digest-pinned images
+	canonical := `services:
+  postgres:
+    image: docker.io/library/postgres:18-alpine
+    user: "70:70"
+    environment:
+      POSTGRES_DB: test
+  haproxy:
+    image: docker.io/library/haproxy:3.2.23-alpine
+    user: "99:99"
+`
+
+	// Post-upgrade state: images carry digest pins, legacy users removed
+	actual := `services:
+  postgres:
+    image: docker.io/library/postgres:18-alpine@sha256:abc123def456
+    environment:
+      POSTGRES_DB: test
+  haproxy:
+    image: docker.io/library/haproxy:3.2.23-alpine@sha256:789xyz000111
+`
+
+	result := controlPlaneComposeMatchesCanonical([]byte(actual), canonical)
+	if !result {
+		t.Fatal("controlPlaneComposeMatchesCanonical rejected valid post-upgrade state with digest pins")
+	}
+}
