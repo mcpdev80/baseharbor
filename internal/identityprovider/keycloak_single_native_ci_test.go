@@ -335,6 +335,9 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 		t.Fatalf("login abuse recovery proof: user creation returned HTTP %d; expected 201: %s", status, body)
 	}
 
+	// Brief pause to ensure Keycloak has processed the user creation.
+	time.Sleep(2 * time.Second)
+
 	// Step 2: Verify the app realm exists and has BruteForceProtected=true.
 	status, body, err = admin.do(ctx, http.MethodGet, "/admin/realms/"+url.PathEscape(realmName), nil)
 	if err != nil || status != http.StatusOK {
