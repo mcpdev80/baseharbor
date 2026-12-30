@@ -19,7 +19,7 @@ import (
 func verifySharedCoreDeduplicationFixture(t *testing.T, ctx context.Context, rt bhruntime.RuntimeProvider, namespace, dataDir string, core bhruntime.Files, identity identityprovider.KeycloakFiles, store application.Store, first application.Manifest, firstFiles application.RuntimeFiles) {
 	t.Helper()
 	issuer := platformopenbao.NewServiceIssuer(rt, core)
-	second := application.WithHA(application.New("shared-dedup-second", "test", true, true, false), core.HA)
+	second := application.WithHA(application.New("shared-dedup-second", "test", true, false, false), core.HA)
 	secondFiles, err := application.EnsureRuntime(ctx, issuer, store, second)
 	if err != nil {
 		t.Fatal(err)
