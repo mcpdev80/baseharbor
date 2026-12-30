@@ -475,12 +475,14 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	if err := json.Unmarshal([]byte(body), &userToUnlock); err != nil {
 		t.Fatalf("login abuse recovery proof: failed to decode user for unlock: %v", err)
 	}
+	t.Logf("login abuse recovery proof: user %q enabled=%v after burst", testUsername, userToUnlock.Enabled)
 	if !userToUnlock.Enabled {
 		userToUnlock.Enabled = true
 		status, body, err = admin.do(ctx, http.MethodPut, userPath, userToUnlock)
 		if err != nil || status != http.StatusNoContent {
 			t.Fatalf("login abuse recovery proof: failed to re-enable user: status=%d err=%v body=%s", status, err, body)
 		}
+		t.Logf("login abuse recovery proof: user %q re-enabled after unlock", testUsername)
 	}
 
 	// Step 5: Legitimate authentication after the burst recovers. Use the
