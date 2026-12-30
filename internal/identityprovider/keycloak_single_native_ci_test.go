@@ -542,7 +542,8 @@ func assertKeycloakLoginAbuseRecoverySequence(t *testing.T, ctx context.Context,
 	for len(payload)%4 != 0 {
 		payload += "="
 	}
-	decoded, err := base64.URLEncoding.DecodeString(payload)
+	var decoded []byte
+	decoded, err = base64.URLEncoding.DecodeString(payload)
 	if err != nil {
 		t.Fatalf("login abuse recovery proof: failed to decode token payload: %v", err)
 	}
