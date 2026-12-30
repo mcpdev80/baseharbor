@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -158,10 +159,12 @@ func TestAppLocalValkeyNativeTLSEndToEnd(t *testing.T) {
 	if !strings.Contains(out, "NOAUTH") {
 		t.Fatalf("foreign Valkey credential was not rejected with NOAUTH: out=%q", out)
 	}
-	if _, err := compose.ExecProject(ctx, project, files.Compose, files.Env, valkeyService, "sh", "-ec",
-		"valkey-cli -h localhost -p 6379 ping"); err == nil {
-		t.Fatal("plaintext Valkey connection was unexpectedly accepted")
+	// Negative test: plaintext connection must be rejected by connection close.
+	// This proves the stable host binding does not accept unencrypted RESP commands.
+	if err := verifyPlaintextRejection(ctx, files, kvInstance); err != nil {
+		t.Fatalf("plaintext Valkey connection was not cleanly rejected: %v", err)
 	}
+	t.Logf("verified plaintext rejection via stable host binding (connection close)")
 
 	if err := RotateValkeyCredential(ctx, compose, serviceissuer.New(t), m, files, kvInstance); err != nil {
 		t.Fatalf("rotate Valkey credential: %v", err)
@@ -249,6 +252,80 @@ func TestAppLocalValkeyNativeTLSEndToEnd(t *testing.T) {
 
 func execValkeyProjectCLI(ctx context.Context, compose bhruntime.RuntimeProvider, project string, files RuntimeFiles, service, script string) (string, error) {
 	return compose.ExecProject(ctx, project, files.Compose, files.Env, service, "sh", "-c", script)
+}
+
+// verifyPlaintextRejection proves that a plaintext (non-TLS) connection to the
+// stable Valkey host binding is rejected by connection close. It verifies:
+//   - TCP connection to the host port succeeds (endpoint reachable)
+//   - A valid unencrypted RESP PING is sent
+//   - The server closes the connection without sending a RESP response
+//
+// Dial/setup errors, timeouts, and RESP error responses are treated as test
+// failures, not rejections.
+func verifyPlaintextRejection(ctx context.Context, files RuntimeFiles, instance string) error {
+	values, err := readRuntimeEnv(files.Env)
+	if err != nil {
+		return fmt.Errorf("read runtime env: %w", err)
+	}
+	port, err := requireRuntimeValue(values, valkeyRuntimeKey(instance, "HOST_PORT"))
+	if err != nil {
+		return fmt.Errorf("get host port: %w", err)
+	}
+
+	// Connect via plain TCP (no TLS) to the stable host binding.
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(loopbackHost, port))
+	if err != nil {
+		return fmt.Errorf("plaintext TCP dial to Valkey host binding failed (endpoint unreachable): %w", err)
+	}
+	defer conn.Close()
+
+	// Set a deadline so we don't hang forever if the server doesn't respond.
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+	}
+
+	// Send a valid unencrypted RESP PING command:
+	// *1\r\n$4\r\nPING\r\n
+	pingCmd := "*1\r\n$4\r\nPING\r\n"
+	if _, err := conn.Write([]byte(pingCmd)); err != nil {
+		return fmt.Errorf("failed to send plaintext RESP PING (setup error): %w", err)
+	}
+
+	// Read the response. The server should close the connection without
+	// sending a RESP response. Any RESP data or specific error patterns
+	// indicate the server accepted or responded to the plaintext request.
+	reader := bufio.NewReader(conn)
+	buf := make([]byte, 1)
+	_, readErr := reader.Read(buf)
+
+	// Check if we got any response data before connection close.
+	if readErr == nil {
+		// Server sent data - this is a RESP response or partial response.
+		// Try to read more to see if it's a complete RESP message.
+		peekBuf, _ := reader.Peek(128)
+		if len(peekBuf) > 0 {
+			return fmt.Errorf("plaintext RESP PING received response data (not rejected by connection close): %q", string(peekBuf))
+		}
+		// Single byte read succeeded but no more data - still unexpected.
+		return fmt.Errorf("plaintext RESP PING received 1 byte before close (not a clean connection rejection)")
+	}
+
+	// Check the error type. Connection close (EOF) is the expected rejection.
+	if errors.Is(readErr, io.EOF) || errors.Is(readErr, net.ErrClosed) {
+		// Expected: server closed connection without RESP response.
+		return nil
+	}
+
+	// Timeout or other network error - treat as test failure.
+	if os.IsTimeout(readErr) || errors.Is(readErr, context.DeadlineExceeded) {
+		return fmt.Errorf("plaintext RESP PING timed out (test failure, not a clean rejection): %w", readErr)
+	}
+
+	// Other errors (connection reset, etc.) - need investigation.
+	return fmt.Errorf("plaintext RESP PING unexpected error (not a clean connection close): %w", readErr)
 }
 
 func readRuntimeValues(t *testing.T, path string) map[string]string {
