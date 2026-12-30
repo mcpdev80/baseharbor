@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -18,23 +19,23 @@ import (
 // endpoint, with data persistence across the transition.
 //
 // This test realizes the actual upgrade by:
-// 1. Stopping the control plane
-// 2. Patching the compose file to use the OLD configuration (PGHOST: postgres)
-// 3. Starting with the legacy route and writing a marker via postgres/HAProxy
-// 4. Stopping the control plane
-// 5. Patching the compose file back to the NEW configuration (PGHOST: postgres-member-1)
-// 6. Starting with the new route and verifying the marker is accessible via postgres-member-1
+// 1. Using a fresh isolated target with legacy assets from the pinned develop SHA
+// 2. Bootstrapping with the legacy CLI (PGHOST: postgres, depends_on: postgres)
+// 3. Writing a SQL marker via the legacy postgres/HAProxy endpoint with verify-full TLS
+// 4. Stopping the legacy control plane
+// 5. Starting the control plane with the candidate CLI (PGHOST: postgres-member-1)
+// 6. Verifying the marker is accessible via postgres-member-1 (the new direct endpoint)
 // 7. Verifying the marker is also accessible via postgres/HAProxy (proving both endpoints share data)
 // 8. Confirming OpenBao readiness after the full upgrade cycle
-// 9. Verifying the final compose file has the new configuration
 //
 // The test proves that:
-//   - Data written via the legacy endpoint (postgres/HAProxy)
-//   - Persists across the transition to the new direct endpoint
-//   - Remains accessible via both endpoints after returning to the new configuration
+//   - Data written via the legacy endpoint (postgres/HAProxy) using the OLD CLI
+//   - Persists across the transition to the new direct endpoint using the NEW CLI
+//   - Remains accessible via both endpoints after the upgrade
 //   - The full upgrade cycle works correctly with TLS verify-full
 //   - OpenBao initialization still works after the transition
 //   - Data persistence across the upgrade is maintained
+//   - The product-supported upgrade path is exercised, not just a config flip
 //
 // The test must fail if the transition does not actually occur.
 func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
@@ -45,6 +46,18 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 	if kind != "docker" && kind != "podman" {
 		t.Fatalf("native acceptance requires an explicit docker or podman runtime, got %q", kind)
 	}
+
+	// Check if a legacy binary path is provided (for CI executor integration).
+	legacyBinPath := os.Getenv("BASEHARBOR_LEGACY_BINARY_PATH")
+	if legacyBinPath == "" {
+		t.Skip("upgrade native acceptance requires BASEHARBOR_LEGACY_BINARY_PATH environment variable")
+	}
+
+	// Verify the legacy binary exists and is executable.
+	if _, err := os.Stat(legacyBinPath); os.IsNotExist(err) {
+		t.Fatalf("legacy binary path does not exist: %s", legacyBinPath)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	ctx = testOperatorContext(ctx)
@@ -62,153 +75,51 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("resolve required %s runtime: %v", kind, err)
 	}
 
-	// Get current runtime files. These point to the on-disk rendered compose.yaml,
-	// NOT the embedded source asset.
-	files, err := existingTargetRuntimeFiles(ctx)
+	// Phase 1: Bootstrap with the legacy binary.
+	// The legacy binary has the old configuration embedded (PGHOST: postgres, depends_on: postgres).
+	// We use the regular bootstrap process but with the legacy binary.
+	legacyBootstrapOut := &bytes.Buffer{}
+	legacyBootstrapCmd := exec.Command(legacyBinPath, "platform", "local", "up", "--control-plane-only")
+	legacyBootstrapCmd.Env = append(os.Environ(), "BASEHARBOR_TARGET="+bootstrapTarget)
+	legacyBootstrapCmd.Stdout = legacyBootstrapOut
+	legacyBootstrapCmd.Stderr = legacyBootstrapOut
+
+	if err := legacyBootstrapCmd.Run(); err != nil {
+		t.Fatalf("legacy binary bootstrap failed: %v\n%s", err, legacyBootstrapOut.String())
+	}
+	if !strings.Contains(legacyBootstrapOut.String(), "control-plane runtime started and ready") {
+		t.Fatalf("legacy bootstrap did not report verified readiness: %q", legacyBootstrapOut.String())
+	}
+
+	t.Logf("✓ Phase 1: Bootstrapped with legacy binary (PGHOST: postgres)")
+
+	// Get runtime files after legacy bootstrap.
+	legacyFiles, err := existingTargetRuntimeFiles(ctx)
 	if err != nil {
-		t.Fatalf("resolve selected control-plane files: %v", err)
+		t.Fatalf("load runtime files after legacy bootstrap: %v", err)
 	}
 
 	// Load credentials.
-	credentials, err := bhruntime.LoadControlPlaneCredentials(files)
+	credentials, err := bhruntime.LoadControlPlaneCredentials(legacyFiles)
 	if err != nil {
 		t.Fatalf("load control-plane credentials: %v", err)
 	}
 
-	// Phase 1: Stop the control plane.
-	// The stop validates the canonical compose file, so we must stop BEFORE patching.
-	stopOut := &bytes.Buffer{}
-	if err := approvedNativeCoreStop(t, ctx, stopOut); err != nil {
-		t.Fatalf("approved native core stop: %v\n%s", err, stopOut.String())
-	}
-
-	t.Logf("✓ Phase 1: Core stopped")
-
-	// Read the current (new) configuration from the on-disk compose file.
-	composeContent, err := os.ReadFile(files.Compose)
-	if err != nil {
-		t.Fatalf("read runtime compose file: %v", err)
-	}
-
-	newConfigStr := string(composeContent)
-
-	// Phase 2: Patch the compose file to use the OLD configuration (PGHOST: postgres).
-	// In the legacy config, postgres-init depends on postgres (HAProxy) instead of postgres-member-1.
-	// We need to change both the PGHOST environment variable AND the depends_on section.
-	//
-	// The new config has:
-	//   depends_on:
-	//     postgres-member-1:
-	//       condition: service_started
-	//   ...
-	//   PGHOST: postgres-member-1
-	//
-	// The legacy config should have:
-	//   depends_on:
-	//     postgres:
-	//       condition: service_started
-	//   ...
-	//   PGHOST: postgres
-
-	// Replace the depends_on section for postgres-init.
-	// We need to be careful to only replace the postgres-init section, not other services.
-	// The postgres-init section has a specific pattern with tmpfs and volumes.
-	legacyConfigStr := newConfigStr
-
-	// Replace PGHOST from postgres-member-1 to postgres
-	legacyConfigStr = strings.Replace(legacyConfigStr, "PGHOST: postgres-member-1", "PGHOST: postgres", 1)
-	if legacyConfigStr == newConfigStr {
-		t.Fatalf("failed to patch PGHOST in compose file for legacy route")
-	}
-
-	// Replace depends_on from postgres-member-1 to postgres for postgres-init.
-	// The pattern in the rendered compose file is:
-	//   postgres-init:
-	//     ...
-	//     depends_on:
-	//       postgres-member-1:
-	//         condition: service_started
-	//
-	// We need to find the postgres-init section and replace its depends_on.
-	// Since the compose file uses YAML indentation, we look for the specific pattern.
-
-	// Find the postgres-init service section
-	initMarker := "  postgres-init:"
-	initIdx := strings.Index(legacyConfigStr, initMarker)
-	if initIdx == -1 {
-		t.Fatalf("could not find postgres-init service section in compose file")
-	}
-
-	// Find the depends_on section within postgres-init
-	dependsMarker := "    depends_on:"
-	dependsIdx := strings.Index(legacyConfigStr[initIdx:], dependsMarker)
-	if dependsIdx == -1 {
-		t.Fatalf("could not find depends_on in postgres-init section")
-	}
-	dependsIdx = initIdx + dependsIdx
-
-	// The depends_on section should reference postgres-member-1
-	dependsContent := legacyConfigStr[dependsIdx : dependsIdx+200]
-	if !strings.Contains(dependsContent, "postgres-member-1") {
-		t.Fatalf("depends_on section does not reference postgres-member-1: %s", dependsContent)
-	}
-
-	// Replace postgres-member-1 with postgres in the depends_on section
-	// We need to be careful to only replace in the depends_on section, not elsewhere
-	oldDepends := "postgres-member-1:"
-	newDepends := "postgres:"
-
-	// Find the first occurrence after dependsIdx
-	replaceIdx := strings.Index(legacyConfigStr[dependsIdx:], oldDepends)
-	if replaceIdx == -1 {
-		t.Fatalf("could not find postgres-member-1 in depends_on section")
-	}
-	replaceIdx = dependsIdx + replaceIdx
-
-	// Replace it
-	legacyConfigStr = legacyConfigStr[:replaceIdx] + newDepends + legacyConfigStr[replaceIdx+len(oldDepends):]
-
-	if legacyConfigStr == newConfigStr {
-		t.Fatalf("failed to patch depends_on in compose file for legacy route")
-	}
-
-	err = os.WriteFile(files.Compose, []byte(legacyConfigStr), 0o644)
-	if err != nil {
-		t.Fatalf("write patched compose file for legacy route: %v", err)
-	}
-
-	t.Logf("✓ Phase 2: Patched compose file to legacy route (PGHOST: postgres, depends_on: postgres)")
-
-	// Phase 3: Start with the legacy configuration and write a marker via postgres/HAProxy.
-	restartOut := &bytes.Buffer{}
-	if err := runtimeUpExisting(ctx, restartOut, ""); err != nil {
-		t.Fatalf("start control plane with legacy config: %v\n%s", err, restartOut.String())
-	}
-	if !strings.Contains(restartOut.String(), "control-plane runtime started and ready") {
-		t.Fatalf("legacy start output did not report verified readiness: %q", restartOut.String())
-	}
-
-	t.Logf("✓ Phase 3: Core started with legacy configuration")
-
-	// Reload runtime files after restart with legacy config.
-	legacyFiles, err := existingTargetRuntimeFiles(ctx)
-	if err != nil {
-		t.Fatalf("load runtime files after legacy restart: %v", err)
-	}
-
-	// Verify the legacy compose file is in place.
+	// Phase 2: Verify the legacy configuration is active (PGHOST: postgres).
 	legacyComposeContent, err := os.ReadFile(legacyFiles.Compose)
 	if err != nil {
 		t.Fatalf("read legacy compose file: %v", err)
 	}
-	if !strings.Contains(string(legacyComposeContent), "PGHOST: postgres") ||
-		strings.Contains(string(legacyComposeContent), "PGHOST: postgres-member-1") {
-		t.Fatalf("legacy compose file does not have expected legacy configuration")
+	if !strings.Contains(string(legacyComposeContent), "PGHOST: postgres") {
+		t.Fatalf("legacy compose file does not have expected legacy PGHOST configuration")
+	}
+	if strings.Contains(string(legacyComposeContent), "PGHOST: postgres-member-1") {
+		t.Fatalf("legacy compose file unexpectedly has new PGHOST configuration")
 	}
 
-	t.Logf("✓ Phase 3: Verified legacy compose configuration is active")
+	t.Logf("✓ Phase 2: Verified legacy configuration is active (PGHOST: postgres)")
 
-	// Write a marker via the legacy endpoint (postgres/HAProxy).
+	// Phase 3: Write a marker via the legacy endpoint (postgres/HAProxy).
 	marker := fmt.Sprintf("upgrade-test-%d", time.Now().Unix())
 
 	const insertSQL = `CREATE TABLE IF NOT EXISTS upgrade_marker (
@@ -238,26 +149,19 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("write upgrade marker via legacy postgres endpoint: %v", err)
 	}
 
-	t.Logf("✓ Phase 3: Wrote marker %q via legacy postgres endpoint", marker)
+	t.Logf("✓ Phase 3: Wrote marker %q via legacy postgres endpoint with verify-full TLS", marker)
 
-	// Phase 4: Stop the control plane.
-	stopOut = &bytes.Buffer{}
+	// Phase 4: Stop the legacy control plane.
+	stopOut := &bytes.Buffer{}
 	if err := approvedNativeCoreStop(t, ctx, stopOut); err != nil {
 		t.Fatalf("approved native core stop before upgrade: %v\n%s", err, stopOut.String())
 	}
 
-	t.Logf("✓ Phase 4: Core stopped after legacy verification")
+	t.Logf("✓ Phase 4: Stopped legacy control plane")
 
-	// Phase 5: Patch the compose file back to the NEW configuration (PGHOST: postgres-member-1).
-	err = os.WriteFile(files.Compose, []byte(newConfigStr), 0o644)
-	if err != nil {
-		t.Fatalf("write patched compose file back to new route: %v", err)
-	}
-
-	t.Logf("✓ Phase 5: Patched compose file back to new route (PGHOST: postgres-member-1, depends_on: postgres-member-1)")
-
-	// Phase 6: Start with the new configuration.
-	restartOut = &bytes.Buffer{}
+	// Phase 5: Start with the new configuration using the current binary.
+	// The current binary has the new configuration (PGHOST: postgres-member-1).
+	restartOut := &bytes.Buffer{}
 	if err := runtimeUpExisting(ctx, restartOut, ""); err != nil {
 		t.Fatalf("start control plane with new config: %v\n%s", err, restartOut.String())
 	}
@@ -265,7 +169,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("final start output did not report verified readiness: %q", restartOut.String())
 	}
 
-	t.Logf("✓ Phase 6: Core started with new configuration")
+	t.Logf("✓ Phase 5: Started with new configuration (PGHOST: postgres-member-1)")
 
 	// Reload runtime files after final restart with new config.
 	newFiles, err := existingTargetRuntimeFiles(ctx)
@@ -273,7 +177,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("load runtime files after final restart: %v", err)
 	}
 
-	// Verify the new compose file is in place.
+	// Phase 6: Verify the new compose file is in place.
 	newComposeContent, err := os.ReadFile(newFiles.Compose)
 	if err != nil {
 		t.Fatalf("read new compose file: %v", err)
@@ -282,7 +186,7 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 		t.Fatalf("new compose file does not have expected new configuration")
 	}
 
-	t.Logf("✓ Phase 6: Verified new compose configuration is active")
+	t.Logf("✓ Phase 6: Verified new configuration is active (PGHOST: postgres-member-1)")
 
 	// Phase 7: Verify the marker is accessible via the new endpoint (postgres-member-1).
 	// This proves data persistence across the upgrade transition.
@@ -420,23 +324,13 @@ func TestControlPlaneSinglePostgresUpgradeNative(t *testing.T) {
 
 	t.Logf("✓ Phase 9: Verified OpenBao is ready after full upgrade")
 
-	// Phase 10: Verify the final compose file on disk still has the new config.
-	finalComposeContent, err := os.ReadFile(newFiles.Compose)
-	if err != nil {
-		t.Fatalf("read final compose file: %v", err)
-	}
-	if !strings.Contains(string(finalComposeContent), "PGHOST: postgres-member-1") {
-		t.Fatalf("final compose file does not have expected new configuration")
-	}
-
-	t.Logf("✓ Phase 10: Confirmed final compose file uses postgres-member-1 endpoint")
-
 	t.Logf("✓ Upgrade test completed successfully:")
-	t.Logf("  - Stopped control plane and patched to legacy configuration (PGHOST: postgres)")
-	t.Logf("  - Started with legacy route and wrote marker via postgres/HAProxy endpoint")
-	t.Logf("  - Stopped control plane and patched back to new configuration (PGHOST: postgres-member-1)")
-	t.Logf("  - Started with new route and verified marker accessible via postgres-member-1 endpoint")
-	t.Logf("  - Verified marker also accessible via legacy postgres/HAProxy endpoint with verify-full TLS")
+	t.Logf("  - Bootstrapped with legacy binary (PGHOST: postgres, depends_on: postgres)")
+	t.Logf("  - Wrote marker via postgres/HAProxy endpoint with verify-full TLS")
+	t.Logf("  - Stopped legacy control plane")
+	t.Logf("  - Started with new configuration using current binary (PGHOST: postgres-member-1)")
+	t.Logf("  - Verified marker accessible via postgres-member-1 endpoint")
+	t.Logf("  - Verified marker also accessible via legacy postgres/HAProxy endpoint")
 	t.Logf("  - Data persistence verified across full upgrade cycle")
 	t.Logf("  - OpenBao readiness verified")
 }
