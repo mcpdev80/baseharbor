@@ -213,4 +213,9 @@ func TestManagedLokiIngestsRealComposeWorkloadLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertActualLokiConsumerLine(t, ctx, m, "baseharbor-loki-acceptance")
+	files, err := logs.ExistingProviderFiles(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLokiMemberAccessDenied(t, ctx, compose, placement, files, "loki")
 }

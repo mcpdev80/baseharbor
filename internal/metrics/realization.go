@@ -16,6 +16,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	"github.com/mcpdev80/baseharbor/internal/providertopology"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 )
 
@@ -116,10 +117,46 @@ func (r *runtimePrometheusRealization) Apply(ctx context.Context) (PrometheusIns
 		}
 		return PrometheusInstance{}, fmt.Errorf("wait for Prometheus readiness: %w", err)
 	}
-	if err := reloadConfig(reconcileCtx, instance.HTTPClient, instance.Endpoint); err != nil {
+	if err := reloadPrometheusMembers(reconcileCtx, r.runtime, placement.Project, files); err != nil {
 		return PrometheusInstance{}, fmt.Errorf("reload Prometheus configuration: %w", err)
 	}
+	if err := waitReady(reconcileCtx, instance.HTTPClient, instance.Endpoint); err != nil {
+		return PrometheusInstance{}, fmt.Errorf("wait for Prometheus after configuration reload: %w", err)
+	}
 	return instance, nil
+}
+
+// Prometheus accepts SIGHUP as its internal configuration reload signal.
+// Validate every member first; a malformed configuration must not cause a
+// partially reloaded HA provider. This uses the runtime control plane, not any
+// consumer-visible network endpoint or credential.
+type prometheusReloadExecutor interface {
+	ExecProject(context.Context, string, string, string, string, ...string) (string, error)
+}
+
+func reloadPrometheusMembers(ctx context.Context, runtime Runtime, project string, files ProviderFiles) error {
+	executor, ok := runtime.(prometheusReloadExecutor)
+	if !ok {
+		return errors.New("Prometheus runtime does not support internal member reload")
+	}
+	members, err := providertopology.ResolveMembers(files.Compose, "prometheus", 2)
+	if err != nil {
+		return err
+	}
+	names := providertopology.Names("prometheus", members)
+	for _, name := range names {
+		if _, err := executor.ExecProject(ctx, project, files.Compose, files.Env, name,
+			"/bin/promtool", "check", "config", "/etc/prometheus/prometheus.yml"); err != nil {
+			return fmt.Errorf("validate Prometheus member %s configuration: %w", name, err)
+		}
+	}
+	for _, name := range names {
+		if _, err := executor.ExecProject(ctx, project, files.Compose, files.Env, name,
+			"/bin/sh", "-ec", "kill -HUP 1"); err != nil {
+			return fmt.Errorf("signal Prometheus member %s reload: %w", name, err)
+		}
+	}
+	return nil
 }
 
 func (r *runtimePrometheusRealization) Existing(context.Context) (PrometheusInstance, error) {

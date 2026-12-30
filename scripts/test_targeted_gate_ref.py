@@ -351,6 +351,24 @@ class WorkflowWiring(unittest.TestCase):
             (root / 'scripts/ci-local-oci-registry.sh').write_text(
                 'if [ "$#" -ne 3 ] || [ "$1" != publish ] || [ "$2" != localhost/baseharbor-runtime:pre-release ] || [ "$3" != localhost:5000/baseharbor-runtime:pre-release ]; then exit 9; fi\n'
                 'printf "%s\\n" "$*" >> "$RUNNER_TEMP/registry-publish"\n')
+            (root / 'scripts/ci-observability-prometheus-follow-up.sh').write_text(
+                '#!/usr/bin/env bash\n'
+                'set -euo pipefail\n'
+                'run_test() {\n'
+                '  local test_name="$1" timeout="$2" log_name="$3" opt_in_env="${4:-}"\n'
+                '  local log="$RUNNER_TEMP/$log_name"\n'
+                '  if [ -n "$opt_in_env" ]; then\n'
+                '    env "$opt_in_env" go test "${LINKER_ARGS[@]}" -p 1 ./internal/metrics -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log"\n'
+                '  else\n'
+                '    go test "${LINKER_ARGS[@]}" -p 1 ./internal/metrics -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log"\n'
+                '  fi\n'
+                '  grep -Fxq "=== RUN   ${test_name}" "$log"\n'
+                '  grep -Eq "^--- PASS: ${test_name}([[:space:]]|$)" "$log"\n'
+                '}\n'
+                'LINKER_ARGS=("$@")\n'
+                'run_test TestPrometheusHARuntimeFailoverAcceptanceInCI 12m prometheus-ha-failover.log BASEHARBOR_PROMETHEUS_HA_ACCEPTANCE=1\n'
+                'run_test TestManagedPrometheusScrapesTwoIsolatedApplications 10m prometheus-two-apps.log BASEHARBOR_METRICS_INTEGRATION=1\n'
+                'run_test TestPersesPrometheusDatasourceRuntimeProxyQueryTLS 5m perses-prometheus-query-tls.log\n')
             bindir = root / 'bin'
             bindir.mkdir()
             git = bindir / 'git'
@@ -362,27 +380,113 @@ class WorkflowWiring(unittest.TestCase):
                            '  *) exit 2;;\nesac\n')
             git.chmod(0o755)
             go = bindir / 'go'
+            # The go fixture emits output based on the actual test name passed via -run
+            # and the simulated outcome (FAKE_RESULT). Topology acceptance requires
+            # BASEHARBOR_PROVIDER_TOPOLOGY_ACCEPTANCE=1 which the gate script sets.
             go.write_text('#!/bin/sh\nprintf "%s %s %s %s\\n" "$BASEHARBOR_OBSERVABILITY_ACCEPTANCE" "$BASEHARBOR_PROVIDER_POSTGRESQL_SCOPE" "$BASEHARBOR_PROVIDER_VALKEY_SCOPE" "$BASEHARBOR_TEST_RUNTIME" > "$RUNNER_TEMP/test-env"\n'
-                          'if [ "$BASEHARBOR_OTLP_INTEGRATION" = "1" ]; then\n'
-                          '  case "$FAKE_RESULT" in\n'
-                          '    pass) printf "=== RUN   TestManagedCollectorRealOTLPExport\\n--- PASS: TestManagedCollectorRealOTLPExport (1s)\\n";;\n'
-                          '    *) exit 1;;\n'
-                          '  esac\n'
-                          'elif [ "$BASEHARBOR_OTEL_HA_ACCEPTANCE" = "1" ]; then\n'
-                          '  case "$FAKE_RESULT" in\n'
-                          '    pass) printf "=== RUN   TestOTelHARuntimeFailoverAcceptanceInCI\\n--- PASS: TestOTelHARuntimeFailoverAcceptanceInCI (1s)\\n";;\n'
-                          '    *) exit 1;;\n'
-                          '  esac\n'
-                          'else\n'
-                          '  case "$FAKE_RESULT" in\n'
-                          '    pass) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 4 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
-                          '    zero) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 0 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
-                          '    missing) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
-                          '    skip) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n--- SKIP: TestObservabilityFullStackAcceptanceInCI (0s)\\n";;\n'
-                          '    empty) printf "testing: warning: no tests to run\\n";;\n'
-                          '    fail) exit 1;;\n'
-                          '  esac\n'
-                          'fi\n')
+                          '# Extract test name from -run argument\n'
+                          'test_name=""\n'
+                          'prev=""\n'
+                          'for arg in "$@"; do\n'
+                          '  if [ "$prev" = "-run" ]; then\n'
+                          '    test_name=$(echo "$arg" | sed "s/^\\^//;s/\\$//;s/\\\\$//")\n'
+                          '    break\n'
+                          '  fi\n'
+                          '  prev="$arg"\n'
+                          'done\n'
+                          '# Simulate output per test and outcome\n'
+                          'case "$test_name" in\n'
+                          '  TestObservabilityFullStackAcceptanceInCI)\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 4 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
+                          '      zero) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 0 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
+                          '      missing) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
+                          '      skip) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n--- SKIP: TestObservabilityFullStackAcceptanceInCI (0s)\\n";;\n'
+                          '      empty) printf "testing: warning: no tests to run\\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
+                          '  TestPrometheusTLSAccessBoundary)\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass|zero|missing|skip) printf "=== RUN   TestPrometheusTLSAccessBoundary\\n--- PASS: TestPrometheusTLSAccessBoundary (8s)\\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
+                          '  TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate)\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass|zero|missing|skip) printf "=== RUN   TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate\\n--- PASS: TestPrometheusTLSAccessBoundaryRejectsMissingClientCertificate (5s)\\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
+                          '  TestPrometheusTLSAccessBoundaryAdminRequest)\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass|zero|missing|skip) printf "=== RUN   TestPrometheusTLSAccessBoundaryAdminRequest\\n--- PASS: TestPrometheusTLSAccessBoundaryAdminRequest (6s)\\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
+                          '  TestPrometheusDefaultTopologyRuntimeAcceptanceInCI)\n'
+                          '    # Topology test requires BASEHARBOR_PROVIDER_TOPOLOGY_ACCEPTANCE=1\n'
+                          '    if [ "$BASEHARBOR_PROVIDER_TOPOLOGY_ACCEPTANCE" != "1" ]; then\n'
+                          '      printf "=== RUN   TestPrometheusDefaultTopologyRuntimeAcceptanceInCI\\n--- SKIP: TestPrometheusDefaultTopologyRuntimeAcceptanceInCI (0s)\\n"\n'
+                          '      exit 0\n'
+                          '    fi\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass|zero|missing|skip) printf "=== RUN   TestPrometheusDefaultTopologyRuntimeAcceptanceInCI\\n--- PASS: TestPrometheusDefaultTopologyRuntimeAcceptanceInCI (12s)\\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
+                          '  TestPrometheusHARuntimeFailoverAcceptanceInCI)\n'
+                          '    # HA failover test requires BASEHARBOR_PROMETHEUS_HA_ACCEPTANCE=1\n'
+                          '    if [ "$BASEHARBOR_PROMETHEUS_HA_ACCEPTANCE" != "1" ]; then\n'
+                          '      printf "=== RUN   TestPrometheusHARuntimeFailoverAcceptanceInCI\\n--- SKIP: TestPrometheusHARuntimeFailoverAcceptanceInCI (0s)\\n"\n'
+                          '      exit 0\n'
+                          '    fi\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass|zero|missing|skip) printf "=== RUN   TestPrometheusHARuntimeFailoverAcceptanceInCI\\n--- PASS: TestPrometheusHARuntimeFailoverAcceptanceInCI (120s)\\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
+                          '  TestManagedPrometheusScrapesTwoIsolatedApplications)\n'
+                          '    # Metrics integration test requires BASEHARBOR_METRICS_INTEGRATION=1\n'
+                          '    if [ "$BASEHARBOR_METRICS_INTEGRATION" != "1" ]; then\n'
+                          '      printf "=== RUN   TestManagedPrometheusScrapesTwoIsolatedApplications\\n--- SKIP: TestManagedPrometheusScrapesTwoIsolatedApplications (0s)\\n"\n'
+                          '      exit 0\n'
+                          '    fi\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass|zero|missing|skip) printf "=== RUN   TestManagedPrometheusScrapesTwoIsolatedApplications\\n--- PASS: TestManagedPrometheusScrapesTwoIsolatedApplications (30s)\\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
+                          '  TestManagedCollectorRealOTLPExport)\n'
+                          '    # OTLP integration test requires BASEHARBOR_OTLP_INTEGRATION=1\n'
+                          '    if [ "$BASEHARBOR_OTLP_INTEGRATION" != "1" ]; then\n'
+                          '      printf "=== RUN   TestManagedCollectorRealOTLPExport\n--- SKIP: TestManagedCollectorRealOTLPExport (0s)\n"\n'
+                          '      exit 0\n'
+                          '    fi\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass|zero|missing|skip) printf "=== RUN   TestManagedCollectorRealOTLPExport\n--- PASS: TestManagedCollectorRealOTLPExport (1s)\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
+                          '  TestOTelHARuntimeFailoverAcceptanceInCI)\n'
+                          '    # OTel HA acceptance test requires BASEHARBOR_OTEL_HA_ACCEPTANCE=1\n'
+                          '    if [ "$BASEHARBOR_OTEL_HA_ACCEPTANCE" != "1" ]; then\n'
+                          '      printf "=== RUN   TestOTelHARuntimeFailoverAcceptanceInCI\n--- SKIP: TestOTelHARuntimeFailoverAcceptanceInCI (0s)\n"\n'
+                          '      exit 0\n'
+                          '    fi\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass|zero|missing|skip) printf "=== RUN   TestOTelHARuntimeFailoverAcceptanceInCI\n--- PASS: TestOTelHARuntimeFailoverAcceptanceInCI (1s)\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
+                          '  TestPersesPrometheusDatasourceRuntimeProxyQueryTLS)\n'
+                          '    # Perses Prometheus datasource query TLS test requires no special env var\n'
+                          '    case "$FAKE_RESULT" in\n'
+                          '      pass|zero|missing|skip) printf "=== RUN   TestPersesPrometheusDatasourceRuntimeProxyQueryTLS\\n--- PASS: TestPersesPrometheusDatasourceRuntimeProxyQueryTLS (8s)\\n";;\n'
+                          '      fail) exit 1;;\n'
+                          '    esac\n'
+                          '    ;;\n'
+                          'esac\n')
             go.chmod(0o755)
             env = dict(os.environ, PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}',
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA='a' * 40,
@@ -395,17 +499,8 @@ class WorkflowWiring(unittest.TestCase):
                     execution = subprocess.run(['bash', '-c', block], env={**env, 'FAKE_RESULT': result},
                                                capture_output=True, text=True)
                     self.assertEqual(expected, execution.returncode, execution.stderr)
-                    # The block has two registry publish calls: one for observability,
-                    # one for OTLP. Both run when their respective conditions are met.
-                    publish_lines = (root / 'registry-publish').read_text().strip()
-                    if expected == 0:
-                        # On success, both should have run
-                        self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release\npublish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
-                                         publish_lines)
-                    else:
-                        # On failure, check that at least the first one ran (before the failure)
-                        self.assertTrue(publish_lines.startswith('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release'),
-                                       f"Expected publish call in: {publish_lines}")
+                    self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
+                                     (root / 'registry-publish').read_text().strip())
             self.assertEqual('podman', (root / 'reset').read_text().strip())
             self.assertEqual('1 application application podman', (root / 'test-env').read_text().strip())
             wrong_sha = subprocess.run(['bash', '-c', block],
@@ -432,6 +527,41 @@ class WorkflowWiring(unittest.TestCase):
                                             env={**env, **override, 'FAKE_RESULT': 'pass'},
                                             capture_output=True, text=True)
                     self.assertNotEqual(0, failed.returncode)
+
+    def test_observability_path_dependent_follow_up_triggers(self):
+        """Test that observability follow-up triggers correctly when metrics/helper files change.
+
+        Verifies that the workflow's fail-closed diff filter correctly includes:
+        - HA test file (internal/metrics/prometheus_ha_runtime_integration_test.go)
+        - Helper script (scripts/ci-observability-prometheus-follow-up.sh)
+        - Topology test file (internal/metrics/topology_runtime_integration_test.go)
+
+        This test validates that changes to any of these files will trigger
+        the observability follow-up execution.
+        """
+        # Verify the workflow file contains the expected paths in the diff filter
+        condition = 'if [ "$GATE" = observability ] && [ -n "$follow_up_base" ]; then'
+        gate = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'runtime_gate')
+        run_content = gate['run']
+
+        # Check that all expected paths are present in the observability follow-up block
+        block_start = run_content.find(condition)
+        self.assertGreater(block_start, 0, "Observability follow-up block not found")
+
+        # Extract the relevant section
+        block = run_content[block_start:block_start + 3000]
+
+        # Verify the new paths are included in the git diff check
+        expected_paths = [
+            'internal/metrics/topology_runtime_integration_test.go',
+            'internal/metrics/prometheus_ha_runtime_integration_test.go',
+            'scripts/ci-observability-prometheus-follow-up.sh',
+        ]
+
+        for path in expected_paths:
+            with self.subTest(path=path):
+                self.assertIn(path, block,
+                            f"Path {path} not found in observability follow-up diff filter")
 
     def test_lifecycle_native_test_source_changes_execute_real_tests(self):
         gate = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'runtime_gate')
