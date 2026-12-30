@@ -203,10 +203,10 @@ func runCoreProviderVersionsRuntimeAcceptance(t *testing.T, ha bool) {
 			logCoreBootstrapFailure(t, rt, target.Name, engine)
 			logProviderBaselineDiagnostics(t, rt, target.Name, engine)
 		}
-		// Use a single verified, plan- and consent-bound cleanup for the isolated
-		// fixture instead of destroying twice. The inventory and teardown planner
-		// authorize their own control-plane operations and receive the same bounded
-		// test-operator authority.
+		// Explicit destroy establishes verified ownership before cleanup.
+		// The inventory and teardown planner authorize their own control-plane
+		// operations, so they receive the same bounded test-operator authority.
+		_ = runWithIOAsTestOperator(cleanup, []string{"app", "setup", "destroy", "--yes"}, io.Discard, io.Discard)
 		if err := approvedNativeFixtureCleanup(t, testOperatorContext(cleanup), io.Discard); err != nil {
 			t.Errorf("owned fixture cleanup: %v", err)
 		}
