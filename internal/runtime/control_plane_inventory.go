@@ -168,8 +168,8 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		delete(service, "user")
 	}
 
-	// Second pass: check for digest pins and verify they are variants of expected images.
-	// This accepts legitimate transaction output while rejecting arbitrary modifications.
+	// Second pass: normalize digest-pinned images to base images.
+	// This accepts legitimate transaction output from provider upgrades.
 	for _, rawService := range services {
 		service, ok := rawService.(map[string]any)
 		if !ok {
@@ -179,15 +179,16 @@ func controlPlaneComposeMatchesCanonical(actual []byte, canonical string) bool {
 		if !exists {
 			continue
 		}
-		// Check if image is a digest-pinned variant of an expected image
-		baseImage, isDigestPinned := splitImageDigest(image)
-		if isDigestPinned {
-			// Must be a known expected image
+		// Check if image is digest-pinned
+		if _, isDigestPinned := splitImageDigest(image); isDigestPinned {
+			// Extract base image (without digest)
+			baseImage, _ := splitImageDigest(image)
+			// Validate the base image is a known expected image
 			_, supported := legacyControlPlaneUserForImage(baseImage)
 			if !supported {
 				return false
 			}
-			// Replace with base image for comparison
+			// Replace with base image for comparison with canonical
 			service["image"] = baseImage
 		}
 	}
