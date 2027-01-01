@@ -30,7 +30,7 @@ const (
 	ProviderProject    = "baseharbor-telemetry"
 	ProviderService    = "otel-collector"
 	ProviderNetwork    = "baseharbor-telemetry"
-	ProviderImage      = "docker.io/otel/opentelemetry-collector-contrib:0.167.0"
+	ProviderImage      = "docker.io/otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"
 	ExternalHeadersEnv = "BASEHARBOR_OTLP_HEADERS"
 	ProbeTraceIDHex    = "42617365486172626f72303430370001"
 )

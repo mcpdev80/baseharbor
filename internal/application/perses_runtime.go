@@ -20,7 +20,7 @@ import (
 // PersesUIImage is the pinned, reviewed Perses visualization image. It is
 // realization metadata (product version), never a provider or capability
 // version. Bump only on an reviewed security-current candidate.
-const PersesUIImage = "docker.io/persesdev/perses:v0.55.1"
+const PersesUIImage = "docker.io/persesdev/perses:v0.55.1@sha256:292605f009770f07aa17217e70f877fabbc74858d0af9054d395064e1c411c06"
 
 // PersesUIHostPortEnv is the application-scoped loopback host port the Perses
 // management GATEWAY publishes on. Perses itself never owns a host port. It is

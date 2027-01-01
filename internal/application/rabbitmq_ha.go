@@ -101,7 +101,7 @@ func writeRabbitMQComposeService(b *strings.Builder, m Manifest, instance string
 	cookieKey := rabbitmqRuntimeKey(instance, "ERLANG_COOKIE")
 	image := "docker.io/library/rabbitmq:4.3.6-alpine"
 	if m.Services.MessagingManagementUI {
-		image = "docker.io/library/rabbitmq:4.3.6-management-alpine"
+		image = "docker.io/library/rabbitmq:4.3.6-management-alpine@sha256:3505b6096cdbc083bcc363e74366f575ecd0c1a55be4dadcbc60fa08e34647e1"
 	}
 	for ordinal := 0; ordinal < rabbitmqMemberCount(m); ordinal++ {
 		service := rabbitmqMemberServiceName(instance, ordinal)
