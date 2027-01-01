@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const TCPGatewayImage = "docker.io/library/haproxy:3.2.23-alpine"
+const TCPGatewayImage = "docker.io/library/haproxy:3.2.23-alpine@sha256:5961c68bc8a81c5124d0a98ab20f81b74717d6afe596e805977d9cf84c126222"
 
 type TCPGatewayFiles struct {
 	Dir      string

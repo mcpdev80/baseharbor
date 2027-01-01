@@ -1,6 +1,6 @@
 services:
   postgres-member-1:
-    image: docker.io/library/postgres:18-alpine
+    image: docker.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     restart: unless-stopped
     read_only: true
     cap_drop:
@@ -40,7 +40,7 @@ services:
     - ./providers/postgresql/runtime/server-key.pem:/run/baseharbor/tls-source/server-key.pem:ro
     - ./providers/postgresql/runtime/pg_hba.conf:/run/baseharbor/tls-source/pg_hba.conf:ro
   postgres:
-    image: docker.io/library/haproxy:3.2.23-alpine
+    image: docker.io/library/haproxy:3.2.23-alpine@sha256:5961c68bc8a81c5124d0a98ab20f81b74717d6afe596e805977d9cf84c126222
     restart: unless-stopped
     depends_on:
       postgres-member-1:
@@ -61,7 +61,7 @@ services:
     volumes:
     - ./providers/postgresql/runtime/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
   postgres-admin:
-    image: docker.io/library/postgres:18-alpine
+    image: docker.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     restart: unless-stopped
     read_only: true
     cap_drop:
@@ -81,7 +81,7 @@ services:
     volumes:
     - ./providers/postgresql/runtime/ca.pem:/run/baseharbor/postgres-ca/ca.pem:ro
   postgres-init:
-    image: docker.io/library/postgres:18-alpine
+    image: docker.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     restart: 'no'
     depends_on:
       postgres:
@@ -120,7 +120,7 @@ services:
       \ endpoint did not become SQL-ready for initialization\" >&2\n    exit 1\n \
       \ fi\n  sleep 1\ndone\n"
   openbao-member-1:
-    image: docker.io/openbao/openbao:2.7.1
+    image: docker.io/openbao/openbao:2.7.1@sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf
     restart: unless-stopped
     read_only: true
     cap_drop:
@@ -151,7 +151,7 @@ services:
     - default
     - secrets
   openbao:
-    image: docker.io/library/haproxy:3.2.23-alpine
+    image: docker.io/library/haproxy:3.2.23-alpine@sha256:5961c68bc8a81c5124d0a98ab20f81b74717d6afe596e805977d9cf84c126222
     restart: unless-stopped
     depends_on:
       openbao-member-1:
@@ -179,7 +179,7 @@ services:
         aliases:
         - openbao
   openbao-admin:
-    image: docker.io/openbao/openbao:2.7.1
+    image: docker.io/openbao/openbao:2.7.1@sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf
     restart: unless-stopped
     read_only: true
     cap_drop:

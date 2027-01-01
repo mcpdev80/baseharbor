@@ -13,7 +13,7 @@ import (
 const (
 	keycloakPostgresImage = "ghcr.io/zalando/spilo-18:4.1-p2"
 	keycloakEtcdImage     = "gcr.io/etcd-development/etcd:v3.7.2"
-	keycloakHAProxyImage  = "docker.io/library/haproxy:3.2.23-alpine"
+	keycloakHAProxyImage  = "docker.io/library/haproxy:3.2.23-alpine@sha256:5961c68bc8a81c5124d0a98ab20f81b74717d6afe596e805977d9cf84c126222"
 )
 
 func ensureKeycloakPostgresHA(dir string) error {
